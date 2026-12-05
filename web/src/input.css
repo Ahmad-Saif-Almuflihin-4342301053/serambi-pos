@@ -4,41 +4,47 @@
 
 :root {
   color-scheme: light dark;
-  --canvas-bg: #FAFAF9;
+  --wise-forest: #163300;
+  --wise-forest-mid: #234B07;
+  --wise-lime: #9FE870;
+  --wise-lime-hover: #8FE05E;
+  --wise-mint: #EAF4E2;
+  --wise-mint-hover: #DFECCF;
+
+  --canvas-bg: #FFFFFF;
+  --canvas-desktop: #F6F7F5;
   --canvas-surface: #FFFFFF;
-  --canvas-subtle: #F5F5F4;
-  --border-subtle: rgba(28, 25, 23, 0.09);
-  --border-strong: rgba(28, 25, 23, 0.18);
-  --text-primary: #1C1917;
-  --text-body: #44403C;
-  --text-muted: #78716C;
-  --text-subtle: #A8A29E;
-  --accent-brand: #059669;
-  --accent-brand-hover: #047857;
-  --accent-surface: #ECFDF5;
-  --status-paid: #059669;
-  --status-pending: #D97706;
-  --status-verify: #0284C7;
-  --status-unpaid: #E11D48;
-  --status-void: #78716C;
+  --canvas-subtle: #F2F4F2;
+  --border-subtle: #ECEEEB;
+  --border-strong: #DCE0DA;
+  --text-primary: #0E0F0C;
+  --text-body: #454745;
+  --text-muted: #6A6C6A;
+  --text-subtle: #8E938C;
+
+  --status-paid: #163300;
+  --status-pending: #B45309;
+  --status-verify: #0369A1;
+  --status-unpaid: #BE123C;
+  --status-void: #6A6C6A;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not(:has(> head > meta[name="color-scheme"][content="light"])) {
     --canvas-bg: #0F172A;
+    --canvas-desktop: #0B1220;
     --canvas-surface: #1E293B;
-    --canvas-subtle: #334155;
+    --canvas-subtle: #293548;
     --border-subtle: rgba(255, 255, 255, 0.08);
-    --border-strong: rgba(255, 255, 255, 0.18);
+    --border-strong: rgba(255, 255, 255, 0.16);
     --text-primary: #F8FAFC;
     --text-body: #CBD5E1;
     --text-muted: #94A3B8;
     --text-subtle: #64748B;
-    --accent-brand: #10B981;
-    --accent-brand-hover: #059669;
-    --accent-surface: rgba(16, 185, 129, 0.14);
-    --status-paid: #10B981;
-    --status-pending: #F59E0B;
+    --wise-mint: rgba(159, 232, 112, 0.16);
+    --wise-mint-hover: rgba(159, 232, 112, 0.24);
+    --status-paid: #9FE870;
+    --status-pending: #FBBF24;
     --status-verify: #38BDF8;
     --status-unpaid: #FB7185;
     --status-void: #94A3B8;
@@ -48,19 +54,19 @@
 :root:has(> head > meta[name="color-scheme"][content="dark"]) {
   color-scheme: dark;
   --canvas-bg: #0F172A;
+  --canvas-desktop: #0B1220;
   --canvas-surface: #1E293B;
-  --canvas-subtle: #334155;
+  --canvas-subtle: #293548;
   --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.18);
+  --border-strong: rgba(255, 255, 255, 0.16);
   --text-primary: #F8FAFC;
   --text-body: #CBD5E1;
   --text-muted: #94A3B8;
   --text-subtle: #64748B;
-  --accent-brand: #10B981;
-  --accent-brand-hover: #059669;
-  --accent-surface: rgba(16, 185, 129, 0.14);
-  --status-paid: #10B981;
-  --status-pending: #F59E0B;
+  --wise-mint: rgba(159, 232, 112, 0.16);
+  --wise-mint-hover: rgba(159, 232, 112, 0.24);
+  --status-paid: #9FE870;
+  --status-pending: #FBBF24;
   --status-verify: #38BDF8;
   --status-unpaid: #FB7185;
   --status-void: #94A3B8;
@@ -77,12 +83,30 @@ html, body {
   -webkit-tap-highlight-color: transparent;
 }
 
+@media (min-width: 1024px) {
+  body {
+    background-color: var(--canvas-desktop);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
 input, textarea, select {
   font-size: max(1rem, 1em);
 }
 
 :where(a:any-link, button, input, select, textarea):focus-visible {
-  outline: 3px solid var(--accent-brand);
+  outline: 3px solid var(--wise-lime);
   outline-offset: 2px;
 }
 
@@ -98,28 +122,64 @@ input, textarea, select {
   white-space: nowrap !important;
 }
 
-dialog.sheet-dialog {
-  margin: auto auto 0 auto;
+.wise-hero-card {
+  background: linear-gradient(135deg, #163300 0%, #244D08 60%, #1B3B05 100%);
+}
+
+/* Wise-style Full-Screen on Mobile, Centered 520px Modal on Desktop */
+dialog.wise-modal {
+  margin: 0;
   width: 100%;
-  max-width: 32rem;
-  max-height: 90dvh;
-  border: 1px solid var(--border-subtle);
-  border-bottom: none;
-  border-radius: 1rem 1rem 0 0;
+  max-width: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+  border: none;
+  border-radius: 0;
   background-color: var(--canvas-surface);
   color: var(--text-primary);
   padding: 0;
 }
 
-@media (min-width: 640px) {
-  dialog.sheet-dialog {
+@media (min-width: 1024px) {
+  dialog.wise-modal {
     margin: auto;
-    border-bottom: 1px solid var(--border-subtle);
-    border-radius: 1rem;
+    width: 100%;
+    max-width: 34rem;
+    height: auto;
+    max-height: 88dvh;
+    border: 1px solid var(--border-subtle);
+    border-radius: 1.5rem;
   }
 }
 
-dialog.sheet-dialog[open] {
+dialog.wise-modal[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Compact Sheet for Quick Actions */
+dialog.wise-sheet {
+  margin: auto auto 0 auto;
+  width: 100%;
+  max-width: 32rem;
+  max-height: 88dvh;
+  border: 1px solid var(--border-subtle);
+  border-bottom: none;
+  border-radius: 1.5rem 1.5rem 0 0;
+  background-color: var(--canvas-surface);
+  color: var(--text-primary);
+  padding: 0;
+}
+
+@media (min-width: 1024px) {
+  dialog.wise-sheet {
+    margin: auto;
+    border-bottom: 1px solid var(--border-subtle);
+    border-radius: 1.5rem;
+  }
+}
+
+dialog.wise-sheet[open] {
   display: flex;
   flex-direction: column;
 }
@@ -129,7 +189,7 @@ dialog:modal {
 }
 
 dialog::backdrop {
-  background: rgba(15, 23, 42, 0.5);
+  background: rgba(14, 15, 12, 0.48);
   backdrop-filter: blur(2px);
   overflow: hidden;
   overscroll-behavior: contain;

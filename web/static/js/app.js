@@ -137,13 +137,14 @@ export function createPosApp() {
   return {
     store: DUMMY_STORE,
     role: 'STAFF', // 'STAFF' | 'OWNER'
-    activeTab: 'kasir', // 'kasir' | 'orders' | 'stock' | 'summary' | 'audit'
-    stockSubTab: 'items', // 'items' | 'shift' (for STAFF)
-    auditSubTab: 'orders', // 'orders' | 'shift' | 'timeline' (for OWNER)
+    activeTab: 'beranda', // 'beranda' | 'antrean' | 'stok' | 'laporan'
+    stokSubTab: 'items', // 'items' | 'shift'
+    laporanSubTab: 'reports', // 'reports' | 'timeline' | 'shift'
     orderFilter: 'PENDING',
     rackFilter: 'ALL',
     colorSchemePref: 'light dark',
     resolvedDark: false,
+    txStep: 1, // 1 = Pilih Barang & Keranjang, 2 = Pilih Pembayaran (Wise 2-step flow!)
 
     products: [],
     customers: [],
@@ -159,6 +160,7 @@ export function createPosApp() {
     cart: [],
     editingOrderId: null,
     searchQuery: '',
+    stockSearchQuery: '',
     searchShake: false,
 
     // Transient UI & modal states
@@ -220,8 +222,7 @@ export function createPosApp() {
       window.addEventListener('keydown', (e) => {
         if (e.key === '/' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) {
           e.preventDefault();
-          this.activeTab = 'kasir';
-          this.$nextTick(() => this.$refs.searchInput?.focus());
+          this.openNewTransaction();
         }
       });
 
@@ -239,7 +240,7 @@ export function createPosApp() {
         if (raw) {
           const s = JSON.parse(raw);
           this.role = s.role === 'OWNER' ? 'OWNER' : 'STAFF';
-          this.activeTab = s.activeTab || (this.role === 'OWNER' ? 'summary' : 'kasir');
+          this.activeTab = s.activeTab || 'beranda';
           this.selectedCustomerId = s.selectedCustomerId || 1;
           this.priceTier = s.priceTier === 'WHOLESALE' ? 'WHOLESALE' : 'RETAIL';
           this.queueLabel = s.queueLabel || '';
@@ -287,15 +288,18 @@ export function createPosApp() {
 
     resetDemoState(notify = true) {
       this.role = 'STAFF';
-      this.activeTab = 'kasir';
-      this.stockSubTab = 'items';
-      this.auditSubTab = 'orders';
+      this.activeTab = 'beranda';
+      this.stokSubTab = 'items';
+      this.laporanSubTab = 'reports';
       this.orderFilter = 'PENDING';
       this.selectedCustomerId = 1;
       this.priceTier = 'RETAIL';
       this.queueLabel = '';
       this.cart = [];
       this.editingOrderId = null;
+      this.txStep = 1;
+      this.searchQuery = '';
+      this.stockSearchQuery = '';
       this.products = clone(DUMMY_PRODUCTS);
       this.customers = clone(DUMMY_CUSTOMERS);
       this.orders = clone(DUMMY_INITIAL_ORDERS);
@@ -352,12 +356,37 @@ export function createPosApp() {
 
     validateRoleTab() {
       if (this.role === 'STAFF') {
-        if (!['kasir', 'orders', 'stock'].includes(this.activeTab)) {
-          this.activeTab = 'kasir';
+        if (!['beranda', 'antrean', 'stok'].includes(this.activeTab)) {
+          this.activeTab = 'beranda';
         }
-      } else if (!['summary', 'kasir', 'stock', 'audit'].includes(this.activeTab)) {
-        this.activeTab = 'summary';
+      } else if (!['beranda', 'antrean', 'stok', 'laporan'].includes(this.activeTab)) {
+        this.activeTab = 'beranda';
       }
+    },
+
+    // --- Wise 2-Step Full-Screen Transaction Flow ---
+    openNewTransaction() {
+      this.txStep = 1;
+      this.openDialog('txDialog');
+      this.$nextTick(() => this.$refs.searchInput?.focus());
+    },
+
+    closeTxDialog() {
+      this.txStep = 1;
+      this.closeDialog('txDialog');
+    },
+
+    goToPayStep() {
+      if (this.cart.length === 0) return;
+      this.payMethod = 'CASH';
+      this.cashReceivedInput = String(this.cartTotal);
+      this.payNotesInput = '';
+      this.txStep = 2;
+      this.refreshDynamicQris();
+    },
+
+    backToStep1() {
+      this.txStep = 1;
     },
 
     // --- Toast & Native Dialog helpers ---
@@ -440,7 +469,7 @@ export function createPosApp() {
     },
 
     get filteredProducts() {
-      const q = this.searchQuery.trim().toLowerCase();
+      const q = this.stockSearchQuery.trim().toLowerCase();
       return this.products.filter((p) => {
         const rackOk = this.rackFilter === 'ALL' || p.rack === this.rackFilter;
         if (!rackOk) return false;
@@ -778,19 +807,18 @@ export function createPosApp() {
           payment_method: null,
           paid_total: 0,
         });
+        this.closeTxDialog();
         this.clearCart();
         this.orderFilter = 'PENDING';
+        this.activeTab = 'antrean';
         this.pushToast(`Order ${order.order_number} dikirim ke Antrean Kasir.`);
       });
     },
 
     openPaySheet() {
       if (this.cart.length === 0) return;
-      this.payMethod = 'CASH';
-      this.cashReceivedInput = String(this.cartTotal);
-      this.payNotesInput = '';
-      this.refreshDynamicQris();
-      this.openDialog('payDialog');
+      this.openDialog('txDialog');
+      this.goToPayStep();
     },
 
     setPayMethod(method) {
@@ -859,7 +887,7 @@ export function createPosApp() {
           this.shift = { ...this.shift };
         }
 
-        this.closeDialog('payDialog');
+        this.closeTxDialog();
         this.clearCart();
         this.activeReceiptOrder = order;
         this.openDialog('receiptDialog');
@@ -984,8 +1012,9 @@ export function createPosApp() {
           units: prod?.units || [{ unit: it.unit, conversion: 1, retail_price: it.unit_price, wholesale_price: it.unit_price }],
         };
       });
-      this.activeTab = 'kasir';
-      this.pushToast(`Antrean ${order.order_number} dimuat ke Kasir — cek fisik lalu Bayar.`);
+      this.txStep = 1;
+      this.openDialog('txDialog');
+      this.pushToast(`Antrean ${order.order_number} dibuka — cek fisik lalu Lanjut Bayar.`);
     },
 
     approveOrder(order) {

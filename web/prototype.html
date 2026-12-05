@@ -2,8 +2,9 @@
 <html lang="id">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#163300">
   <script>
     try {
       var s = localStorage.getItem('serambi_color_scheme');
@@ -12,104 +13,926 @@
       }
     } catch (e) {}
   </script>
-  <title>Serambi POS — Prototipe Interaktif Mobile-First</title>
+  <title>Serambi POS — Kasir Ringan Mobile-First</title>
   <link rel="stylesheet" href="./static/css/app.css">
   <script defer src="./static/js/vendor/qrcode.js"></script>
   <script type="module" src="./static/js/app.js"></script>
   <script defer src="./static/js/vendor/alpine.min.js"></script>
 </head>
 <body class="min-h-dvh antialiased">
-  <div x-data="serambiPos()" x-cloak class="mx-auto flex min-h-dvh max-w-2xl flex-col pb-24">
+  <div x-data="serambiPos()" x-cloak class="flex min-h-dvh flex-col lg:flex-row">
 
-    <!-- Polite Live Region for Screen Readers -->
+    <!-- Polite Live Region -->
     <div class="visually-hidden" aria-live="polite" x-text="liveMessage"></div>
 
-    <!-- Quiet Toast Stack (Max 2 active) -->
-    <div class="pointer-events-none fixed inset-x-0 top-14 z-50 mx-auto flex max-w-md flex-col gap-2 px-4">
+    <!-- Quiet Wise Pill Toast (Max 2 active) -->
+    <div class="pointer-events-none fixed inset-x-0 bottom-20 z-50 mx-auto flex max-w-md flex-col items-center gap-2 px-4 lg:bottom-6">
       <template x-for="t in toasts" :key="t.id">
         <div
-          class="pointer-events-auto rounded-xl border border-[var(--border-strong)] bg-[var(--canvas-surface)] px-4 py-2.5 text-sm font-medium text-[var(--text-primary)] shadow-sm"
-          style="border-left: 3px solid var(--accent-brand);"
+          class="pointer-events-auto rounded-full bg-[#163300] px-5 py-2.5 text-center text-xs font-medium text-white shadow-lg"
           x-text="t.msg">
         </div>
       </template>
     </div>
 
-    <!-- Top Demo Switcher & Store Status Header -->
-    <header class="sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--canvas-bg)]/95 backdrop-blur-sm">
-      <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
-        <div class="flex items-center gap-2">
-          <span class="text-sm font-semibold tracking-tight text-[var(--text-primary)]">Serambi POS</span>
-          <span class="text-xs text-[var(--text-muted)]">Prototipe</span>
+    <!-- ========================================================= -->
+    <!-- DESKTOP LEFT SIDEBAR (Wise Web Style, hidden on mobile)   -->
+    <!-- ========================================================= -->
+    <aside class="hidden lg:sticky lg:top-0 lg:flex lg:h-dvh lg:w-[252px] lg:shrink-0 lg:flex-col lg:justify-between border-r border-[var(--border-subtle)] bg-[var(--canvas-surface)] p-5">
+      <div class="space-y-6">
+        <!-- Brand -->
+        <div class="flex items-center gap-2.5 px-1">
+          <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#163300] text-sm font-extrabold text-[#9FE870]">SB</div>
+          <div class="min-w-0">
+            <div class="truncate text-sm font-extrabold text-[var(--text-primary)]" x-text="store.name"></div>
+            <div class="text-[11px] text-[var(--text-muted)]">Serambi POS · Open-Source</div>
+          </div>
         </div>
 
-        <!-- Role Switcher + Theme + Reset -->
-        <div class="flex items-center gap-1.5">
-          <div class="inline-flex rounded-lg border border-[var(--border-strong)] bg-[var(--canvas-subtle)] p-0.5 text-xs font-medium" role="group" aria-label="Mode Pengguna Demo">
+        <!-- Giant Lime Primary CTA -->
+        <button
+          type="button"
+          @click="openNewTransaction()"
+          class="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-[#9FE870] px-4 text-sm font-bold text-[#163300] transition hover:bg-[#8FE05E] active:scale-[0.98]">
+          <svg class="h-4 w-4" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 5v14M5 12h14"/></svg>
+          <span x-text="cart.length > 0 ? 'Lanjut Keranjang (' + cart.length + ')' : 'Transaksi Baru'"></span>
+        </button>
+
+        <!-- Sidebar Navigation -->
+        <nav aria-label="Navigasi Desktop" class="space-y-1">
+          <button
+            type="button"
+            @click="activeTab = 'beranda'"
+            :aria-current="activeTab === 'beranda' ? 'page' : false"
+            :class="activeTab === 'beranda' ? 'bg-[var(--wise-mint)] font-bold text-[#163300] dark:text-[#9FE870]' : 'font-medium text-[var(--text-body)] hover:bg-[var(--canvas-subtle)]'"
+            class="flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3.5 text-sm transition">
+            <svg class="h-5 w-5" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m3 10 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+            <span>Beranda</span>
+          </button>
+
+          <button
+            type="button"
+            @click="activeTab = 'antrean'"
+            :aria-current="activeTab === 'antrean' ? 'page' : false"
+            :class="activeTab === 'antrean' ? 'bg-[var(--wise-mint)] font-bold text-[#163300] dark:text-[#9FE870]' : 'font-medium text-[var(--text-body)] hover:bg-[var(--canvas-subtle)]'"
+            class="flex min-h-[44px] w-full items-center justify-between rounded-xl px-3.5 text-sm transition">
+            <span class="flex items-center gap-3">
+              <svg class="h-5 w-5" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6M9 16h4"/></svg>
+              <span>Antrean &amp; Order</span>
+            </span>
+            <span class="text-xs font-bold tabular-nums" x-show="orderCounts.PENDING + orderCounts.WAITING_APPROVAL > 0" x-text="orderCounts.PENDING + orderCounts.WAITING_APPROVAL"></span>
+          </button>
+
+          <button
+            type="button"
+            @click="activeTab = 'stok'"
+            :aria-current="activeTab === 'stok' ? 'page' : false"
+            :class="activeTab === 'stok' ? 'bg-[var(--wise-mint)] font-bold text-[#163300] dark:text-[#9FE870]' : 'font-medium text-[var(--text-body)] hover:bg-[var(--canvas-subtle)]'"
+            class="flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3.5 text-sm transition">
+            <svg class="h-5 w-5" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+            <span>Stok &amp; Rak</span>
+          </button>
+
+          <template x-if="role === 'OWNER'">
             <button
               type="button"
-              @click="switchRole('STAFF')"
-              :aria-pressed="role === 'STAFF'"
-              :class="role === 'STAFF' ? 'bg-[var(--canvas-surface)] text-[var(--text-primary)]' : 'text-[var(--text-muted)]'"
-              class="min-h-[32px] rounded-md px-2.5 transition-transform active:scale-[0.98]">
-              Karyawan
+              @click="activeTab = 'laporan'"
+              :aria-current="activeTab === 'laporan' ? 'page' : false"
+              :class="activeTab === 'laporan' ? 'bg-[var(--wise-mint)] font-bold text-[#163300] dark:text-[#9FE870]' : 'font-medium text-[var(--text-body)] hover:bg-[var(--canvas-subtle)]'"
+              class="flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3.5 text-sm transition">
+              <svg class="h-5 w-5" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
+              <span>Laporan &amp; Audit</span>
             </button>
-            <button
-              type="button"
-              @click="switchRole('OWNER')"
-              :aria-pressed="role === 'OWNER'"
-              :class="role === 'OWNER' ? 'bg-[var(--canvas-surface)] text-[var(--text-primary)]' : 'text-[var(--text-muted)]'"
-              class="min-h-[32px] rounded-md px-2.5 transition-transform active:scale-[0.98]">
-              Owner/Adik
-            </button>
+          </template>
+        </nav>
+      </div>
+
+      <!-- Sidebar Footer: Role Toggle + Profile Trigger -->
+      <div class="space-y-3 border-t border-[var(--border-subtle)] pt-4">
+        <div class="grid grid-cols-2 rounded-full bg-[var(--canvas-subtle)] p-0.5 text-xs" role="group" aria-label="Pilih Mode Demo">
+          <button
+            type="button"
+            @click="switchRole('STAFF')"
+            :aria-pressed="role === 'STAFF'"
+            :class="role === 'STAFF' ? 'bg-[#163300] text-white font-semibold' : 'text-[var(--text-body)] font-medium'"
+            class="min-h-[34px] rounded-full transition">
+            Karyawan
+          </button>
+          <button
+            type="button"
+            @click="switchRole('OWNER')"
+            :aria-pressed="role === 'OWNER'"
+            :class="role === 'OWNER' ? 'bg-[#163300] text-white font-semibold' : 'text-[var(--text-body)] font-medium'"
+            class="min-h-[34px] rounded-full transition">
+            Owner/Adik
+          </button>
+        </div>
+
+        <button
+          type="button"
+          @click="openDialog('profileDialog')"
+          class="flex w-full items-center gap-2.5 rounded-2xl p-2 text-left transition hover:bg-[var(--canvas-subtle)]">
+          <div class="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--wise-mint)] text-xs font-extrabold text-[#163300] dark:text-[#9FE870]">
+            <span x-text="role === 'OWNER' ? 'OW' : 'K1'"></span>
+            <span class="absolute -right-0.5 -bottom-0.5 h-3 w-3 rounded-full border-2 border-[var(--canvas-surface)] bg-[#9FE870]" aria-hidden="true"></span>
           </div>
+          <div class="min-w-0 flex-1">
+            <div class="truncate text-xs font-bold text-[var(--text-primary)]" x-text="role === 'OWNER' ? 'Owner / Adik' : 'Karyawan 1'"></div>
+            <div class="truncate text-[11px] text-[var(--text-muted)]">Pengaturan, QRIS &amp; Tema</div>
+          </div>
+          <span class="text-sm text-[var(--text-muted)]" aria-hidden="true">›</span>
+        </button>
+      </div>
+    </aside>
 
+    <!-- ========================================================= -->
+    <!-- MAIN RESPONSIVE SHELL (Mobile 480px -> Desktop Fluid)     -->
+    <!-- ========================================================= -->
+    <div class="mx-auto flex min-h-dvh w-full max-w-[480px] flex-1 flex-col bg-[var(--canvas-bg)] lg:max-w-none lg:bg-transparent">
+
+      <!-- Mobile Header (Clean Wise Style: Avatar left + Role pill right) -->
+      <header class="flex shrink-0 items-center justify-between px-5 pt-3.5 pb-2 lg:hidden">
+        <button
+          type="button"
+          @click="openDialog('profileDialog')"
+          aria-label="Buka akun dan pengaturan"
+          class="relative flex h-10 w-10 items-center justify-center rounded-full bg-[var(--wise-mint)] text-xs font-extrabold text-[#163300] dark:text-[#9FE870] transition active:scale-[0.95]">
+          <span x-text="role === 'OWNER' ? 'OW' : 'K1'"></span>
+          <span class="absolute -right-0.5 -bottom-0.5 h-3.5 w-3.5 rounded-full border-2 border-[var(--canvas-bg)] bg-[#9FE870]" aria-hidden="true"></span>
+        </button>
+
+        <div class="inline-flex rounded-full bg-[var(--canvas-subtle)] p-0.5 text-xs" role="group" aria-label="Pilih Mode Demo">
           <button
             type="button"
-            @click="toggleColorScheme()"
-            :aria-label="resolvedDark ? 'Ganti ke tema terang' : 'Ganti ke tema gelap'"
-            class="min-h-[34px] rounded-lg border border-[var(--border-subtle)] bg-[var(--canvas-surface)] px-2.5 text-xs font-medium text-[var(--text-body)] active:scale-[0.98]">
-            <span x-text="resolvedDark ? 'Terang' : 'Gelap'"></span>
+            @click="switchRole('STAFF')"
+            :aria-pressed="role === 'STAFF'"
+            :class="role === 'STAFF' ? 'bg-[#163300] text-white font-semibold' : 'text-[var(--text-body)] font-medium'"
+            class="min-h-[34px] rounded-full px-3.5 transition">
+            Karyawan
+          </button>
+          <button
+            type="button"
+            @click="switchRole('OWNER')"
+            :aria-pressed="role === 'OWNER'"
+            :class="role === 'OWNER' ? 'bg-[#163300] text-white font-semibold' : 'text-[var(--text-body)] font-medium'"
+            class="min-h-[34px] rounded-full px-3.5 transition">
+            Owner/Adik
+          </button>
+        </div>
+      </header>
+
+      <!-- Scrollable Main Area -->
+      <main class="flex-1 px-5 pt-1 pb-24 lg:px-10 lg:pt-8 lg:pb-12">
+        <div class="lg:mx-auto lg:max-w-[960px]">
+
+          <!-- ===================================================== -->
+          <!-- TAB 1: BERANDA (WISE ANATOMY: Title + 2 Pills + Hero) -->
+          <!-- ===================================================== -->
+          <template x-if="activeTab === 'beranda'">
+            <section aria-labelledby="h-beranda" class="space-y-5">
+              <!-- Big Wise Page Title -->
+              <div class="flex items-baseline justify-between pt-0.5">
+                <h1 id="h-beranda" class="text-[28px] leading-tight font-extrabold tracking-tight text-[var(--text-primary)]">Beranda</h1>
+                <span class="flex items-center gap-1.5 text-xs font-medium text-[var(--text-muted)]">
+                  <span class="inline-block h-2 w-2 rounded-full bg-[#9FE870]" aria-hidden="true"></span>
+                  <span x-text="role === 'STAFF' ? 'Wi-Fi Toko · Aktif' : 'Mode Manajemen'"></span>
+                </span>
+              </div>
+
+              <!-- 2 Primary Wise Action Pills -->
+              <div class="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  @click="openNewTransaction()"
+                  class="flex min-h-[46px] items-center gap-2 rounded-full bg-[#9FE870] px-6 text-sm font-bold text-[#163300] transition hover:bg-[#8FE05E] active:scale-[0.98]">
+                  <svg class="h-4 w-4" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 5v14M5 12h14"/></svg>
+                  <span x-text="cart.length > 0 ? 'Keranjang (' + cart.length + ')' : 'Transaksi'"></span>
+                </button>
+
+                <button
+                  type="button"
+                  @click="activeTab = 'antrean'; orderFilter = 'PENDING'"
+                  class="flex min-h-[46px] items-center gap-2 rounded-full bg-[var(--wise-mint)] px-4 text-sm font-semibold text-[#163300] dark:text-[#9FE870] transition hover:bg-[var(--wise-mint-hover)] active:scale-[0.98]">
+                  <svg class="h-4 w-4" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/></svg>
+                  <span>Antrean (<span x-text="orderCounts.PENDING"></span>)</span>
+                </button>
+
+                <button
+                  type="button"
+                  @click="openNewTransaction(); $nextTick(() => openDialog('scanDialog'))"
+                  aria-label="Scan barcode"
+                  class="flex min-h-[46px] items-center gap-1.5 rounded-full bg-[var(--canvas-subtle)] px-4 text-sm font-semibold text-[var(--text-primary)] transition active:scale-[0.98]">
+                  <svg class="h-4 w-4" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><rect x="8" y="8" width="8" height="8" rx="1"/></svg>
+                  <span>Scan</span>
+                </button>
+              </div>
+
+              <!-- Cash Drop Alert Strip (if needed, no expected_cash leaked to Staff) -->
+              <template x-if="shiftNeedsCashDrop">
+                <div class="py-2 pl-3 text-xs text-[var(--text-body)]" style="border-left: 3px solid var(--status-pending);">
+                  <strong class="text-[var(--text-primary)]">Waktunya Setor Drop Box:</strong> Uang tunai laci sudah melewati batas Rp 1.500.000.
+                </div>
+              </template>
+
+              <!-- 2-Column Desktop Hero Grid / Single-Column Calm Mobile -->
+              <div class="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+
+                <!-- LEFT: Forest Green Wise Hero Card -->
+                <div class="space-y-4 lg:col-span-7">
+                  <div class="wise-hero-card relative overflow-hidden rounded-[22px] p-5 text-white">
+                    <svg class="pointer-events-none absolute -right-6 -bottom-6 h-32 w-32 opacity-[0.09]" aria-hidden="true" viewBox="0 0 100 100" fill="none" stroke="#9FE870" stroke-width="2">
+                      <rect x="18" y="18" width="64" height="64" rx="6"/>
+                      <circle cx="50" cy="50" r="22"/>
+                    </svg>
+
+                    <!-- STAFF Hero Card (ZERO HPP & ZERO expected_cash!) -->
+                    <template x-if="role === 'STAFF'">
+                      <div class="relative space-y-4">
+                        <div class="flex items-center justify-between gap-2">
+                          <div>
+                            <div class="text-xs font-medium text-white/75" x-text="store.name"></div>
+                            <div class="mt-0.5 text-base font-bold text-white" x-text="shift?.status === 'OPEN' ? 'Shift Aktif · PIC ' + shift.pic_name : 'Shift Laci Belum Dibuka'"></div>
+                          </div>
+                          <span class="rounded-full bg-white/15 px-3 py-1 text-[11px] font-semibold text-[#9FE870]" x-text="shift?.status === 'OPEN' ? 'Laci Terbuka' : 'Tutup'"></span>
+                        </div>
+
+                        <div class="flex items-baseline gap-6">
+                          <div>
+                            <div class="text-2xl font-extrabold tabular-nums" x-text="orderCounts.PENDING"></div>
+                            <div class="mt-0.5 text-[11px] text-white/70">Antrean</div>
+                          </div>
+                          <div class="h-7 w-px bg-white/15"></div>
+                          <div>
+                            <div class="text-2xl font-extrabold tabular-nums" x-text="orderCounts.PAID"></div>
+                            <div class="mt-0.5 text-[11px] text-white/70">Lunas</div>
+                          </div>
+                          <div class="h-7 w-px bg-white/15"></div>
+                          <div>
+                            <div class="text-2xl font-extrabold tabular-nums" x-text="orderCounts.UNPAID"></div>
+                            <div class="mt-0.5 text-[11px] text-white/70">Belum Bayar</div>
+                          </div>
+                        </div>
+
+                        <div class="flex flex-wrap gap-2 pt-1">
+                          <button
+                            type="button"
+                            @click="activeTab = 'stok'; stokSubTab = 'shift'"
+                            class="min-h-[38px] rounded-full bg-white/15 px-4 text-xs font-semibold text-white transition hover:bg-white/25 active:scale-[0.98]">
+                            Kas Keluar / Tutup Kas
+                          </button>
+                        </div>
+                      </div>
+                    </template>
+
+                    <!-- OWNER Hero Card (Omzet, Profit, Uang Laci) -->
+                    <template x-if="role === 'OWNER'">
+                      <div class="relative space-y-4">
+                        <div class="flex items-center justify-between gap-2">
+                          <div>
+                            <div class="text-xs font-medium text-white/75">Omzet Lunas Hari Ini</div>
+                            <div class="mt-1 text-3xl leading-none font-extrabold tabular-nums" x-text="formatRp(ownerDashboard.revenuePaid)"></div>
+                          </div>
+                          <button
+                            type="button"
+                            @click="openDialog('profileDialog')"
+                            class="rounded-full bg-white/15 px-3 py-1.5 text-[11px] font-semibold text-[#9FE870] hover:bg-white/25">
+                            Atur QRIS
+                          </button>
+                        </div>
+
+                        <div class="flex items-baseline gap-6">
+                          <div>
+                            <div class="text-lg font-bold text-[#9FE870] tabular-nums" x-text="formatRp(ownerDashboard.grossProfit)"></div>
+                            <div class="mt-0.5 text-[11px] text-white/70">Profit Bersih</div>
+                          </div>
+                          <div class="h-7 w-px bg-white/15"></div>
+                          <div>
+                            <div class="text-lg font-bold tabular-nums" x-text="formatRp(shift?.expected_cash || 0)"></div>
+                            <div class="mt-0.5 text-[11px] text-white/70">Uang di Laci</div>
+                          </div>
+                          <div class="h-7 w-px bg-white/15"></div>
+                          <div>
+                            <div class="text-lg font-bold tabular-nums" x-text="ownerDashboard.waiting.length"></div>
+                            <div class="mt-0.5 text-[11px] text-white/70">Perlu Cek</div>
+                          </div>
+                        </div>
+                      </div>
+                    </template>
+                  </div>
+
+                  <!-- OWNER: 6 Laporan Prioritas (Clean Wise Hairline Rows) -->
+                  <template x-if="role === 'OWNER'">
+                    <div class="space-y-3 pt-1">
+                      <div class="flex items-center justify-between">
+                        <h2 class="text-sm font-bold text-[var(--text-primary)]">6 Laporan Prioritas</h2>
+                        <div class="flex gap-2">
+                          <button type="button" @click="runSpotCheck()" class="text-xs font-semibold text-[#163300] dark:text-[#9FE870] underline-offset-2 hover:underline">Spot-Check 5 Barang</button>
+                        </div>
+                      </div>
+
+                      <div class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
+                        <button type="button" @click="openReportDrilldown('pending')" class="flex min-h-[54px] w-full items-center justify-between gap-3 py-3 text-left transition hover:opacity-80">
+                          <div>
+                            <div class="text-sm font-semibold text-[var(--text-primary)]">Pending / Antrean</div>
+                            <div class="text-xs text-[var(--text-muted)]" x-text="ownerDashboard.pending.length + ' order menunggu dibayar'"></div>
+                          </div>
+                          <div class="flex items-center gap-2">
+                            <span class="text-sm font-bold tabular-nums text-[var(--status-pending)]" x-text="formatRp(ownerDashboard.pendingTotal)"></span>
+                            <span class="text-[var(--text-muted)]" aria-hidden="true">›</span>
+                          </div>
+                        </button>
+
+                        <button type="button" @click="openReportDrilldown('receivables')" class="flex min-h-[54px] w-full items-center justify-between gap-3 py-3 text-left transition hover:opacity-80">
+                          <div>
+                            <div class="text-sm font-semibold text-[var(--text-primary)]">Belum Bayar (Piutang)</div>
+                            <div class="text-xs text-[var(--text-muted)]" x-text="ownerDashboard.unpaid.length + ' pelanggan belum lunas'"></div>
+                          </div>
+                          <div class="flex items-center gap-2">
+                            <span class="text-sm font-bold tabular-nums text-[var(--status-unpaid)]" x-text="formatRp(ownerDashboard.receivableTotal)"></span>
+                            <span class="text-[var(--text-muted)]" aria-hidden="true">›</span>
+                          </div>
+                        </button>
+
+                        <button type="button" @click="openReportDrilldown('voids')" class="flex min-h-[54px] w-full items-center justify-between gap-3 py-3 text-left transition hover:opacity-80">
+                          <div>
+                            <div class="text-sm font-semibold text-[var(--text-primary)]">Dibatalkan (Audit Void)</div>
+                            <div class="text-xs text-[var(--text-muted)]" x-text="ownerDashboard.voided.length + ' nota batal + jam CCTV'"></div>
+                          </div>
+                          <div class="flex items-center gap-2">
+                            <span class="text-sm font-bold tabular-nums text-[var(--text-body)]" x-text="formatRp(ownerDashboard.voidTotal)"></span>
+                            <span class="text-[var(--text-muted)]" aria-hidden="true">›</span>
+                          </div>
+                        </button>
+
+                        <button type="button" @click="openReportDrilldown('fast')" class="flex min-h-[54px] w-full items-center justify-between gap-3 py-3 text-left transition hover:opacity-80">
+                          <div>
+                            <div class="text-sm font-semibold text-[var(--text-primary)]">Stok Paling Laku</div>
+                            <div class="text-xs text-[var(--text-muted)]">Top produk 30 hari &amp; stok menipis</div>
+                          </div>
+                          <div class="flex items-center gap-2">
+                            <span class="text-sm font-bold tabular-nums text-[var(--status-paid)]" x-text="ownerDashboard.fastList.length + ' SKU'"></span>
+                            <span class="text-[var(--text-muted)]" aria-hidden="true">›</span>
+                          </div>
+                        </button>
+
+                        <button type="button" @click="openReportDrilldown('slow')" class="flex min-h-[54px] w-full items-center justify-between gap-3 py-3 text-left transition hover:opacity-80">
+                          <div>
+                            <div class="text-sm font-semibold text-[var(--text-primary)]">Stok Belum Laku</div>
+                            <div class="text-xs text-[var(--text-muted)]" x-text="ownerDashboard.slowList.length + ' SKU modal tertahan'"></div>
+                          </div>
+                          <div class="flex items-center gap-2">
+                            <span class="text-sm font-bold tabular-nums text-[var(--text-body)]" x-text="formatRp(ownerDashboard.slowCapitalTotal)"></span>
+                            <span class="text-[var(--text-muted)]" aria-hidden="true">›</span>
+                          </div>
+                        </button>
+
+                        <button type="button" @click="openReportDrilldown('expiring')" class="flex min-h-[54px] w-full items-center justify-between gap-3 py-3 text-left transition hover:opacity-80">
+                          <div>
+                            <div class="text-sm font-semibold text-[var(--text-primary)]">Mendekati Kadaluarsa</div>
+                            <div class="text-xs text-[var(--text-muted)]">Expired, H-7, H-14, &amp; H-30</div>
+                          </div>
+                          <div class="flex items-center gap-2">
+                            <span class="text-sm font-bold tabular-nums text-[var(--status-unpaid)]" x-text="ownerDashboard.expiringList.length + ' Batch'"></span>
+                            <span class="text-[var(--text-muted)]" aria-hidden="true">›</span>
+                          </div>
+                        </button>
+                      </div>
+                    </div>
+                  </template>
+                </div>
+
+                <!-- RIGHT COLUMN: Antrean Aktif & Verifikasi (Actionable Right Away!) -->
+                <div class="space-y-4 lg:col-span-5">
+                  <!-- Owner Urgent Verification Box -->
+                  <template x-if="role === 'OWNER' && ownerDashboard.waiting.length > 0">
+                    <div class="space-y-2.5 rounded-[20px] border border-[var(--border-subtle)] bg-[var(--canvas-surface)] p-4">
+                      <div class="flex items-center justify-between">
+                        <h2 class="text-sm font-bold text-[var(--text-primary)]">Perlu Verifikasi Mutasi</h2>
+                        <span class="text-xs font-bold text-[var(--status-verify)]" x-text="ownerDashboard.waiting.length + ' nota'"></span>
+                      </div>
+                      <ul class="divide-y divide-[var(--border-subtle)]">
+                        <template x-for="ord in ownerDashboard.waiting" :key="ord.id">
+                          <li class="flex items-center justify-between gap-2 py-2.5">
+                            <div class="min-w-0">
+                              <div class="truncate text-sm font-semibold text-[var(--text-primary)]" x-text="ord.customer_name"></div>
+                              <div class="text-xs text-[var(--text-muted)]" x-text="(ord.payment_method || 'QRIS') + ' · ' + formatRp(ord.grand_total)"></div>
+                            </div>
+                            <button
+                              type="button"
+                              @click="approveOrder(ord)"
+                              class="min-h-[36px] shrink-0 rounded-full bg-[#9FE870] px-3.5 text-xs font-bold text-[#163300] active:scale-[0.98]">
+                              Lunas
+                            </button>
+                          </li>
+                        </template>
+                      </ul>
+                    </div>
+                  </template>
+
+                  <!-- Active Queue (Pick-to-Cashier) -->
+                  <div class="space-y-2">
+                    <div class="flex items-center justify-between">
+                      <h2 class="text-sm font-bold text-[var(--text-primary)]">Antrean Siap Bayar</h2>
+                      <button type="button" @click="activeTab = 'antrean'; orderFilter = 'PENDING'" class="text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)]">Lihat semua ›</button>
+                    </div>
+
+                    <template x-if="ownerDashboard.pending.length === 0">
+                      <p class="border-y border-[var(--border-subtle)] py-5 text-center text-xs text-[var(--text-muted)]">Belum ada antrean dari pelayan.</p>
+                    </template>
+
+                    <ul class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]" x-show="ownerDashboard.pending.length > 0">
+                      <template x-for="ord in ownerDashboard.pending.slice(0, 3)" :key="ord.id">
+                        <li class="flex items-center justify-between gap-3 py-3 pl-3" style="border-left: 3px solid var(--status-pending);">
+                          <div class="min-w-0">
+                            <div class="truncate text-sm font-bold text-[var(--text-primary)]" x-text="ord.queue_label || ord.customer_name"></div>
+                            <div class="text-xs font-semibold text-[#163300] dark:text-[#9FE870]" x-text="formatPhysicalCount(ord.items)"></div>
+                            <div class="text-[11px] text-[var(--text-muted)]" x-text="formatRp(ord.grand_total) + ' · oleh ' + ord.created_by"></div>
+                          </div>
+                          <button
+                            type="button"
+                            @click="loadPendingToCheckout(ord)"
+                            class="min-h-[38px] shrink-0 rounded-full bg-[#9FE870] px-4 text-xs font-bold text-[#163300] active:scale-[0.98]">
+                            Bayar
+                          </button>
+                        </li>
+                      </template>
+                    </ul>
+                  </div>
+
+                  <!-- Recent Activity for Staff -->
+                  <template x-if="role === 'STAFF'">
+                    <div class="space-y-2">
+                      <h2 class="text-sm font-bold text-[var(--text-primary)]">Transaksi Terbaru</h2>
+                      <ul class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
+                        <template x-for="ord in orders.slice(0, 4)" :key="ord.id">
+                          <li>
+                            <button
+                              type="button"
+                              @click="openReceiptForOrder(ord)"
+                              class="flex min-h-[54px] w-full items-center justify-between gap-3 py-2.5 pl-3 text-left"
+                              :style="'border-left: 3px solid ' + statusAccentColor(ord.status)">
+                              <div class="min-w-0">
+                                <div class="truncate text-sm font-semibold text-[var(--text-primary)]" x-text="ord.queue_label || ord.customer_name"></div>
+                                <div class="text-xs text-[var(--text-muted)]" x-text="statusLabel(ord.status) + ' · ' + formatTimeHms(ord.ordered_at)"></div>
+                              </div>
+                              <div class="shrink-0 text-right text-sm font-bold tabular-nums text-[var(--text-primary)]" x-text="formatRp(ord.grand_total)"></div>
+                            </button>
+                          </li>
+                        </template>
+                      </ul>
+                    </div>
+                  </template>
+                </div>
+              </div>
+            </section>
+          </template>
+
+          <!-- ===================================================== -->
+          <!-- TAB 2: ANTREAN & ORDER                                -->
+          <!-- ===================================================== -->
+          <template x-if="activeTab === 'antrean'">
+            <section aria-labelledby="h-antrean" class="space-y-4">
+              <div class="flex items-end justify-between pt-0.5">
+                <h1 id="h-antrean" class="text-[26px] font-extrabold tracking-tight text-[var(--text-primary)]">Antrean &amp; Order</h1>
+                <button
+                  type="button"
+                  @click="openNewTransaction()"
+                  class="min-h-[38px] rounded-full bg-[#9FE870] px-4 text-xs font-bold text-[#163300] active:scale-[0.98]">
+                  + Transaksi
+                </button>
+              </div>
+
+              <!-- Filter Pills -->
+              <div class="no-scrollbar flex gap-2 overflow-x-auto pb-1 text-xs font-semibold">
+                <button type="button" @click="orderFilter = 'PENDING'" :class="orderFilter === 'PENDING' ? 'bg-[#163300] text-white' : 'bg-[var(--canvas-subtle)] text-[var(--text-body)]'" class="min-h-[38px] shrink-0 rounded-full px-3.5">Antrean (<span x-text="orderCounts.PENDING"></span>)</button>
+                <button type="button" @click="orderFilter = 'WAITING_APPROVAL'" :class="orderFilter === 'WAITING_APPROVAL' ? 'bg-[#163300] text-white' : 'bg-[var(--canvas-subtle)] text-[var(--text-body)]'" class="min-h-[38px] shrink-0 rounded-full px-3.5">Verifikasi (<span x-text="orderCounts.WAITING_APPROVAL"></span>)</button>
+                <button type="button" @click="orderFilter = 'UNPAID'" :class="orderFilter === 'UNPAID' ? 'bg-[#163300] text-white' : 'bg-[var(--canvas-subtle)] text-[var(--text-body)]'" class="min-h-[38px] shrink-0 rounded-full px-3.5">Belum Bayar (<span x-text="orderCounts.UNPAID"></span>)</button>
+                <button type="button" @click="orderFilter = 'PAID'" :class="orderFilter === 'PAID' ? 'bg-[#163300] text-white' : 'bg-[var(--canvas-subtle)] text-[var(--text-body)]'" class="min-h-[38px] shrink-0 rounded-full px-3.5">Lunas (<span x-text="orderCounts.PAID"></span>)</button>
+                <button type="button" @click="orderFilter = 'VOIDED'" :class="orderFilter === 'VOIDED' ? 'bg-[#163300] text-white' : 'bg-[var(--canvas-subtle)] text-[var(--text-body)]'" class="min-h-[38px] shrink-0 rounded-full px-3.5">Batal (<span x-text="orderCounts.VOIDED"></span>)</button>
+              </div>
+
+              <template x-if="filteredOrders.length === 0">
+                <p class="py-12 text-center text-sm text-[var(--text-muted)]">Belum ada transaksi di status ini.</p>
+              </template>
+
+              <ul class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
+                <template x-for="ord in filteredOrders" :key="ord.id">
+                  <li class="py-4 pl-3.5" :style="'border-left: 3px solid ' + statusAccentColor(ord.status)">
+                    <div class="flex items-start justify-between gap-3">
+                      <div class="min-w-0">
+                        <div class="text-[15px] font-bold text-[var(--text-primary)]" x-text="ord.queue_label || ord.customer_name"></div>
+                        <div class="mt-0.5 text-xs text-[var(--text-muted)]">
+                          <span x-show="ord.queue_label" x-text="ord.customer_name + ' · '"></span>
+                          <span class="font-mono" x-text="ord.order_number"></span>
+                          <span> · oleh <strong class="text-[var(--text-body)]" x-text="ord.created_by"></strong> · <span x-text="formatTimeHms(ord.ordered_at)"></span></span>
+                        </div>
+                      </div>
+                      <div class="shrink-0 text-right">
+                        <div class="text-base font-extrabold tabular-nums text-[var(--text-primary)]" x-text="formatRp(ord.grand_total)"></div>
+                        <div class="text-[11px] font-semibold text-[var(--text-muted)]" x-text="statusLabel(ord.status)"></div>
+                      </div>
+                    </div>
+
+                    <!-- 3-Second Visual Physical Count -->
+                    <div class="mt-2 flex flex-wrap items-baseline justify-between gap-2">
+                      <span class="text-sm font-bold text-[#163300] dark:text-[#9FE870]" x-text="formatPhysicalCount(ord.items)"></span>
+                      <template x-if="ord.status === 'UNPAID'">
+                        <span class="text-xs font-bold text-[var(--status-unpaid)]" x-text="'Sisa: ' + formatRp(ord.grand_total - ord.paid_total)"></span>
+                      </template>
+                    </div>
+
+                    <p class="mt-1 text-xs leading-relaxed text-[var(--text-body)]" x-text="ord.items.map(i => i.qty + ' ' + i.unit + ' ' + i.name).join(' · ')"></p>
+
+                    <template x-if="ord.status === 'VOIDED'">
+                      <p class="mt-1.5 text-xs text-[var(--text-muted)]">
+                        Batal <span class="font-mono" x-text="formatTimeHms(ord.voided_at)"></span> (<span x-text="ord.voided_by"></span>): "<span x-text="ord.void_reason"></span>"
+                      </p>
+                    </template>
+
+                    <div class="mt-3 flex flex-wrap gap-2">
+                      <template x-if="ord.status === 'PENDING'">
+                        <button type="button" @click="loadPendingToCheckout(ord)" class="min-h-[40px] rounded-full bg-[#9FE870] px-4 text-xs font-bold text-[#163300] active:scale-[0.98]">Buka &amp; Terima Bayar</button>
+                      </template>
+                      <template x-if="role === 'OWNER' && ord.status === 'WAITING_APPROVAL'">
+                        <button type="button" @click="approveOrder(ord)" :disabled="isSubmitting" class="min-h-[40px] rounded-full bg-[#9FE870] px-4 text-xs font-bold text-[#163300] active:scale-[0.98]">Konfirmasi Lunas</button>
+                      </template>
+                      <template x-if="ord.status === 'UNPAID'">
+                        <button type="button" @click="openInstallmentDialog(ord)" class="min-h-[40px] rounded-full bg-[#9FE870] px-4 text-xs font-bold text-[#163300] active:scale-[0.98]">Catat Cicilan</button>
+                      </template>
+                      <button type="button" @click="openReceiptForOrder(ord)" class="min-h-[40px] rounded-full bg-[var(--canvas-subtle)] px-3.5 text-xs font-semibold text-[var(--text-primary)] active:scale-[0.98]">Nota WA</button>
+                      <template x-if="ord.status !== 'VOIDED'">
+                        <button type="button" @click="openVoidDialog(ord)" class="min-h-[40px] rounded-full px-3 text-xs font-semibold text-[var(--status-unpaid)] active:scale-[0.98]">Batalkan</button>
+                      </template>
+                    </div>
+                  </li>
+                </template>
+              </ul>
+            </section>
+          </template>
+
+          <!-- ===================================================== -->
+          <!-- TAB 3: STOK & RAK (+ Shift Laci Sub-Tab untuk Staff)  -->
+          <!-- ===================================================== -->
+          <template x-if="activeTab === 'stok'">
+            <section aria-labelledby="h-stok" class="space-y-4">
+              <div class="flex items-end justify-between pt-0.5">
+                <h1 id="h-stok" class="text-[26px] font-extrabold tracking-tight text-[var(--text-primary)]">Stok &amp; Rak</h1>
+                <template x-if="role === 'OWNER'">
+                  <button type="button" @click="openStockInDialog()" class="min-h-[38px] rounded-full bg-[#9FE870] px-4 text-xs font-bold text-[#163300] active:scale-[0.98]">+ Stok Masuk</button>
+                </template>
+              </div>
+
+              <!-- Staff Sub-Tab (Barang vs Shift Laci) -->
+              <template x-if="role === 'STAFF'">
+                <div class="grid grid-cols-2 rounded-full bg-[var(--canvas-subtle)] p-1 text-xs font-semibold">
+                  <button type="button" @click="stokSubTab = 'items'" :class="stokSubTab === 'items' ? 'bg-[var(--canvas-surface)] text-[var(--text-primary)]' : 'text-[var(--text-muted)]'" class="min-h-[36px] rounded-full">Daftar Barang</button>
+                  <button type="button" @click="stokSubTab = 'shift'" :class="stokSubTab === 'shift' ? 'bg-[var(--canvas-surface)] text-[var(--text-primary)]' : 'text-[var(--text-muted)]'" class="min-h-[36px] rounded-full">Shift Laci &amp; Kas Keluar</button>
+                </div>
+              </template>
+
+              <template x-if="role === 'OWNER' || stokSubTab === 'items'">
+                <div class="space-y-3">
+                  <label for="stok-search" class="visually-hidden">Cari nama barang atau lokasi rak</label>
+                  <input
+                    id="stok-search"
+                    x-model="stockSearchQuery"
+                    type="search"
+                    autocorrect="off"
+                    autocapitalize="none"
+                    spellcheck="false"
+                    placeholder="Cari nama barang, kode, atau rak..."
+                    class="min-h-[46px] w-full rounded-2xl border border-[var(--border-strong)] bg-[var(--canvas-surface)] px-4 text-sm text-[var(--text-primary)]">
+
+                  <div class="no-scrollbar flex gap-2 overflow-x-auto pb-1 text-xs font-semibold">
+                    <template x-for="rk in rackList" :key="rk">
+                      <button
+                        type="button"
+                        @click="rackFilter = rk"
+                        :class="rackFilter === rk ? 'bg-[#163300] text-white' : 'bg-[var(--canvas-subtle)] text-[var(--text-body)]'"
+                        class="min-h-[36px] shrink-0 rounded-full px-3.5"
+                        x-text="rk === 'ALL' ? 'Semua Rak' : rk">
+                      </button>
+                    </template>
+                  </div>
+
+                  <ul class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
+                    <template x-for="p in filteredProducts" :key="p.id">
+                      <li class="flex items-center justify-between gap-3 py-3.5">
+                        <div class="min-w-0 flex-1">
+                          <div class="text-sm font-bold text-[var(--text-primary)]" x-text="p.name"></div>
+                          <div class="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-[var(--text-muted)]">
+                            <span class="font-mono font-bold text-[var(--text-body)]" x-text="p.rack"></span>
+                            <span>Ecer <strong class="text-[var(--text-primary)]" x-text="formatRp(p.units[0].retail_price)"></strong></span>
+                            <span>Grosir <strong class="text-[var(--text-primary)]" x-text="formatRp(p.units[0].wholesale_price)"></strong></span>
+                            <template x-if="role === 'OWNER'">
+                              <span class="font-semibold text-[#163300] dark:text-[#9FE870]" x-text="'HPP ' + formatRp(p.cost_price)"></span>
+                            </template>
+                          </div>
+                        </div>
+                        <div class="shrink-0 text-right">
+                          <div :class="p.stock <= p.min_stock ? 'text-[var(--status-unpaid)]' : 'text-[var(--text-primary)]'" class="text-sm font-extrabold tabular-nums" x-text="p.stock + ' ' + p.base_unit"></div>
+                          <template x-if="role === 'OWNER'">
+                            <button type="button" @click="openStockInDialog(p)" class="mt-0.5 text-xs font-bold text-[#163300] dark:text-[#9FE870]">+ Masuk</button>
+                          </template>
+                        </div>
+                      </li>
+                    </template>
+                  </ul>
+                </div>
+              </template>
+            </section>
+          </template>
+
+          <!-- ===================================================== -->
+          <!-- TAB 4: LAPORAN & AUDIT (OWNER ONLY)                   -->
+          <!-- ===================================================== -->
+          <template x-if="role === 'OWNER' && activeTab === 'laporan'">
+            <section aria-labelledby="h-laporan" class="space-y-4">
+              <div class="flex items-end justify-between pt-0.5">
+                <h1 id="h-laporan" class="text-[26px] font-extrabold tracking-tight text-[var(--text-primary)]">Laporan &amp; Audit</h1>
+                <button type="button" @click="runSpotCheck()" class="min-h-[38px] rounded-full bg-[var(--wise-mint)] px-3.5 text-xs font-bold text-[#163300] dark:text-[#9FE870]">Spot-Check 5</button>
+              </div>
+
+              <div class="grid grid-cols-3 rounded-full bg-[var(--canvas-subtle)] p-1 text-xs font-semibold">
+                <button type="button" @click="laporanSubTab = 'reports'" :class="laporanSubTab === 'reports' ? 'bg-[var(--canvas-surface)] text-[var(--text-primary)]' : 'text-[var(--text-muted)]'" class="min-h-[36px] rounded-full">6 Laporan</button>
+                <button type="button" @click="laporanSubTab = 'shift'" :class="laporanSubTab === 'shift' ? 'bg-[var(--canvas-surface)] text-[var(--text-primary)]' : 'text-[var(--text-muted)]'" class="min-h-[36px] rounded-full">Shift Laci</button>
+                <button type="button" @click="laporanSubTab = 'timeline'" :class="laporanSubTab === 'timeline' ? 'bg-[var(--canvas-surface)] text-[var(--text-primary)]' : 'text-[var(--text-muted)]'" class="min-h-[36px] rounded-full">Timeline CCTV</button>
+              </div>
+
+              <!-- Sub: 6 Laporan -->
+              <template x-if="laporanSubTab === 'reports'">
+                <div class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
+                  <button type="button" @click="openReportDrilldown('pending')" class="flex min-h-[56px] w-full items-center justify-between py-3 text-left">
+                    <div><div class="text-sm font-bold">1. Pending / Antrean</div><div class="text-xs text-[var(--text-muted)]" x-text="ownerDashboard.pending.length + ' order menunggu'"></div></div>
+                    <strong class="tabular-nums text-[var(--status-pending)]" x-text="formatRp(ownerDashboard.pendingTotal)"></strong>
+                  </button>
+                  <button type="button" @click="openReportDrilldown('receivables')" class="flex min-h-[56px] w-full items-center justify-between py-3 text-left">
+                    <div><div class="text-sm font-bold">2. Belum Bayar (Piutang)</div><div class="text-xs text-[var(--text-muted)]" x-text="ownerDashboard.unpaid.length + ' nota piutang'"></div></div>
+                    <strong class="tabular-nums text-[var(--status-unpaid)]" x-text="formatRp(ownerDashboard.receivableTotal)"></strong>
+                  </button>
+                  <button type="button" @click="openReportDrilldown('voids')" class="flex min-h-[56px] w-full items-center justify-between py-3 text-left">
+                    <div><div class="text-sm font-bold">3. Dibatalkan (Audit Void)</div><div class="text-xs text-[var(--text-muted)]" x-text="ownerDashboard.voided.length + ' transaksi batal'"></div></div>
+                    <strong class="tabular-nums" x-text="formatRp(ownerDashboard.voidTotal)"></strong>
+                  </button>
+                  <button type="button" @click="openReportDrilldown('fast')" class="flex min-h-[56px] w-full items-center justify-between py-3 text-left">
+                    <div><div class="text-sm font-bold">4. Stok Paling Laku</div><div class="text-xs text-[var(--text-muted)]">Top produk terlaris 30 hari</div></div>
+                    <strong class="tabular-nums text-[var(--status-paid)]" x-text="ownerDashboard.fastList.length + ' SKU'"></strong>
+                  </button>
+                  <button type="button" @click="openReportDrilldown('slow')" class="flex min-h-[56px] w-full items-center justify-between py-3 text-left">
+                    <div><div class="text-sm font-bold">5. Stok Belum Laku</div><div class="text-xs text-[var(--text-muted)]" x-text="ownerDashboard.slowList.length + ' SKU tanpa terjual'"></div></div>
+                    <strong class="tabular-nums" x-text="formatRp(ownerDashboard.slowCapitalTotal)"></strong>
+                  </button>
+                  <button type="button" @click="openReportDrilldown('expiring')" class="flex min-h-[56px] w-full items-center justify-between py-3 text-left">
+                    <div><div class="text-sm font-bold">6. Mendekati Kadaluarsa</div><div class="text-xs text-[var(--text-muted)]">Expired / H-7 / H-14 / H-30</div></div>
+                    <strong class="tabular-nums text-[var(--status-unpaid)]" x-text="ownerDashboard.expiringList.length + ' Batch'"></strong>
+                  </button>
+                </div>
+              </template>
+
+              <!-- Sub: Timeline CCTV -->
+              <template x-if="laporanSubTab === 'timeline'">
+                <div class="space-y-3">
+                  <p class="text-xs text-[var(--text-muted)]">Cocokkan jam presisi sampai detik di bawah dengan rekaman kamera CCTV kasir.</p>
+                  <ul class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
+                    <template x-for="(ev, i) in cctvTimeline" :key="i">
+                      <li class="py-3 pl-3.5" :style="'border-left: 3px solid ' + ev.accent">
+                        <div class="flex items-baseline justify-between">
+                          <span class="font-mono text-xs font-bold text-[var(--text-primary)]" x-text="ev.hms"></span>
+                          <span class="text-[11px] font-semibold text-[var(--text-muted)]" x-text="ev.kind"></span>
+                        </div>
+                        <div class="mt-0.5 text-sm font-semibold text-[var(--text-primary)]" x-text="ev.title"></div>
+                        <div class="text-xs text-[var(--text-muted)]" x-text="ev.detail"></div>
+                      </li>
+                    </template>
+                  </ul>
+                </div>
+              </template>
+            </section>
+          </template>
+
+          <!-- ===================================================== -->
+          <!-- SHARED SHIFT LACI PANEL (Staff stokSubTab / Owner)    -->
+          <!-- ===================================================== -->
+          <template x-if="(activeTab === 'stok' && role === 'STAFF' && stokSubTab === 'shift') || (activeTab === 'laporan' && role === 'OWNER' && laporanSubTab === 'shift')">
+            <section aria-label="Shift Laci dan Kas Keluar" class="mt-4 space-y-5">
+              <template x-if="shift && shift.status === 'OPEN'">
+                <div class="space-y-5">
+                  <div class="flex items-baseline justify-between border-b border-[var(--border-subtle)] pb-3">
+                    <div>
+                      <div class="text-xs text-[var(--text-muted)]">PIC Laci · Dibuka <span x-text="formatTimeHms(shift.opened_at)"></span></div>
+                      <div class="text-base font-bold text-[var(--text-primary)]" x-text="shift.pic_name"></div>
+                    </div>
+                    <div class="text-right">
+                      <div class="text-xs text-[var(--text-muted)]">Modal Awal</div>
+                      <div class="text-sm font-bold tabular-nums" x-text="formatRp(shift.opening_cash)"></div>
+                    </div>
+                  </div>
+
+                  <!-- Expected Cash ONLY visible to Owner -->
+                  <template x-if="role === 'OWNER'">
+                    <div class="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
+                      <span class="text-sm text-[var(--text-body)]">Total Uang Sistem di Laci</span>
+                      <strong class="text-lg tabular-nums text-[var(--status-paid)]" x-text="formatRp(shift.expected_cash)"></strong>
+                    </div>
+                  </template>
+
+                  <!-- Form Kas Keluar Wajib Foto WebP -->
+                  <form @submit.prevent="submitCashMovement()" class="space-y-3 border-b border-[var(--border-subtle)] pb-5">
+                    <h2 class="text-sm font-bold text-[var(--text-primary)]">Kas Keluar Laci / Setor Drop Box</h2>
+                    <div class="grid grid-cols-2 gap-2">
+                      <button type="button" @click="movementForm.type = 'CASH_OUT'" :class="movementForm.type === 'CASH_OUT' ? 'bg-[#163300] text-white' : 'bg-[var(--canvas-subtle)] text-[var(--text-body)]'" class="min-h-[40px] rounded-full text-xs font-semibold">Bayar Sales / Belanja</button>
+                      <button type="button" @click="movementForm.type = 'CASH_DROP'" :class="movementForm.type === 'CASH_DROP' ? 'bg-[#163300] text-white' : 'bg-[var(--canvas-subtle)] text-[var(--text-body)]'" class="min-h-[40px] rounded-full text-xs font-semibold">Setor ke Drop Box</button>
+                    </div>
+                    <div>
+                      <label for="mv-amount" class="block text-xs font-medium text-[var(--text-muted)]">Nominal (Rp)</label>
+                      <input id="mv-amount" x-model="movementForm.amount" type="text" inputmode="numeric" placeholder="50000" class="mt-1 min-h-[46px] w-full rounded-2xl bg-[var(--canvas-subtle)] px-4 font-semibold tabular-nums">
+                    </div>
+                    <div>
+                      <label for="mv-notes" class="block text-xs font-medium text-[var(--text-muted)]">Keterangan</label>
+                      <input id="mv-notes" x-model="movementForm.notes" type="text" placeholder="Contoh: Bayar sales plastik / beli galon" class="mt-1 min-h-[46px] w-full rounded-2xl bg-[var(--canvas-subtle)] px-4 text-sm">
+                    </div>
+                    <div>
+                      <label for="mv-proof" class="block text-xs font-medium text-[var(--text-muted)]">Foto Bukti Nota (otomatis dikompres WebP)</label>
+                      <input
+                        id="mv-proof"
+                        x-ref="proofFileInput"
+                        @change="handleProofFileChange($event)"
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        class="mt-1 block w-full text-xs text-[var(--text-body)] file:mr-3 file:min-h-[40px] file:rounded-full file:border-0 file:bg-[var(--wise-mint)] file:px-4 file:text-xs file:font-bold file:text-[#163300]">
+                      <template x-if="movementForm.proof_data_url">
+                        <div class="mt-2 flex items-center gap-3">
+                          <img :src="movementForm.proof_data_url" alt="Preview nota WebP" class="h-14 w-14 rounded-xl border border-[var(--border-subtle)] object-cover">
+                          <span class="text-xs font-semibold text-[var(--status-paid)]" x-text="movementForm.proof_size_kb + ' KB WebP — siap kirim ke Telegram Owner'"></span>
+                        </div>
+                      </template>
+                    </div>
+                    <template x-if="movementForm.error">
+                      <p class="text-xs font-semibold text-[var(--status-unpaid)]" x-text="movementForm.error"></p>
+                    </template>
+                    <button type="submit" :disabled="isSubmitting || movementForm.compressing" class="min-h-[46px] w-full rounded-full bg-[var(--wise-mint)] text-sm font-bold text-[#163300] dark:text-[#9FE870] active:scale-[0.98]">
+                      Simpan &amp; Kirim Bukti ke Owner
+                    </button>
+                  </form>
+
+                  <!-- Form Tutup Kas Blind Count -->
+                  <form @submit.prevent="submitCloseShift()" class="space-y-3 border-b border-[var(--border-subtle)] pb-5">
+                    <h2 class="text-sm font-bold text-[var(--text-primary)]">Tutup Kas (Blind Count)</h2>
+                    <p class="text-xs text-[var(--text-muted)]">
+                      <span x-show="role === 'STAFF'">Total sistem disembunyikan. Hitung fisik uang laci di bawah CCTV lalu masukkan angkanya.</span>
+                      <span x-show="role === 'OWNER'">Masukkan hasil hitung uang fisik laci untuk rekonsiliasi.</span>
+                    </p>
+                    <div>
+                      <label for="close-actual" class="block text-xs font-medium text-[var(--text-muted)]">Uang Fisik di Laci (Rp)</label>
+                      <input id="close-actual" x-model="closeShiftForm.actual_cash" type="text" inputmode="numeric" placeholder="695000" class="mt-1 min-h-[48px] w-full rounded-2xl bg-[var(--canvas-subtle)] px-4 text-lg font-bold tabular-nums">
+                    </div>
+                    <button type="submit" :disabled="isSubmitting" class="min-h-[48px] w-full rounded-full bg-[#9FE870] text-sm font-bold text-[#163300] active:scale-[0.98]">
+                      Tutup Shift &amp; Kirim Laporan
+                    </button>
+                  </form>
+
+                  <!-- Movement History -->
+                  <div>
+                    <h3 class="text-xs font-bold tracking-wide text-[var(--text-muted)] uppercase">Riwayat Kas Keluar Shift Ini</h3>
+                    <ul class="mt-2 divide-y divide-[var(--border-subtle)]">
+                      <template x-for="m in shift.movements" :key="m.id">
+                        <li class="flex items-center justify-between py-2.5 text-sm">
+                          <div>
+                            <div class="font-semibold text-[var(--text-primary)]" x-text="m.notes"></div>
+                            <div class="text-xs text-[var(--text-muted)]" x-text="formatTimeHms(m.created_at) + ' · ' + m.actor + ' · ' + m.proof_label"></div>
+                          </div>
+                          <strong class="tabular-nums text-[var(--status-unpaid)]" x-text="'-' + formatRp(m.amount)"></strong>
+                        </li>
+                      </template>
+                    </ul>
+                  </div>
+                </div>
+              </template>
+
+              <template x-if="!shift || shift.status === 'CLOSED'">
+                <div class="space-y-4">
+                  <template x-if="lastClosedSummary">
+                    <div class="border-y border-[var(--border-subtle)] py-3.5 pl-3.5" style="border-left: 3px solid var(--status-verify);">
+                      <div class="text-sm font-bold">Shift Ditutup · <span x-text="lastClosedSummary.pic_name"></span></div>
+                      <template x-if="role === 'STAFF'">
+                        <p class="mt-1 text-xs text-[var(--text-body)]">
+                          Uang fisik <strong x-text="formatRp(lastClosedSummary.actual_cash)"></strong> tercatat &amp; laporan selisih terkirim ke Owner.
+                        </p>
+                      </template>
+                      <template x-if="role === 'OWNER'">
+                        <div class="mt-2 grid grid-cols-3 gap-2 text-xs">
+                          <div><span class="text-[var(--text-muted)]">Sistem</span><div class="font-bold tabular-nums" x-text="formatRp(lastClosedSummary.expected_cash)"></div></div>
+                          <div><span class="text-[var(--text-muted)]">Fisik</span><div class="font-bold tabular-nums" x-text="formatRp(lastClosedSummary.actual_cash)"></div></div>
+                          <div><span class="text-[var(--text-muted)]">Selisih</span><div :class="lastClosedSummary.variance < 0 ? 'text-[var(--status-unpaid)]' : 'text-[var(--status-paid)]'" class="font-bold tabular-nums" x-text="formatRp(lastClosedSummary.variance)"></div></div>
+                        </div>
+                      </template>
+                    </div>
+                  </template>
+
+                  <form @submit.prevent="submitOpenShift()" class="space-y-3">
+                    <h2 class="text-sm font-bold">Buka Shift Laci Baru</h2>
+                    <div>
+                      <label for="open-pic" class="block text-xs font-medium text-[var(--text-muted)]">PIC Laci</label>
+                      <input id="open-pic" x-model="openShiftForm.pic_name" type="text" class="mt-1 min-h-[46px] w-full rounded-2xl bg-[var(--canvas-subtle)] px-4 text-sm">
+                    </div>
+                    <div>
+                      <label for="open-cash" class="block text-xs font-medium text-[var(--text-muted)]">Modal Uang Receh Awal (Rp)</label>
+                      <input id="open-cash" x-model="openShiftForm.opening_cash" type="text" inputmode="numeric" class="mt-1 min-h-[46px] w-full rounded-2xl bg-[var(--canvas-subtle)] px-4 font-bold tabular-nums">
+                    </div>
+                    <button type="submit" class="min-h-[48px] w-full rounded-full bg-[#9FE870] text-sm font-bold text-[#163300]">Buka Shift Kasir</button>
+                  </form>
+                </div>
+              </template>
+            </section>
+          </template>
+
+        </div>
+      </main>
+
+      <!-- ========================================================= -->
+      <!-- MOBILE BOTTOM NAVIGATION WITH CLEAR ICONS (Wise Style)    -->
+      <!-- ========================================================= -->
+      <nav aria-label="Navigasi Bawah" class="fixed right-0 bottom-0 left-0 z-20 mx-auto max-w-[480px] border-t border-[var(--border-subtle)] bg-[var(--canvas-surface)]/95 px-2 py-1.5 backdrop-blur-sm lg:hidden">
+        <div :class="role === 'OWNER' ? 'grid-cols-4' : 'grid-cols-3'" class="grid gap-1">
+          <button
+            type="button"
+            @click="activeTab = 'beranda'"
+            :aria-current="activeTab === 'beranda' ? 'page' : false"
+            :class="activeTab === 'beranda' ? 'text-[#163300] dark:text-[#9FE870] font-bold' : 'text-[var(--text-muted)] font-medium'"
+            class="flex min-h-[50px] flex-col items-center justify-center gap-0.5 text-[11px]">
+            <svg class="h-5 w-5" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m3 10 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+            <span>Beranda</span>
           </button>
 
           <button
             type="button"
-            @click="resetDemoState(true)"
-            class="min-h-[34px] rounded-lg px-2 text-xs text-[var(--text-muted)] underline-offset-2 hover:underline active:scale-[0.98]">
-            Reset
+            @click="activeTab = 'antrean'"
+            :aria-current="activeTab === 'antrean' ? 'page' : false"
+            :class="activeTab === 'antrean' ? 'text-[#163300] dark:text-[#9FE870] font-bold' : 'text-[var(--text-muted)] font-medium'"
+            class="flex min-h-[50px] flex-col items-center justify-center gap-0.5 text-[11px]">
+            <svg class="h-5 w-5" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6M9 16h4"/></svg>
+            <span>Antrean (<span x-text="orderCounts.PENDING"></span>)</span>
           </button>
+
+          <button
+            type="button"
+            @click="activeTab = 'stok'"
+            :aria-current="activeTab === 'stok' ? 'page' : false"
+            :class="activeTab === 'stok' ? 'text-[#163300] dark:text-[#9FE870] font-bold' : 'text-[var(--text-muted)] font-medium'"
+            class="flex min-h-[50px] flex-col items-center justify-center gap-0.5 text-[11px]">
+            <svg class="h-5 w-5" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+            <span>Stok &amp; Rak</span>
+          </button>
+
+          <template x-if="role === 'OWNER'">
+            <button
+              type="button"
+              @click="activeTab = 'laporan'"
+              :aria-current="activeTab === 'laporan' ? 'page' : false"
+              :class="activeTab === 'laporan' ? 'text-[#163300] dark:text-[#9FE870] font-bold' : 'text-[var(--text-muted)] font-medium'"
+              class="flex min-h-[50px] flex-col items-center justify-center gap-0.5 text-[11px]">
+              <svg class="h-5 w-5" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
+              <span>Laporan</span>
+            </button>
+          </template>
+        </div>
+      </nav>
+    </div>
+
+    <!-- ========================================================= -->
+    <!-- WISE 2-STEP FULL-SCREEN TRANSACTION FLOW (<dialog>)       -->
+    <!-- ========================================================= -->
+    <dialog x-ref="txDialog" closedby="any" aria-labelledby="tx-heading" class="wise-modal">
+      <!-- Top Bar (Close X or Back <) -->
+      <div class="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5">
+        <div class="flex items-center gap-2">
+          <template x-if="txStep === 1">
+            <button type="button" @click="closeTxDialog()" aria-label="Tutup kasir" class="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--canvas-subtle)] text-base font-bold text-[var(--text-primary)] active:scale-[0.95]">✕</button>
+          </template>
+          <template x-if="txStep === 2">
+            <button type="button" @click="backToStep1()" aria-label="Kembali ke keranjang" class="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--canvas-subtle)] text-lg font-bold text-[var(--text-primary)] active:scale-[0.95]">‹</button>
+          </template>
+          <span class="text-xs font-semibold text-[var(--text-muted)]" x-text="txStep === 1 ? 'Langkah 1 dari 2' : 'Langkah 2 dari 2'"></span>
+        </div>
+
+        <!-- Price Tier Quick Pill -->
+        <div class="inline-flex rounded-full bg-[var(--canvas-subtle)] p-0.5 text-xs font-bold" role="group" aria-label="Mode Harga">
+          <button type="button" @click="setPriceTier('RETAIL')" :aria-pressed="priceTier === 'RETAIL'" :class="priceTier === 'RETAIL' ? 'bg-[var(--canvas-surface)] text-[var(--text-primary)]' : 'text-[var(--text-muted)]'" class="min-h-[34px] rounded-full px-3">Ecer</button>
+          <button type="button" @click="setPriceTier('WHOLESALE')" :aria-pressed="priceTier === 'WHOLESALE'" :class="priceTier === 'WHOLESALE' ? 'bg-[#163300] text-[#9FE870]' : 'text-[var(--text-muted)]'" class="min-h-[34px] rounded-full px-3">Grosir</button>
         </div>
       </div>
 
-      <!-- Staff Wi-Fi & Blind Policy Banner (zero HPP) -->
-      <template x-if="role === 'STAFF'">
-        <div class="flex items-center justify-between border-t border-[var(--border-subtle)] px-4 py-1.5 text-xs text-[var(--text-muted)]">
-          <span class="flex items-center gap-1.5">
-            <span class="inline-block h-2 w-2 rounded-full bg-[var(--accent-brand)]" aria-hidden="true"></span>
-            Terhubung Wi-Fi Toko
-          </span>
-          <span>Harga &amp; Modal Terkunci</span>
-        </div>
-      </template>
-    </header>
+      <!-- STEP 1: PILIH BARANG & KERANJANG -->
+      <template x-if="txStep === 1">
+        <div class="flex min-h-0 flex-1 flex-col">
+          <div class="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+            <h1 id="tx-heading" class="text-2xl leading-tight font-extrabold tracking-tight text-[var(--text-primary)]">Mau beli apa?</h1>
 
-    <!-- Main Open-Canvas Content -->
-    <main class="flex-1 px-4 pt-3">
-
-      <!-- ========================================================= -->
-      <!-- LAYAR 1: KASIR 3-KETUK                                    -->
-      <!-- ========================================================= -->
-      <template x-if="activeTab === 'kasir'">
-        <section aria-labelledby="heading-kasir" class="pb-32">
-          <h1 id="heading-kasir" class="visually-hidden">Kasir 3-Ketuk</h1>
-
-          <!-- Grounded 2-Row Composer / Search Box (rounded-2xl, NOT rounded-full) -->
-          <div
-            :class="searchShake ? 'animate-shake border-[var(--status-unpaid)]' : 'border-[var(--border-strong)]'"
-            class="rounded-2xl border bg-[var(--canvas-surface)] p-3">
+            <!-- Grounded Search Input (rounded-2xl) -->
             <search>
-              <form @submit.prevent="submitSearch($event)" class="flex items-center gap-2">
-                <label for="kasir-search" class="visually-hidden">Cari kode barang, barcode, atau ketik cepat seperti 2 dus cup</label>
+              <form @submit.prevent="submitSearch($event)" :class="searchShake ? 'animate-shake border-[var(--status-unpaid)]' : 'border-[var(--border-strong)]'" class="flex items-center gap-2 rounded-2xl border bg-[var(--canvas-bg)] p-1.5">
+                <label for="kasir-search" class="visually-hidden">Cari kode barang atau ketik cepat seperti 2 dus cup</label>
                 <input
                   id="kasir-search"
                   x-ref="searchInput"
@@ -121,1324 +944,448 @@
                   autocapitalize="none"
                   spellcheck="false"
                   enterkeyhint="search"
-                  placeholder='Ketik kode atau "2 dus cup"...'
-                  class="min-h-[44px] w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--canvas-bg)] px-3 text-[var(--text-primary)] placeholder:text-[var(--text-subtle)]">
-
-                <button
-                  type="button"
-                  @click="openDialog('scanDialog')"
-                  aria-label="Scan barcode kamera"
-                  class="min-h-[44px] shrink-0 rounded-xl border border-[var(--border-strong)] bg-[var(--canvas-subtle)] px-3 text-xs font-semibold text-[var(--text-primary)] active:scale-[0.98]">
-                  Scan
-                </button>
-                <button
-                  type="submit"
-                  class="min-h-[44px] shrink-0 rounded-xl bg-[var(--accent-brand)] px-3.5 text-sm font-semibold text-white active:scale-[0.98]">
-                  Tambah
-                </button>
+                  placeholder='Ketik "2 dus cup" atau kode...'
+                  class="min-h-[42px] w-full bg-transparent px-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-subtle)] focus:outline-none">
+                <button type="button" @click="openDialog('scanDialog')" class="min-h-[40px] shrink-0 rounded-xl bg-[var(--canvas-subtle)] px-3 text-xs font-bold text-[var(--text-primary)]">Scan</button>
+                <button type="submit" class="min-h-[40px] shrink-0 rounded-xl bg-[#9FE870] px-3.5 text-xs font-bold text-[#163300]">Tambah</button>
               </form>
             </search>
 
-            <!-- Row 2: Customer Picker + Global Ecer/Grosir Toggle -->
-            <div class="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2.5">
-              <div class="flex w-full items-center gap-1.5 sm:w-auto sm:flex-1">
-                <label for="kasir-customer" class="visually-hidden">Pilih Pelanggan</label>
-                <select
-                  id="kasir-customer"
-                  :value="selectedCustomerId"
-                  @change="onCustomerSelect($event.target.value)"
-                  class="min-h-[40px] min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--canvas-bg)] px-2.5 text-sm font-medium text-[var(--text-primary)]">
-                  <template x-for="c in customers" :key="c.id">
-                    <option :value="c.id" x-text="c.name + (c.default_tier === 'WHOLESALE' ? ' (Grosir)' : '')"></option>
-                  </template>
-                </select>
-                <button
-                  type="button"
-                  @click="openDialog('customerDialog')"
-                  class="min-h-[40px] shrink-0 rounded-lg border border-[var(--border-subtle)] px-2.5 text-xs font-medium text-[var(--text-body)] active:scale-[0.98]">
-                  + Pelanggan
-                </button>
-              </div>
-
-              <div class="ml-auto inline-flex rounded-lg border border-[var(--border-strong)] bg-[var(--canvas-subtle)] p-0.5 text-xs font-semibold" role="group" aria-label="Mode Harga">
-                <button
-                  type="button"
-                  @click="setPriceTier('RETAIL')"
-                  :aria-pressed="priceTier === 'RETAIL'"
-                  :class="priceTier === 'RETAIL' ? 'bg-[var(--canvas-surface)] text-[var(--text-primary)]' : 'text-[var(--text-muted)]'"
-                  class="min-h-[36px] rounded-md px-3 active:scale-[0.98]">
-                  Ecer
-                </button>
-                <button
-                  type="button"
-                  @click="setPriceTier('WHOLESALE')"
-                  :aria-pressed="priceTier === 'WHOLESALE'"
-                  :class="priceTier === 'WHOLESALE' ? 'bg-[var(--canvas-surface)] text-[var(--accent-brand)]' : 'text-[var(--text-muted)]'"
-                  class="min-h-[36px] rounded-md px-3 active:scale-[0.98]">
-                  Grosir
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <!-- Quick-Type Live Match Results (Open Canvas List) -->
-          <template x-if="searchQuery.trim().length > 0">
-            <div class="mt-3 border-b border-[var(--border-subtle)] pb-2">
-              <div class="mb-1 flex items-center justify-between text-xs text-[var(--text-muted)]">
-                <span>Hasil pencocokan cepat (Enter untuk pilih teratas)</span>
-                <button type="button" @click="searchQuery = ''" class="underline">Tutup</button>
-              </div>
-              <template x-if="searchResults.length === 0">
-                <p class="py-4 text-center text-sm text-[var(--text-muted)]">Barang tidak ditemukan untuk "<span x-text="searchQuery"></span>".</p>
-              </template>
-              <ul class="divide-y divide-[var(--border-subtle)]">
+            <!-- Instant Search Matches -->
+            <template x-if="searchQuery.trim().length > 0">
+              <div class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
+                <template x-if="searchResults.length === 0">
+                  <p class="py-4 text-center text-xs text-[var(--text-muted)]">Tidak ditemukan "<span x-text="searchQuery"></span>".</p>
+                </template>
                 <template x-for="m in searchResults" :key="m.product.id">
-                  <li>
-                    <button
-                      type="button"
-                      @click="addMatchToCart(m)"
-                      class="flex w-full items-center justify-between gap-3 py-3 text-left transition-transform active:scale-[0.99]">
-                      <div class="min-w-0 flex-1">
-                        <div class="flex items-baseline gap-2">
-                          <span class="truncate font-semibold text-[var(--text-primary)]" x-text="m.product.name"></span>
-                        </div>
-                        <div class="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[var(--text-muted)]">
-                          <span class="font-mono font-semibold text-[var(--text-body)]" x-text="m.product.rack"></span>
-                          <span class="font-mono" x-text="m.product.sku"></span>
-                          <span>Stok: <strong class="text-[var(--text-primary)]" x-text="m.product.stock + ' ' + m.product.base_unit"></strong></span>
-                        </div>
-                      </div>
-                      <div class="shrink-0 text-right">
-                        <div class="text-sm font-semibold tabular-nums text-[var(--accent-brand)]" x-text="formatRp(unitPriceFor(m.selectedUnit))"></div>
-                        <div class="text-xs font-medium text-[var(--text-muted)]" x-text="'+' + m.qty + ' ' + m.selectedUnit.unit"></div>
-                      </div>
-                    </button>
-                  </li>
-                </template>
-              </ul>
-            </div>
-          </template>
-
-          <!-- Quick Browse Chips when cart & search empty -->
-          <template x-if="searchQuery.trim() === '' && cart.length === 0">
-            <div class="mt-6">
-              <h2 class="text-xs font-semibold tracking-wide text-[var(--text-muted)] uppercase">Barang Sering Dicari (Ketuk untuk Tambah)</h2>
-              <ul class="mt-2 divide-y divide-[var(--border-subtle)] border-t border-b border-[var(--border-subtle)]">
-                <template x-for="p in products.slice(0, 6)" :key="p.id">
-                  <li>
-                    <button
-                      type="button"
-                      @click="addProductDirect(p)"
-                      class="flex min-h-[56px] w-full items-center justify-between gap-3 py-2.5 text-left active:scale-[0.99]">
-                      <div class="min-w-0">
-                        <div class="truncate text-sm font-medium text-[var(--text-primary)]" x-text="p.name"></div>
-                        <div class="text-xs text-[var(--text-muted)]">
-                          <span class="font-mono font-semibold text-[var(--text-body)]" x-text="p.rack"></span>
-                          <span> · Stok <span x-text="p.stock + ' ' + p.base_unit"></span></span>
-                        </div>
-                      </div>
-                      <div class="shrink-0 text-right">
-                        <div class="text-sm font-semibold tabular-nums text-[var(--text-primary)]" x-text="formatRp(unitPriceFor(p.units[0]))"></div>
-                        <div class="text-xs text-[var(--text-muted)]" x-text="'/ ' + p.units[0].unit"></div>
-                      </div>
-                    </button>
-                  </li>
-                </template>
-              </ul>
-              <p class="mt-3 text-xs text-[var(--text-muted)]">
-                Tips cepat: coba ketik <code class="font-mono text-[var(--text-primary)]">2 dus cup</code>, <code class="font-mono text-[var(--text-primary)]">3 renceng kopi</code>, atau <code class="font-mono text-[var(--text-primary)]">0.5 kg gula</code> lalu tekan Enter.
-              </p>
-            </div>
-          </template>
-
-          <!-- Cart Items (Open Canvas, Zero Nested Cards, Zero Dropdowns) -->
-          <template x-if="cart.length > 0">
-            <div class="mt-4">
-              <div class="flex items-center justify-between pb-2">
-                <h2 class="text-sm font-semibold text-[var(--text-primary)]">
-                  Keranjang <span class="text-[var(--text-muted)]" x-text="'(' + cartPhysicalSummary + ')'"></span>
-                </h2>
-                <button type="button" @click="clearCart()" class="min-h-[36px] px-2 text-xs text-[var(--status-unpaid)]">Kosongkan</button>
-              </div>
-
-              <ul class="divide-y divide-[var(--border-subtle)] border-t border-b border-[var(--border-subtle)]">
-                <template x-for="(item, idx) in cart" :key="item.product_id + '-' + item.unit">
-                  <li class="py-3">
-                    <div class="flex items-start justify-between gap-2">
-                      <div class="min-w-0 flex-1">
-                        <div class="font-semibold text-[var(--text-primary)]" x-text="item.name"></div>
-                        <div class="mt-0.5 text-xs text-[var(--text-muted)]">
-                          <span class="font-mono font-semibold text-[var(--text-body)]" x-text="item.rack"></span>
-                          <span> · </span>
-                          <span x-text="formatRp(item.unit_price) + ' / ' + item.unit"></span>
-                        </div>
-                      </div>
-                      <div class="shrink-0 text-right font-semibold tabular-nums text-[var(--text-primary)]" x-text="formatRp(item.qty * item.unit_price)"></div>
-                    </div>
-
-                    <div class="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-                      <!-- Zero Dropdown: Plain text for 1 unit, Segmented Toggle for 2+ units -->
-                      <div>
-                        <template x-if="item.units.length === 1">
-                          <span class="text-xs font-medium text-[var(--text-muted)]">Satuan: <strong class="text-[var(--text-primary)]" x-text="item.unit"></strong></span>
-                        </template>
-                        <template x-if="item.units.length > 1">
-                          <div class="inline-flex rounded-lg border border-[var(--border-strong)] bg-[var(--canvas-subtle)] p-0.5 text-xs font-medium" role="group" aria-label="Pilih satuan">
-                            <template x-for="u in item.units" :key="u.unit">
-                              <button
-                                type="button"
-                                @click="changeCartItemUnit(idx, u)"
-                                :aria-pressed="item.unit === u.unit"
-                                :class="item.unit === u.unit ? 'bg-[var(--canvas-surface)] text-[var(--text-primary)] font-semibold' : 'text-[var(--text-muted)]'"
-                                class="min-h-[34px] rounded-md px-2.5 active:scale-[0.98]"
-                                x-text="u.unit">
-                              </button>
-                            </template>
-                          </div>
-                        </template>
-                      </div>
-
-                      <!-- Qty Stepper (min 44px touch targets) -->
-                      <div class="inline-flex items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--canvas-surface)] p-0.5">
-                        <button
-                          type="button"
-                          @click="stepCartQty(idx, -1)"
-                          aria-label="Kurangi jumlah"
-                          class="flex min-h-[38px] min-w-[38px] items-center justify-center rounded-md text-base font-semibold text-[var(--text-primary)] active:scale-[0.95]">
-                          −
-                        </button>
-                        <span class="min-w-[2.25rem] text-center text-sm font-semibold tabular-nums text-[var(--text-primary)]" x-text="item.qty"></span>
-                        <button
-                          type="button"
-                          @click="stepCartQty(idx, 1)"
-                          aria-label="Tambah jumlah"
-                          class="flex min-h-[38px] min-w-[38px] items-center justify-center rounded-md text-base font-semibold text-[var(--text-primary)] active:scale-[0.95]">
-                          +
-                        </button>
-                      </div>
-                    </div>
-                  </li>
-                </template>
-              </ul>
-
-              <!-- Optional Queue Label for Pick-to-Cashier -->
-              <div class="mt-3">
-                <label for="queue-label" class="block text-xs font-medium text-[var(--text-muted)]">Nama singkat pembeli (opsional untuk kirim ke kasir)</label>
-                <input
-                  id="queue-label"
-                  x-model="queueLabel"
-                  type="text"
-                  placeholder="Misal: Ibu Kerudung Biru"
-                  class="mt-1 min-h-[44px] w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--canvas-surface)] px-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-subtle)]">
-              </div>
-            </div>
-          </template>
-
-          <!-- Sticky Checkout Bar -->
-          <template x-if="cart.length > 0">
-            <div class="fixed inset-x-0 bottom-16 z-20 mx-auto max-w-2xl border-t border-[var(--border-strong)] bg-[var(--canvas-surface)]/95 px-4 py-2.5 backdrop-blur-sm">
-              <div class="flex items-center justify-between gap-3">
-                <div class="min-w-0">
-                  <div class="text-xs font-medium text-[var(--text-muted)]" x-text="cartPhysicalSummary"></div>
-                  <div class="text-lg font-bold tabular-nums text-[var(--text-primary)]" x-text="formatRp(cartTotal)"></div>
-                </div>
-                <div class="flex shrink-0 items-center gap-2">
-                  <button
-                    type="button"
-                    @click="sendCartToQueue()"
-                    :disabled="isSubmitting"
-                    :class="isSubmitting ? 'opacity-50 pointer-events-none' : ''"
-                    class="min-h-[46px] rounded-xl border border-[var(--border-strong)] bg-[var(--canvas-subtle)] px-3 text-xs font-semibold text-[var(--text-primary)] active:scale-[0.98]">
-                    Kirim ke Kasir
-                  </button>
-                  <button
-                    type="button"
-                    @click="openPaySheet()"
-                    :disabled="isSubmitting"
-                    :class="isSubmitting ? 'opacity-50 pointer-events-none' : ''"
-                    class="min-h-[46px] rounded-xl bg-[var(--accent-brand)] px-5 text-sm font-semibold text-white active:scale-[0.98]">
-                    Bayar
-                  </button>
-                </div>
-              </div>
-            </div>
-          </template>
-        </section>
-      </template>
-
-      <!-- ========================================================= -->
-      <!-- LAYAR 2: ANTREAN KASIR & DAFTAR ORDER                     -->
-      <!-- (STAFF tab 'orders' OR OWNER auditSubTab 'orders')        -->
-      <!-- ========================================================= -->
-      <template x-if="activeTab === 'orders' || (activeTab === 'audit' && auditSubTab === 'orders')">
-        <section aria-labelledby="heading-orders" class="pb-6">
-          <div class="flex items-center justify-between">
-            <h1 id="heading-orders" class="text-lg font-semibold text-[var(--text-primary)]">Antrean &amp; Daftar Order</h1>
-            <span class="text-xs text-[var(--text-muted)]" x-text="orders.length + ' total'"></span>
-          </div>
-
-          <!-- Owner sub-navigation inside Shift & Audit -->
-          <template x-if="role === 'OWNER' && activeTab === 'audit'">
-            <div class="mt-3 flex gap-4 border-b border-[var(--border-subtle)] text-sm font-medium">
-              <button type="button" @click="auditSubTab = 'orders'" class="min-h-[40px] border-b-2 border-[var(--accent-brand)] pb-2 text-[var(--text-primary)]">Antrean &amp; Verifikasi</button>
-              <button type="button" @click="auditSubTab = 'shift'" class="min-h-[40px] pb-2 text-[var(--text-muted)]">Shift Laci</button>
-              <button type="button" @click="auditSubTab = 'timeline'" class="min-h-[40px] pb-2 text-[var(--text-muted)]">Timeline CCTV</button>
-            </div>
-          </template>
-
-          <!-- Filter Tabs (Minimal Clean Text) -->
-          <div class="mt-3 flex gap-1.5 overflow-x-auto pb-1 text-xs font-medium">
-            <button
-              type="button"
-              @click="orderFilter = 'PENDING'"
-              :class="orderFilter === 'PENDING' ? 'border-[var(--text-primary)] bg-[var(--canvas-surface)] text-[var(--text-primary)]' : 'border-[var(--border-subtle)] text-[var(--text-muted)]'"
-              class="min-h-[38px] shrink-0 rounded-lg border px-3 active:scale-[0.98]">
-              Antrean (<span x-text="orderCounts.PENDING"></span>)
-            </button>
-            <button
-              type="button"
-              @click="orderFilter = 'WAITING_APPROVAL'"
-              :class="orderFilter === 'WAITING_APPROVAL' ? 'border-[var(--text-primary)] bg-[var(--canvas-surface)] text-[var(--text-primary)]' : 'border-[var(--border-subtle)] text-[var(--text-muted)]'"
-              class="min-h-[38px] shrink-0 rounded-lg border px-3 active:scale-[0.98]">
-              Verifikasi (<span x-text="orderCounts.WAITING_APPROVAL"></span>)
-            </button>
-            <button
-              type="button"
-              @click="orderFilter = 'UNPAID'"
-              :class="orderFilter === 'UNPAID' ? 'border-[var(--text-primary)] bg-[var(--canvas-surface)] text-[var(--text-primary)]' : 'border-[var(--border-subtle)] text-[var(--text-muted)]'"
-              class="min-h-[38px] shrink-0 rounded-lg border px-3 active:scale-[0.98]">
-              Belum Bayar (<span x-text="orderCounts.UNPAID"></span>)
-            </button>
-            <button
-              type="button"
-              @click="orderFilter = 'PAID'"
-              :class="orderFilter === 'PAID' ? 'border-[var(--text-primary)] bg-[var(--canvas-surface)] text-[var(--text-primary)]' : 'border-[var(--border-subtle)] text-[var(--text-muted)]'"
-              class="min-h-[38px] shrink-0 rounded-lg border px-3 active:scale-[0.98]">
-              Lunas (<span x-text="orderCounts.PAID"></span>)
-            </button>
-            <button
-              type="button"
-              @click="orderFilter = 'VOIDED'"
-              :class="orderFilter === 'VOIDED' ? 'border-[var(--text-primary)] bg-[var(--canvas-surface)] text-[var(--text-primary)]' : 'border-[var(--border-subtle)] text-[var(--text-muted)]'"
-              class="min-h-[38px] shrink-0 rounded-lg border px-3 active:scale-[0.98]">
-              Batal (<span x-text="orderCounts.VOIDED"></span>)
-            </button>
-          </div>
-
-          <template x-if="filteredOrders.length === 0">
-            <p class="py-10 text-center text-sm text-[var(--text-muted)]">Belum ada transaksi di status ini.</p>
-          </template>
-
-          <!-- Open Canvas Order List (2px Left Accent, Zero Background Slop) -->
-          <ul class="mt-2 divide-y divide-[var(--border-subtle)] border-t border-b border-[var(--border-subtle)]">
-            <template x-for="ord in filteredOrders" :key="ord.id">
-              <li class="py-3.5 pl-3" :style="'border-left: 3px solid ' + statusAccentColor(ord.status)">
-                <div class="flex items-start justify-between gap-2">
-                  <div class="min-w-0">
-                    <div class="flex flex-wrap items-baseline gap-2">
-                      <span class="font-semibold text-[var(--text-primary)]" x-text="ord.queue_label || ord.customer_name"></span>
-                      <span class="text-xs text-[var(--text-muted)]" x-show="ord.queue_label" x-text="'· ' + ord.customer_name"></span>
-                    </div>
-                    <div class="mt-0.5 text-xs text-[var(--text-muted)]">
-                      <span class="font-mono" x-text="ord.order_number"></span>
-                      <span> · oleh <strong class="font-medium text-[var(--text-body)]" x-text="ord.created_by"></strong></span>
-                      <span> · <span x-text="formatTimeHms(ord.ordered_at)"></span> (<span x-text="formatMinutesAgo(ord.ordered_at)"></span>)</span>
-                    </div>
-                  </div>
-                  <div class="shrink-0 text-right">
-                    <div class="text-base font-bold tabular-nums text-[var(--text-primary)]" x-text="formatRp(ord.grand_total)"></div>
-                    <div class="text-xs font-medium text-[var(--text-muted)]" x-text="statusLabel(ord.status)"></div>
-                  </div>
-                </div>
-
-                <!-- 3-Second Visual Count for Pick-to-Cashier -->
-                <div class="mt-2 flex flex-wrap items-baseline justify-between gap-2 text-sm">
-                  <div class="font-semibold text-[var(--accent-brand)]" x-text="formatPhysicalCount(ord.items)"></div>
-                  <template x-if="ord.status === 'UNPAID'">
-                    <div class="text-xs font-semibold text-[var(--status-unpaid)]" x-text="'Sisa Tagihan: ' + formatRp(ord.grand_total - ord.paid_total)"></div>
-                  </template>
-                </div>
-
-                <p class="mt-1 text-xs text-[var(--text-body)]" x-text="ord.items.map(i => i.qty + ' ' + i.unit + ' ' + i.name).join(' · ')"></p>
-
-                <template x-if="ord.status === 'VOIDED'">
-                  <p class="mt-1.5 text-xs text-[var(--text-muted)]">
-                    Alasan batal (<span x-text="formatTimeHms(ord.voided_at)"></span> · <span x-text="ord.voided_by"></span>):
-                    "<span x-text="ord.void_reason"></span>"
-                  </p>
-                </template>
-
-                <!-- Action Buttons -->
-                <div class="mt-3 flex flex-wrap gap-2">
-                  <template x-if="ord.status === 'PENDING'">
-                    <button
-                      type="button"
-                      @click="loadPendingToCheckout(ord)"
-                      class="min-h-[40px] rounded-lg bg-[var(--accent-brand)] px-3.5 text-xs font-semibold text-white active:scale-[0.98]">
-                      Buka &amp; Terima Bayar
-                    </button>
-                  </template>
-
-                  <template x-if="role === 'OWNER' && ord.status === 'WAITING_APPROVAL'">
-                    <button
-                      type="button"
-                      @click="approveOrder(ord)"
-                      :disabled="isSubmitting"
-                      class="min-h-[40px] rounded-lg bg-[var(--accent-brand)] px-3.5 text-xs font-semibold text-white active:scale-[0.98]">
-                      Konfirmasi Lunas
-                    </button>
-                  </template>
-
-                  <template x-if="ord.status === 'UNPAID'">
-                    <button
-                      type="button"
-                      @click="openInstallmentDialog(ord)"
-                      class="min-h-[40px] rounded-lg bg-[var(--accent-brand)] px-3.5 text-xs font-semibold text-white active:scale-[0.98]">
-                      Catat Cicilan
-                    </button>
-                  </template>
-
-                  <button
-                    type="button"
-                    @click="openReceiptForOrder(ord)"
-                    class="min-h-[40px] rounded-lg border border-[var(--border-strong)] px-3 text-xs font-medium text-[var(--text-body)] active:scale-[0.98]">
-                    Nota WA / Print
-                  </button>
-
-                  <template x-if="ord.status !== 'VOIDED'">
-                    <button
-                      type="button"
-                      @click="openVoidDialog(ord)"
-                      class="min-h-[40px] rounded-lg border border-[var(--border-subtle)] px-3 text-xs font-medium text-[var(--status-unpaid)] active:scale-[0.98]">
-                      Batalkan
-                    </button>
-                  </template>
-                </div>
-              </li>
-            </template>
-          </ul>
-        </section>
-      </template>
-
-      <!-- ========================================================= -->
-      <!-- LAYAR 3A: CEK STOK & LOKASI RAK                           -->
-      <!-- ========================================================= -->
-      <template x-if="activeTab === 'stock'">
-        <section aria-labelledby="heading-stock" class="pb-6">
-          <div class="flex items-center justify-between gap-2">
-            <h1 id="heading-stock" class="text-lg font-semibold text-[var(--text-primary)]">Stok &amp; Lokasi Rak</h1>
-            <template x-if="role === 'OWNER'">
-              <button
-                type="button"
-                @click="openStockInDialog()"
-                class="min-h-[40px] rounded-lg bg-[var(--accent-brand)] px-3.5 text-xs font-semibold text-white active:scale-[0.98]">
-                + Stok Masuk 10 Detik
-              </button>
-            </template>
-          </div>
-
-          <!-- Staff Sub-Tab to access Shift Laci without bloating 3-tab bottom nav -->
-          <template x-if="role === 'STAFF'">
-            <div class="mt-3 flex gap-4 border-b border-[var(--border-subtle)] text-sm font-medium">
-              <button
-                type="button"
-                @click="stockSubTab = 'items'"
-                :class="stockSubTab === 'items' ? 'border-b-2 border-[var(--accent-brand)] text-[var(--text-primary)]' : 'text-[var(--text-muted)]'"
-                class="min-h-[40px] pb-2">
-                Stok &amp; Rak
-              </button>
-              <button
-                type="button"
-                @click="stockSubTab = 'shift'"
-                :class="stockSubTab === 'shift' ? 'border-b-2 border-[var(--accent-brand)] text-[var(--text-primary)]' : 'text-[var(--text-muted)]'"
-                class="min-h-[40px] pb-2">
-                Shift Laci &amp; Kas Keluar
-              </button>
-            </div>
-          </template>
-
-          <template x-if="role === 'OWNER' || stockSubTab === 'items'">
-            <div class="mt-3">
-              <!-- Search + Rack Filter -->
-              <label for="stock-search" class="visually-hidden">Cari nama barang atau kode rak</label>
-              <input
-                id="stock-search"
-                x-model="searchQuery"
-                type="search"
-                autocorrect="off"
-                autocapitalize="none"
-                spellcheck="false"
-                placeholder="Cari barang atau lokasi rak..."
-                class="min-h-[44px] w-full rounded-xl border border-[var(--border-strong)] bg-[var(--canvas-surface)] px-3 text-sm text-[var(--text-primary)]">
-
-              <div class="mt-2.5 flex gap-1.5 overflow-x-auto pb-1 text-xs font-medium">
-                <template x-for="rk in rackList" :key="rk">
-                  <button
-                    type="button"
-                    @click="rackFilter = rk"
-                    :class="rackFilter === rk ? 'border-[var(--text-primary)] bg-[var(--canvas-surface)] text-[var(--text-primary)]' : 'border-[var(--border-subtle)] text-[var(--text-muted)]'"
-                    class="min-h-[36px] shrink-0 rounded-lg border px-3 active:scale-[0.98]"
-                    x-text="rk === 'ALL' ? 'Semua Rak' : rk">
-                  </button>
-                </template>
-              </div>
-
-              <!-- Stock List -->
-              <ul class="mt-2 divide-y divide-[var(--border-subtle)] border-t border-b border-[var(--border-subtle)]">
-                <template x-for="p in filteredProducts" :key="p.id">
-                  <li class="flex items-center justify-between gap-3 py-3">
-                    <div class="min-w-0 flex-1">
-                      <div class="font-medium text-[var(--text-primary)]" x-text="p.name"></div>
-                      <div class="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[var(--text-muted)]">
-                        <span class="font-mono font-semibold text-[var(--text-body)]" x-text="p.rack"></span>
-                        <span class="font-mono" x-text="p.sku"></span>
-                        <span>Ecer <strong class="text-[var(--text-primary)]" x-text="formatRp(p.units[0].retail_price)"></strong></span>
-                        <span>Grosir <strong class="text-[var(--text-primary)]" x-text="formatRp(p.units[0].wholesale_price)"></strong></span>
-                        <template x-if="role === 'OWNER'">
-                          <span class="text-[var(--accent-brand)]" x-text="'HPP ' + formatRp(p.cost_price)"></span>
-                        </template>
+                  <button type="button" @click="addMatchToCart(m)" class="flex min-h-[56px] w-full items-center justify-between gap-3 py-2.5 text-left active:scale-[0.99]">
+                    <div class="min-w-0">
+                      <div class="truncate text-sm font-bold text-[var(--text-primary)]" x-text="m.product.name"></div>
+                      <div class="text-xs text-[var(--text-muted)]">
+                        <span class="font-mono font-bold text-[var(--text-body)]" x-text="m.product.rack"></span>
+                        <span> · Stok <span x-text="m.product.stock + ' ' + m.product.base_unit"></span></span>
                       </div>
                     </div>
                     <div class="shrink-0 text-right">
-                      <div
-                        :class="p.stock <= p.min_stock ? 'text-[var(--status-unpaid)]' : 'text-[var(--text-primary)]'"
-                        class="text-sm font-bold tabular-nums"
-                        x-text="p.stock + ' ' + p.base_unit">
-                      </div>
-                      <template x-if="role === 'OWNER'">
-                        <button
-                          type="button"
-                          @click="openStockInDialog(p)"
-                          class="mt-1 text-xs font-medium text-[var(--accent-brand)] underline-offset-2 hover:underline">
-                          + Masuk
-                        </button>
-                      </template>
+                      <div class="text-sm font-bold tabular-nums text-[#163300] dark:text-[#9FE870]" x-text="formatRp(unitPriceFor(m.selectedUnit))"></div>
+                      <div class="text-xs font-semibold text-[var(--text-muted)]" x-text="'+' + m.qty + ' ' + m.selectedUnit.unit"></div>
                     </div>
-                  </li>
+                  </button>
                 </template>
-              </ul>
-            </div>
-          </template>
-        </section>
-      </template>
-
-      <!-- ========================================================= -->
-      <!-- LAYAR 3B: SHIFT LACI, BLIND COUNT & KAS KELUAR WEBP       -->
-      <!-- ========================================================= -->
-      <template x-if="(activeTab === 'stock' && role === 'STAFF' && stockSubTab === 'shift') || (activeTab === 'audit' && role === 'OWNER' && auditSubTab === 'shift')">
-        <section aria-labelledby="heading-shift" class="pb-6">
-          <template x-if="role === 'OWNER' && activeTab === 'audit'">
-            <div class="mb-3">
-              <h1 id="heading-shift" class="text-lg font-semibold text-[var(--text-primary)]">Shift Laci &amp; Audit</h1>
-              <div class="mt-3 flex gap-4 border-b border-[var(--border-subtle)] text-sm font-medium">
-                <button type="button" @click="auditSubTab = 'orders'" class="min-h-[40px] pb-2 text-[var(--text-muted)]">Antrean &amp; Verifikasi (<span x-text="orderCounts.WAITING_APPROVAL"></span>)</button>
-                <button type="button" @click="auditSubTab = 'shift'" class="min-h-[40px] border-b-2 border-[var(--accent-brand)] pb-2 text-[var(--text-primary)]">Shift Laci</button>
-                <button type="button" @click="auditSubTab = 'timeline'" class="min-h-[40px] pb-2 text-[var(--text-muted)]">Timeline CCTV</button>
               </div>
-            </div>
-          </template>
-          <template x-if="role === 'STAFF'">
-            <h2 id="heading-shift" class="mt-4 text-base font-semibold text-[var(--text-primary)]">Shift Laci &amp; Kas Keluar</h2>
-          </template>
+            </template>
 
-          <!-- Cash Drop Alert Banner -->
-          <template x-if="shiftNeedsCashDrop">
-            <div class="mt-3 border-b border-[var(--border-subtle)] py-2.5 pl-3 text-sm" style="border-left: 3px solid var(--status-pending);">
-              <strong class="text-[var(--text-primary)]">Pengingat Setor Drop Box:</strong>
-              <span class="text-[var(--text-body)]">Uang tunai di laci sudah melebihi batas Rp 1.500.000. Silakan setor ke kotak besi di bawah CCTV dan catat di form bawah.</span>
-            </div>
-          </template>
-
-          <!-- Shift Status Summary -->
-          <template x-if="shift && shift.status === 'OPEN'">
-            <div class="mt-3 space-y-5">
-              <div class="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
-                <div>
-                  <div class="text-xs text-[var(--text-muted)]">PIC Laci Aktif · Dibuka <span x-text="formatTimeHms(shift.opened_at)"></span></div>
-                  <div class="text-base font-semibold text-[var(--text-primary)]" x-text="shift.pic_name"></div>
-                </div>
-                <div class="text-right">
-                  <div class="text-xs text-[var(--text-muted)]">Modal Awal Laci</div>
-                  <div class="text-sm font-semibold tabular-nums text-[var(--text-primary)]" x-text="formatRp(shift.opening_cash)"></div>
-                </div>
-              </div>
-
-              <!-- Owner-only live expected cash (NEVER rendered for STAFF!) -->
-              <template x-if="role === 'OWNER'">
-                <div class="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
-                  <span class="text-sm text-[var(--text-body)]">Total Uang Sistem Laci Saat Ini</span>
-                  <span class="text-lg font-bold tabular-nums text-[var(--accent-brand)]" x-text="formatRp(shift.expected_cash)"></span>
-                </div>
-              </template>
-
-              <!-- Form Kas Keluar / Setor Drop Box (Wajib Foto WebP) -->
-              <form @submit.prevent="submitCashMovement()" class="space-y-3 border-b border-[var(--border-subtle)] pb-5">
-                <h3 class="text-sm font-semibold text-[var(--text-primary)]">Catat Kas Keluar Laci / Setor Drop Box</h3>
-
-                <div class="flex gap-2">
-                  <button
-                    type="button"
-                    @click="movementForm.type = 'CASH_OUT'"
-                    :class="movementForm.type === 'CASH_OUT' ? 'border-[var(--text-primary)] bg-[var(--canvas-surface)] text-[var(--text-primary)]' : 'border-[var(--border-subtle)] text-[var(--text-muted)]'"
-                    class="min-h-[40px] flex-1 rounded-lg border px-3 text-xs font-semibold">
-                    Bayar Sales / Beli Keperluan
-                  </button>
-                  <button
-                    type="button"
-                    @click="movementForm.type = 'CASH_DROP'"
-                    :class="movementForm.type === 'CASH_DROP' ? 'border-[var(--text-primary)] bg-[var(--canvas-surface)] text-[var(--text-primary)]' : 'border-[var(--border-subtle)] text-[var(--text-muted)]'"
-                    class="min-h-[40px] flex-1 rounded-lg border px-3 text-xs font-semibold">
-                    Setor ke Drop Box
-                  </button>
+            <!-- Cart Items -->
+            <template x-if="cart.length > 0">
+              <div class="space-y-3">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-bold text-[var(--text-muted)]" x-text="'KERANJANG · ' + cartPhysicalSummary.toUpperCase()"></span>
+                  <button type="button" @click="clearCart()" class="text-xs font-semibold text-[var(--status-unpaid)]">Hapus semua</button>
                 </div>
 
-                <div>
-                  <label for="mv-amount" class="block text-xs font-medium text-[var(--text-muted)]">Nominal (Rp)</label>
-                  <input
-                    id="mv-amount"
-                    x-model="movementForm.amount"
-                    type="text"
-                    inputmode="numeric"
-                    placeholder="Contoh: 150000"
-                    class="mt-1 min-h-[44px] w-full rounded-lg border border-[var(--border-strong)] bg-[var(--canvas-surface)] px-3 text-[var(--text-primary)]">
-                </div>
-
-                <div>
-                  <label for="mv-notes" class="block text-xs font-medium text-[var(--text-muted)]">Keterangan</label>
-                  <input
-                    id="mv-notes"
-                    x-model="movementForm.notes"
-                    type="text"
-                    placeholder="Contoh: Bayar tagihan sales plastik atau setor box"
-                    class="mt-1 min-h-[44px] w-full rounded-lg border border-[var(--border-strong)] bg-[var(--canvas-surface)] px-3 text-[var(--text-primary)]">
-                </div>
-
-                <div>
-                  <label for="mv-proof" class="block text-xs font-medium text-[var(--text-muted)]">Foto Bukti Nota / Uang (otomatis dikompres WebP)</label>
-                  <input
-                    id="mv-proof"
-                    x-ref="proofFileInput"
-                    @change="handleProofFileChange($event)"
-                    type="file"
-                    accept="image/*"
-                    capture="environment"
-                    class="mt-1 block w-full text-sm text-[var(--text-body)] file:mr-3 file:min-h-[40px] file:rounded-lg file:border file:border-[var(--border-strong)] file:bg-[var(--canvas-subtle)] file:px-3 file:text-xs file:font-semibold file:text-[var(--text-primary)]">
-
-                  <template x-if="movementForm.compressing">
-                    <p class="mt-1 text-xs text-[var(--text-muted)]">Mengompres gambar ke WebP...</p>
-                  </template>
-                  <template x-if="movementForm.proof_data_url">
-                    <div class="mt-2 flex items-center gap-3">
-                      <img :src="movementForm.proof_data_url" alt="Preview bukti nota WebP" class="h-14 w-14 rounded-lg border border-[var(--border-subtle)] object-cover">
-                      <div class="text-xs text-[var(--accent-brand)]">
-                        <strong x-text="movementForm.proof_size_kb + ' KB WebP'"></strong> — siap kirim ke Telegram Owner
+                <ul class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
+                  <template x-for="(item, idx) in cart" :key="item.product_id + '-' + item.unit">
+                    <li class="py-3">
+                      <div class="flex items-start justify-between gap-2">
+                        <div class="min-w-0">
+                          <div class="text-sm font-bold text-[var(--text-primary)]" x-text="item.name"></div>
+                          <div class="text-xs text-[var(--text-muted)]">
+                            <span class="font-mono font-semibold" x-text="item.rack"></span> · <span x-text="formatRp(item.unit_price) + '/' + item.unit"></span>
+                          </div>
+                        </div>
+                        <div class="shrink-0 text-sm font-extrabold tabular-nums text-[var(--text-primary)]" x-text="formatRp(item.qty * item.unit_price)"></div>
                       </div>
+
+                      <div class="mt-2.5 flex items-center justify-between gap-2">
+                        <div>
+                          <template x-if="item.units.length === 1">
+                            <span class="text-xs font-semibold text-[var(--text-muted)]" x-text="'Satuan: ' + item.unit"></span>
+                          </template>
+                          <template x-if="item.units.length > 1">
+                            <div class="inline-flex rounded-full bg-[var(--canvas-subtle)] p-0.5 text-xs font-semibold" role="group" aria-label="Pilih satuan">
+                              <template x-for="u in item.units" :key="u.unit">
+                                <button
+                                  type="button"
+                                  @click="changeCartItemUnit(idx, u)"
+                                  :aria-pressed="item.unit === u.unit"
+                                  :class="item.unit === u.unit ? 'bg-[#163300] text-white' : 'text-[var(--text-body)]'"
+                                  class="min-h-[32px] rounded-full px-3"
+                                  x-text="u.unit">
+                                </button>
+                              </template>
+                            </div>
+                          </template>
+                        </div>
+
+                        <div class="inline-flex items-center gap-1 rounded-full bg-[var(--canvas-subtle)] p-0.5">
+                          <button type="button" @click="stepCartQty(idx, -1)" aria-label="Kurangi" class="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--canvas-surface)] text-sm font-bold">−</button>
+                          <span class="min-w-[2rem] text-center text-sm font-bold tabular-nums" x-text="item.qty"></span>
+                          <button type="button" @click="stepCartQty(idx, 1)" aria-label="Tambah" class="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--canvas-surface)] text-sm font-bold">+</button>
+                        </div>
+                      </div>
+                    </li>
+                  </template>
+                </ul>
+
+                <!-- Customer + Optional Queue Name -->
+                <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label for="kasir-customer" class="block text-xs font-medium text-[var(--text-muted)]">Pelanggan</label>
+                    <div class="mt-1 flex gap-1.5">
+                      <select id="kasir-customer" :value="selectedCustomerId" @change="onCustomerSelect($event.target.value)" class="min-h-[42px] min-w-0 flex-1 rounded-xl bg-[var(--canvas-subtle)] px-3 text-xs font-semibold">
+                        <template x-for="c in customers" :key="c.id">
+                          <option :value="c.id" x-text="c.name"></option>
+                        </template>
+                      </select>
+                      <button type="button" @click="openDialog('customerDialog')" class="min-h-[42px] shrink-0 rounded-xl bg-[var(--wise-mint)] px-3 text-xs font-bold text-[#163300] dark:text-[#9FE870]">+ Baru</button>
                     </div>
-                  </template>
+                  </div>
+                  <div>
+                    <label for="queue-label" class="block text-xs font-medium text-[var(--text-muted)]">Nama singkat (untuk antrean)</label>
+                    <input id="queue-label" x-model="queueLabel" type="text" placeholder="Misal: Ibu Kerudung Biru" class="mt-1 min-h-[42px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3 text-xs">
+                  </div>
                 </div>
+              </div>
+            </template>
 
-                <template x-if="movementForm.error">
-                  <p class="text-xs font-medium text-[var(--status-unpaid)]" x-text="movementForm.error"></p>
-                </template>
-
-                <button
-                  type="submit"
-                  :disabled="isSubmitting || movementForm.compressing"
-                  :class="(isSubmitting || movementForm.compressing) ? 'opacity-50 pointer-events-none' : ''"
-                  class="min-h-[46px] w-full rounded-xl bg-[var(--canvas-subtle)] border border-[var(--border-strong)] text-sm font-semibold text-[var(--text-primary)] active:scale-[0.98]">
-                  Simpan &amp; Kirim Bukti ke Owner
-                </button>
-              </form>
-
-              <!-- Form Tutup Kas Blind Count -->
-              <form @submit.prevent="submitCloseShift()" class="space-y-3 border-b border-[var(--border-subtle)] pb-5">
-                <h3 class="text-sm font-semibold text-[var(--text-primary)]">Tutup Kas (Blind Count)</h3>
-                <p class="text-xs text-[var(--text-muted)]">
-                  <span x-show="role === 'STAFF'">Total sistem disembunyikan. Hitung uang fisik di laci di bawah CCTV lalu masukkan angkanya.</span>
-                  <span x-show="role === 'OWNER'">Masukkan hasil hitung fisik uang laci untuk rekonsiliasi shift.</span>
-                </p>
-
-                <div>
-                  <label for="close-actual" class="block text-xs font-medium text-[var(--text-muted)]">Uang Fisik di Laci (Rp)</label>
-                  <input
-                    id="close-actual"
-                    x-model="closeShiftForm.actual_cash"
-                    type="text"
-                    inputmode="numeric"
-                    placeholder="Contoh: 695000"
-                    class="mt-1 min-h-[46px] w-full rounded-lg border border-[var(--border-strong)] bg-[var(--canvas-surface)] px-3 font-semibold tabular-nums text-[var(--text-primary)]">
-                </div>
-
-                <button
-                  type="submit"
-                  :disabled="isSubmitting"
-                  :class="isSubmitting ? 'opacity-50 pointer-events-none' : ''"
-                  class="min-h-[46px] w-full rounded-xl bg-[var(--accent-brand)] text-sm font-semibold text-white active:scale-[0.98]">
-                  Tutup Shift &amp; Kirim Laporan
-                </button>
-              </form>
-
-              <!-- Movement Log -->
-              <div>
-                <h3 class="text-xs font-semibold tracking-wide text-[var(--text-muted)] uppercase">Riwayat Kas Keluar Shift Ini</h3>
-                <template x-if="(shift.movements || []).length === 0">
-                  <p class="py-3 text-xs text-[var(--text-muted)]">Belum ada kas keluar pada shift ini.</p>
-                </template>
-                <ul class="mt-1 divide-y divide-[var(--border-subtle)]">
-                  <template x-for="m in shift.movements" :key="m.id">
-                    <li class="flex items-center justify-between gap-3 py-2.5 text-sm">
-                      <div class="min-w-0">
-                        <div class="font-medium text-[var(--text-primary)]" x-text="m.notes"></div>
-                        <div class="text-xs text-[var(--text-muted)]" x-text="formatTimeHms(m.created_at) + ' · ' + m.actor + ' · ' + m.proof_label"></div>
-                      </div>
-                      <div class="shrink-0 font-semibold tabular-nums text-[var(--status-unpaid)]" x-text="'-' + formatRp(m.amount)"></div>
+            <!-- Quick Pick List when cart empty & search empty -->
+            <template x-if="cart.length === 0 && searchQuery.trim() === ''">
+              <div class="space-y-2">
+                <div class="text-xs font-bold text-[var(--text-muted)] uppercase">Pilih Cepat</div>
+                <ul class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
+                  <template x-for="p in products.slice(0, 6)" :key="p.id">
+                    <li>
+                      <button type="button" @click="addProductDirect(p)" class="flex min-h-[54px] w-full items-center justify-between gap-3 py-2.5 text-left active:scale-[0.99]">
+                        <div class="min-w-0">
+                          <div class="truncate text-sm font-semibold text-[var(--text-primary)]" x-text="p.name"></div>
+                          <div class="text-xs text-[var(--text-muted)]"><span class="font-mono font-bold" x-text="p.rack"></span> · Stok <span x-text="p.stock + ' ' + p.base_unit"></span></div>
+                        </div>
+                        <div class="shrink-0 text-right text-sm font-bold tabular-nums" x-text="formatRp(unitPriceFor(p.units[0]))"></div>
+                      </button>
                     </li>
                   </template>
                 </ul>
               </div>
-            </div>
-          </template>
-
-          <!-- Shift Closed / Re-Open -->
-          <template x-if="!shift || shift.status === 'CLOSED'">
-            <div class="mt-4 space-y-4">
-              <template x-if="lastClosedSummary">
-                <div class="border-b border-[var(--border-subtle)] pb-4 pl-3" style="border-left: 3px solid var(--status-verify);">
-                  <div class="text-sm font-semibold text-[var(--text-primary)]">Shift Terakhir Ditutup</div>
-                  <div class="mt-1 text-xs text-[var(--text-muted)]">
-                    PIC: <span x-text="lastClosedSummary.pic_name"></span> · <span x-text="formatTimeHms(lastClosedSummary.closed_at)"></span>
-                  </div>
-                  <template x-if="role === 'STAFF'">
-                    <p class="mt-2 text-sm text-[var(--text-body)]">
-                      Setoran fisik <strong class="tabular-nums" x-text="formatRp(lastClosedSummary.actual_cash)"></strong> berhasil dicatat. Hasil selisih otomatis terkirim ke HP Owner (ganti ke Mode Owner/Adik untuk melihat selisihnya).
-                    </p>
-                  </template>
-                  <template x-if="role === 'OWNER'">
-                    <div class="mt-2 grid grid-cols-3 gap-2 text-xs">
-                      <div>
-                        <div class="text-[var(--text-muted)]">Sistem</div>
-                        <div class="font-semibold tabular-nums" x-text="formatRp(lastClosedSummary.expected_cash)"></div>
-                      </div>
-                      <div>
-                        <div class="text-[var(--text-muted)]">Fisik</div>
-                        <div class="font-semibold tabular-nums" x-text="formatRp(lastClosedSummary.actual_cash)"></div>
-                      </div>
-                      <div>
-                        <div class="text-[var(--text-muted)]">Selisih</div>
-                        <div :class="lastClosedSummary.variance < 0 ? 'text-[var(--status-unpaid)]' : 'text-[var(--accent-brand)]'" class="font-bold tabular-nums" x-text="formatRp(lastClosedSummary.variance)"></div>
-                      </div>
-                    </div>
-                  </template>
-                </div>
-              </template>
-
-              <form @submit.prevent="submitOpenShift()" class="space-y-3">
-                <h3 class="text-sm font-semibold text-[var(--text-primary)]">Buka Shift Laci Baru</h3>
-                <div>
-                  <label for="open-pic" class="block text-xs font-medium text-[var(--text-muted)]">PIC Penanggung Jawab Laci</label>
-                  <input id="open-pic" x-model="openShiftForm.pic_name" type="text" class="mt-1 min-h-[44px] w-full rounded-lg border border-[var(--border-strong)] bg-[var(--canvas-surface)] px-3 text-sm">
-                </div>
-                <div>
-                  <label for="open-cash" class="block text-xs font-medium text-[var(--text-muted)]">Modal Uang Receh Awal (Rp)</label>
-                  <input id="open-cash" x-model="openShiftForm.opening_cash" type="text" inputmode="numeric" class="mt-1 min-h-[44px] w-full rounded-lg border border-[var(--border-strong)] bg-[var(--canvas-surface)] px-3 text-sm tabular-nums">
-                </div>
-                <button type="submit" class="min-h-[46px] w-full rounded-xl bg-[var(--accent-brand)] text-sm font-semibold text-white active:scale-[0.98]">
-                  Buka Shift Kasir
-                </button>
-              </form>
-            </div>
-          </template>
-        </section>
-      </template>
-
-      <!-- ========================================================= -->
-      <!-- LAYAR 3C: TIMELINE AUDIT KRONOLOGIS (OWNER ONLY)          -->
-      <!-- ========================================================= -->
-      <template x-if="role === 'OWNER' && activeTab === 'audit' && auditSubTab === 'timeline'">
-        <section aria-labelledby="heading-timeline" class="pb-6">
-          <h1 id="heading-timeline" class="text-lg font-semibold text-[var(--text-primary)]">Timeline Audit (Sinkronisasi CCTV)</h1>
-          <div class="mt-3 flex gap-4 border-b border-[var(--border-subtle)] text-sm font-medium">
-            <button type="button" @click="auditSubTab = 'orders'" class="min-h-[40px] pb-2 text-[var(--text-muted)]">Antrean &amp; Verifikasi</button>
-            <button type="button" @click="auditSubTab = 'shift'" class="min-h-[40px] pb-2 text-[var(--text-muted)]">Shift Laci</button>
-            <button type="button" @click="auditSubTab = 'timeline'" class="min-h-[40px] border-b-2 border-[var(--accent-brand)] pb-2 text-[var(--text-primary)]">Timeline CCTV</button>
-          </div>
-
-          <p class="mt-3 text-xs text-[var(--text-muted)]">Jam tercatat presisi sampai detik agar Owner langsung bisa lompat ke menit rekaman CCTV.</p>
-
-          <ul class="mt-3 divide-y divide-[var(--border-subtle)] border-t border-b border-[var(--border-subtle)]">
-            <template x-for="(ev, i) in cctvTimeline" :key="i">
-              <li class="py-3 pl-3" :style="'border-left: 3px solid ' + ev.accent">
-                <div class="flex items-baseline justify-between gap-2">
-                  <span class="font-mono text-xs font-bold text-[var(--text-primary)]" x-text="ev.hms"></span>
-                  <span class="text-xs font-medium text-[var(--text-muted)]" x-text="ev.kind"></span>
-                </div>
-                <div class="mt-0.5 text-sm font-medium text-[var(--text-primary)]" x-text="ev.title"></div>
-                <div class="text-xs text-[var(--text-muted)]" x-text="ev.detail"></div>
-              </li>
             </template>
-          </ul>
-        </section>
+          </div>
+
+          <!-- Pinned Bottom Footer Step 1 -->
+          <div class="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--canvas-surface)] px-5 py-3.5">
+            <template x-if="cart.length === 0">
+              <p class="text-center text-xs text-[var(--text-muted)]">Ketuk barang atau ketik cepat seperti <code class="font-mono font-semibold text-[var(--text-primary)]">2 dus cup</code>.</p>
+            </template>
+            <template x-if="cart.length > 0">
+              <div class="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  @click="sendCartToQueue()"
+                  :disabled="isSubmitting"
+                  class="min-h-[48px] shrink-0 rounded-full bg-[var(--wise-mint)] px-4 text-xs font-bold text-[#163300] dark:text-[#9FE870] active:scale-[0.98]">
+                  Kirim ke Kasir
+                </button>
+                <button
+                  type="button"
+                  @click="goToPayStep()"
+                  class="min-h-[48px] flex-1 rounded-full bg-[#9FE870] px-5 text-sm font-bold text-[#163300] tabular-nums transition hover:bg-[#8FE05E] active:scale-[0.98]">
+                  Lanjut Bayar · <span x-text="formatRp(cartTotal)"></span>
+                </button>
+              </div>
+            </template>
+          </div>
+        </div>
       </template>
 
-      <!-- ========================================================= -->
-      <!-- LAYAR 4: DASHBOARD 6 LAPORAN PRIORITAS OWNER              -->
-      <!-- ========================================================= -->
-      <template x-if="role === 'OWNER' && activeTab === 'summary'">
-        <section aria-labelledby="heading-summary" class="pb-6">
-          <div class="flex items-center justify-between">
-            <h1 id="heading-summary" class="text-lg font-semibold text-[var(--text-primary)]">Ringkasan Owner</h1>
-            <button
-              type="button"
-              @click="openQrisSettings()"
-              class="min-h-[36px] rounded-lg border border-[var(--border-subtle)] px-2.5 text-xs font-medium text-[var(--text-body)] active:scale-[0.98]">
-              Atur QRIS Toko
-            </button>
-          </div>
+      <!-- STEP 2: PILIH PEMBAYARAN (TUNAI / QRIS DINAMIS / BON) -->
+      <template x-if="txStep === 2">
+        <div class="flex min-h-0 flex-1 flex-col">
+          <div class="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+            <div>
+              <h1 id="tx-heading" class="text-2xl font-extrabold tracking-tight text-[var(--text-primary)]">Bayar pakai apa?</h1>
+              <div class="mt-1 flex items-baseline justify-between">
+                <span class="text-xs text-[var(--text-muted)]" x-text="activeCustomer.name + ' · ' + cartPhysicalSummary"></span>
+                <span class="text-2xl font-extrabold tabular-nums text-[var(--text-primary)]" x-text="formatRp(cartTotal)"></span>
+              </div>
+            </div>
 
-          <!-- Top Metrics Strip (Open Canvas, Zero Background Slop) -->
-          <div class="mt-3 grid grid-cols-3 gap-3 border-t border-b border-[var(--border-subtle)] py-3">
-            <div>
-              <div class="text-xs text-[var(--text-muted)]">Omzet Lunas</div>
-              <div class="mt-0.5 text-base font-bold tabular-nums text-[var(--text-primary)]" x-text="formatRp(ownerDashboard.revenuePaid)"></div>
+            <!-- 3 Clean Wise Pills -->
+            <div class="grid grid-cols-3 gap-2" role="group" aria-label="Metode pembayaran">
+              <button type="button" @click="setPayMethod('CASH')" :aria-pressed="payMethod === 'CASH'" :class="payMethod === 'CASH' ? 'bg-[#163300] text-white' : 'bg-[var(--canvas-subtle)] text-[var(--text-body)]'" class="min-h-[44px] rounded-full text-xs font-bold">Tunai</button>
+              <button type="button" @click="setPayMethod('QRIS')" :aria-pressed="payMethod === 'QRIS'" :class="payMethod === 'QRIS' ? 'bg-[#163300] text-white' : 'bg-[var(--canvas-subtle)] text-[var(--text-body)]'" class="min-h-[44px] rounded-full text-xs font-bold">QRIS Dinamis</button>
+              <button type="button" @click="setPayMethod('UNPAID')" :aria-pressed="payMethod === 'UNPAID'" :class="payMethod === 'UNPAID' ? 'bg-[#163300] text-white' : 'bg-[var(--canvas-subtle)] text-[var(--text-body)]'" class="min-h-[44px] rounded-full text-xs font-bold">Belum Bayar</button>
             </div>
-            <div>
-              <div class="text-xs text-[var(--text-muted)]">Profit Bersih</div>
-              <div class="mt-0.5 text-base font-bold tabular-nums text-[var(--accent-brand)]" x-text="formatRp(ownerDashboard.grossProfit)"></div>
-            </div>
-            <div>
-              <div class="text-xs text-[var(--text-muted)]">Uang Laci</div>
-              <div class="mt-0.5 text-base font-bold tabular-nums text-[var(--text-primary)]" x-text="formatRp(shift?.expected_cash || 0)"></div>
-            </div>
-          </div>
 
-          <!-- Waiting Approval Urgent Action -->
-          <template x-if="ownerDashboard.waiting.length > 0">
-            <div class="mt-3 flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] py-3 pl-3" style="border-left: 3px solid var(--status-verify);">
-              <div>
-                <div class="text-sm font-semibold text-[var(--text-primary)]">
-                  <span x-text="ownerDashboard.waiting.length"></span> Pembayaran Menunggu Verifikasi Mutasi
+            <!-- CASH -->
+            <template x-if="payMethod === 'CASH'">
+              <div class="space-y-3.5">
+                <div class="rounded-2xl bg-[var(--canvas-subtle)] p-4">
+                  <label for="cash-received" class="block text-xs font-medium text-[var(--text-muted)]">Uang Diterima (Rp)</label>
+                  <input id="cash-received" x-model="cashReceivedInput" type="text" inputmode="numeric" class="mt-1 w-full bg-transparent text-2xl font-extrabold tabular-nums text-[var(--text-primary)] focus:outline-none">
                 </div>
-                <div class="text-xs text-[var(--text-muted)]">Transfer / QRIS / tunai di atas batas</div>
+                <div class="flex flex-wrap gap-2">
+                  <button type="button" @click="cashReceivedInput = String(cartTotal)" class="min-h-[38px] rounded-full bg-[var(--wise-mint)] px-3.5 text-xs font-bold text-[#163300] dark:text-[#9FE870]">Uang Pas</button>
+                  <button type="button" @click="cashReceivedInput = '50000'" class="min-h-[38px] rounded-full bg-[var(--canvas-subtle)] px-3.5 text-xs font-semibold">Rp 50rb</button>
+                  <button type="button" @click="cashReceivedInput = '100000'" class="min-h-[38px] rounded-full bg-[var(--canvas-subtle)] px-3.5 text-xs font-semibold">Rp 100rb</button>
+                  <button type="button" @click="cashReceivedInput = '500000'" class="min-h-[38px] rounded-full bg-[var(--canvas-subtle)] px-3.5 text-xs font-semibold">Rp 500rb</button>
+                </div>
+                <div class="flex items-center justify-between border-y border-[var(--border-subtle)] py-3 text-sm">
+                  <span class="text-[var(--text-muted)]">Kembalian</span>
+                  <strong class="text-lg tabular-nums text-[var(--status-paid)]" x-text="formatRp(cashChange)"></strong>
+                </div>
+                <template x-if="staffCashExceedsLimit">
+                  <p class="py-1 pl-3 text-xs text-[var(--text-body)]" style="border-left: 3px solid var(--status-verify);">
+                    Di atas batas tunai Rp 500.000 — otomatis masuk <strong>Menunggu Verifikasi Owner</strong>.
+                  </p>
+                </template>
               </div>
-              <button
-                type="button"
-                @click="activeTab = 'audit'; auditSubTab = 'orders'; orderFilter = 'WAITING_APPROVAL'"
-                class="min-h-[38px] shrink-0 rounded-lg bg-[var(--accent-brand)] px-3 text-xs font-semibold text-white active:scale-[0.98]">
-                Cek Sekarang
-              </button>
-            </div>
-          </template>
+            </template>
 
-          <!-- 6 Laporan Prioritas Owner -->
-          <h2 class="mt-5 text-xs font-semibold tracking-wide text-[var(--text-muted)] uppercase">6 Laporan Prioritas</h2>
-          <div class="mt-2 grid grid-cols-1 divide-y divide-[var(--border-subtle)] border-t border-b border-[var(--border-subtle)] sm:grid-cols-2 sm:divide-y-0 sm:gap-px sm:bg-[var(--border-subtle)]">
-            <button
-              type="button"
-              @click="openReportDrilldown('pending')"
-              class="flex items-center justify-between bg-[var(--canvas-bg)] py-3.5 pr-2 text-left sm:p-3.5 active:scale-[0.99]">
-              <div>
-                <div class="text-sm font-semibold text-[var(--text-primary)]">1. Pending / Antrean</div>
-                <div class="text-xs text-[var(--text-muted)]" x-text="ownerDashboard.pending.length + ' order menunggu diproses'"></div>
+            <!-- QRIS -->
+            <template x-if="payMethod === 'QRIS'">
+              <div class="flex flex-col items-center space-y-2.5 text-center">
+                <div class="text-xs font-bold tracking-wide text-[var(--text-muted)] uppercase" x-text="qrisMeta.merchantName"></div>
+                <div class="rounded-2xl border border-[var(--border-subtle)] bg-white p-2.5">
+                  <canvas x-ref="qrisCanvas" aria-label="Kode QRIS Dinamis"></canvas>
+                </div>
+                <div class="text-sm font-extrabold tabular-nums text-[var(--text-primary)]" x-text="'Nominal Terkunci: ' + formatRp(cartTotal)"></div>
+                <div class="text-[11px] text-[var(--text-muted)]" x-show="qrisMeta.nmid" x-text="'NMID: ' + qrisMeta.nmid"></div>
+                <p class="w-full py-1.5 pl-3 text-left text-xs text-[var(--text-body)]" style="border-left: 3px solid var(--status-verify);">
+                  <span x-show="role === 'STAFF'">Mode Karyawan: Setelah scan, status menjadi <strong>Menunggu Verifikasi Owner</strong>.</span>
+                  <span x-show="role === 'OWNER'">Mode Owner: Pembayaran QRIS langsung dicatat <strong>Lunas</strong>.</span>
+                </p>
               </div>
-              <div class="text-sm font-bold tabular-nums text-[var(--status-pending)]" x-text="formatRp(ownerDashboard.pendingTotal)"></div>
-            </button>
+            </template>
 
-            <button
-              type="button"
-              @click="openReportDrilldown('receivables')"
-              class="flex items-center justify-between bg-[var(--canvas-bg)] py-3.5 pr-2 text-left sm:p-3.5 active:scale-[0.99]">
-              <div>
-                <div class="text-sm font-semibold text-[var(--text-primary)]">2. Belum Bayar (Piutang)</div>
-                <div class="text-xs text-[var(--text-muted)]" x-text="ownerDashboard.unpaid.length + ' nota belum lunas'"></div>
-              </div>
-              <div class="text-sm font-bold tabular-nums text-[var(--status-unpaid)]" x-text="formatRp(ownerDashboard.receivableTotal)"></div>
-            </button>
-
-            <button
-              type="button"
-              @click="openReportDrilldown('voids')"
-              class="flex items-center justify-between bg-[var(--canvas-bg)] py-3.5 pr-2 text-left sm:p-3.5 active:scale-[0.99]">
-              <div>
-                <div class="text-sm font-semibold text-[var(--text-primary)]">3. Dibatalkan (Audit Void)</div>
-                <div class="text-xs text-[var(--text-muted)]" x-text="ownerDashboard.voided.length + ' transaksi batal + jam CCTV'"></div>
-              </div>
-              <div class="text-sm font-bold tabular-nums text-[var(--text-body)]" x-text="formatRp(ownerDashboard.voidTotal)"></div>
-            </button>
-
-            <button
-              type="button"
-              @click="openReportDrilldown('fast')"
-              class="flex items-center justify-between bg-[var(--canvas-bg)] py-3.5 pr-2 text-left sm:p-3.5 active:scale-[0.99]">
-              <div>
-                <div class="text-sm font-semibold text-[var(--text-primary)]">4. Stok Paling Laku</div>
-                <div class="text-xs text-[var(--text-muted)]">Top produk terlaris &amp; stok menipis</div>
-              </div>
-              <div class="text-sm font-bold tabular-nums text-[var(--accent-brand)]" x-text="ownerDashboard.fastList.length + ' SKU'"></div>
-            </button>
-
-            <button
-              type="button"
-              @click="openReportDrilldown('slow')"
-              class="flex items-center justify-between bg-[var(--canvas-bg)] py-3.5 pr-2 text-left sm:p-3.5 active:scale-[0.99]">
-              <div>
-                <div class="text-sm font-semibold text-[var(--text-primary)]">5. Stok Belum Laku</div>
-                <div class="text-xs text-[var(--text-muted)]" x-text="ownerDashboard.slowList.length + ' SKU modal tertahan'"></div>
-              </div>
-              <div class="text-sm font-bold tabular-nums text-[var(--text-body)]" x-text="formatRp(ownerDashboard.slowCapitalTotal)"></div>
-            </button>
-
-            <button
-              type="button"
-              @click="openReportDrilldown('expiring')"
-              class="flex items-center justify-between bg-[var(--canvas-bg)] py-3.5 pr-2 text-left sm:p-3.5 active:scale-[0.99]">
-              <div>
-                <div class="text-sm font-semibold text-[var(--text-primary)]">6. Mendekati Kadaluarsa</div>
-                <div class="text-xs text-[var(--text-muted)]">Expired, ≤ 7 hari, ≤ 14 hari, ≤ 30 hari</div>
-              </div>
-              <div class="text-sm font-bold tabular-nums text-[var(--status-unpaid)]" x-text="ownerDashboard.expiringList.length + ' Batch'"></div>
-            </button>
-          </div>
-
-          <!-- Owner Anti-Loss Tools -->
-          <div class="mt-5 flex flex-wrap gap-2">
-            <button
-              type="button"
-              @click="runSpotCheck()"
-              class="min-h-[44px] flex-1 rounded-xl border border-[var(--border-strong)] bg-[var(--canvas-surface)] px-4 text-xs font-semibold text-[var(--text-primary)] active:scale-[0.98]">
-              Spot-Check 5 Barang Rawan
-            </button>
-            <button
-              type="button"
-              @click="activeTab = 'audit'; auditSubTab = 'timeline'"
-              class="min-h-[44px] flex-1 rounded-xl border border-[var(--border-strong)] bg-[var(--canvas-surface)] px-4 text-xs font-semibold text-[var(--text-primary)] active:scale-[0.98]">
-              Buka Timeline CCTV
-            </button>
-          </div>
-        </section>
-      </template>
-
-    </main>
-
-    <!-- ========================================================= -->
-    <!-- BOTTOM NAVIGATION (3 Tabs Karyawan vs 4 Tabs Owner)       -->
-    <!-- ========================================================= -->
-    <nav aria-label="Navigasi Utama" class="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border-subtle)] bg-[var(--canvas-surface)]/95 backdrop-blur-sm">
-      <div class="mx-auto flex max-w-2xl items-stretch">
-        <!-- STAFF: 3 Tabs -->
-        <template x-if="role === 'STAFF'">
-          <div class="grid w-full grid-cols-3">
-            <button
-              type="button"
-              @click="activeTab = 'kasir'"
-              :aria-current="activeTab === 'kasir' ? 'page' : false"
-              :class="activeTab === 'kasir' ? 'text-[var(--accent-brand)] font-semibold' : 'text-[var(--text-muted)]'"
-              class="min-h-[56px] text-xs">
-              Kasir
-            </button>
-            <button
-              type="button"
-              @click="activeTab = 'orders'"
-              :aria-current="activeTab === 'orders' ? 'page' : false"
-              :class="activeTab === 'orders' ? 'text-[var(--accent-brand)] font-semibold' : 'text-[var(--text-muted)]'"
-              class="min-h-[56px] text-xs">
-              Antrean &amp; Order (<span x-text="orderCounts.PENDING + orderCounts.UNPAID"></span>)
-            </button>
-            <button
-              type="button"
-              @click="activeTab = 'stock'"
-              :aria-current="activeTab === 'stock' ? 'page' : false"
-              :class="activeTab === 'stock' ? 'text-[var(--accent-brand)] font-semibold' : 'text-[var(--text-muted)]'"
-              class="min-h-[56px] text-xs">
-              Stok &amp; Rak
-            </button>
-          </div>
-        </template>
-
-        <!-- OWNER: 4 Tabs -->
-        <template x-if="role === 'OWNER'">
-          <div class="grid w-full grid-cols-4">
-            <button
-              type="button"
-              @click="activeTab = 'summary'"
-              :aria-current="activeTab === 'summary' ? 'page' : false"
-              :class="activeTab === 'summary' ? 'text-[var(--accent-brand)] font-semibold' : 'text-[var(--text-muted)]'"
-              class="min-h-[56px] text-xs">
-              Ringkasan
-            </button>
-            <button
-              type="button"
-              @click="activeTab = 'kasir'"
-              :aria-current="activeTab === 'kasir' ? 'page' : false"
-              :class="activeTab === 'kasir' ? 'text-[var(--accent-brand)] font-semibold' : 'text-[var(--text-muted)]'"
-              class="min-h-[56px] text-xs">
-              Kasir
-            </button>
-            <button
-              type="button"
-              @click="activeTab = 'stock'"
-              :aria-current="activeTab === 'stock' ? 'page' : false"
-              :class="activeTab === 'stock' ? 'text-[var(--accent-brand)] font-semibold' : 'text-[var(--text-muted)]'"
-              class="min-h-[56px] text-xs">
-              Stok &amp; Rak
-            </button>
-            <button
-              type="button"
-              @click="activeTab = 'audit'"
-              :aria-current="activeTab === 'audit' ? 'page' : false"
-              :class="activeTab === 'audit' ? 'text-[var(--accent-brand)] font-semibold' : 'text-[var(--text-muted)]'"
-              class="min-h-[56px] text-xs">
-              Shift &amp; Audit
-            </button>
-          </div>
-        </template>
-      </div>
-    </nav>
-
-    <!-- ========================================================= -->
-    <!-- NATIVE <dialog> BOTTOM SHEETS & MODALS (Anti-Slop + A11y) -->
-    <!-- ========================================================= -->
-
-    <!-- 1. Payment Sheet -->
-    <dialog x-ref="payDialog" closedby="any" aria-labelledby="pay-title" class="sheet-dialog">
-      <div class="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
-        <h1 id="pay-title" class="text-base font-semibold">Pembayaran</h1>
-        <button type="button" @click="closeDialog('payDialog')" class="min-h-[36px] px-2 text-sm text-[var(--text-muted)]">Tutup</button>
-      </div>
-
-      <div class="min-h-0 flex-1 overflow-y-auto p-4 space-y-4">
-        <div class="flex items-baseline justify-between border-b border-[var(--border-subtle)] pb-3">
-          <div>
-            <div class="text-xs text-[var(--text-muted)]" x-text="activeCustomer.name + ' · ' + cartPhysicalSummary"></div>
-            <div class="text-2xl font-bold tabular-nums text-[var(--text-primary)]" x-text="formatRp(cartTotal)"></div>
-          </div>
-          <span class="text-xs font-semibold text-[var(--accent-brand)]" x-text="priceTier === 'WHOLESALE' ? 'Harga Grosir' : 'Harga Ecer'"></span>
-        </div>
-
-        <!-- Method Toggle -->
-        <div class="grid grid-cols-3 gap-2" role="group" aria-label="Pilih metode pembayaran">
-          <button
-            type="button"
-            @click="setPayMethod('CASH')"
-            :aria-pressed="payMethod === 'CASH'"
-            :class="payMethod === 'CASH' ? 'border-[var(--accent-brand)] bg-[var(--accent-surface)] text-[var(--accent-brand)]' : 'border-[var(--border-strong)] text-[var(--text-body)]'"
-            class="min-h-[44px] rounded-xl border text-xs font-semibold">
-            Tunai
-          </button>
-          <button
-            type="button"
-            @click="setPayMethod('QRIS')"
-            :aria-pressed="payMethod === 'QRIS'"
-            :class="payMethod === 'QRIS' ? 'border-[var(--accent-brand)] bg-[var(--accent-surface)] text-[var(--accent-brand)]' : 'border-[var(--border-strong)] text-[var(--text-body)]'"
-            class="min-h-[44px] rounded-xl border text-xs font-semibold">
-            QRIS Dinamis
-          </button>
-          <button
-            type="button"
-            @click="setPayMethod('UNPAID')"
-            :aria-pressed="payMethod === 'UNPAID'"
-            :class="payMethod === 'UNPAID' ? 'border-[var(--accent-brand)] bg-[var(--accent-surface)] text-[var(--accent-brand)]' : 'border-[var(--border-strong)] text-[var(--text-body)]'"
-            class="min-h-[44px] rounded-xl border text-xs font-semibold">
-            Belum Bayar
-          </button>
-        </div>
-
-        <!-- CASH Options -->
-        <template x-if="payMethod === 'CASH'">
-          <div class="space-y-3">
-            <div>
-              <label for="cash-received" class="block text-xs font-medium text-[var(--text-muted)]">Uang Diterima (Rp)</label>
-              <input
-                id="cash-received"
-                x-model="cashReceivedInput"
-                type="text"
-                inputmode="numeric"
-                class="mt-1 min-h-[48px] w-full rounded-xl border border-[var(--border-strong)] bg-[var(--canvas-bg)] px-3 text-lg font-bold tabular-nums">
-            </div>
-
-            <div class="flex flex-wrap gap-2">
-              <button type="button" @click="cashReceivedInput = String(cartTotal)" class="min-h-[38px] rounded-lg border border-[var(--border-subtle)] bg-[var(--canvas-subtle)] px-3 text-xs font-semibold">Uang Pas</button>
-              <button type="button" @click="cashReceivedInput = '50000'" class="min-h-[38px] rounded-lg border border-[var(--border-subtle)] bg-[var(--canvas-subtle)] px-3 text-xs font-semibold">Rp 50rb</button>
-              <button type="button" @click="cashReceivedInput = '100000'" class="min-h-[38px] rounded-lg border border-[var(--border-subtle)] bg-[var(--canvas-subtle)] px-3 text-xs font-semibold">Rp 100rb</button>
-              <button type="button" @click="cashReceivedInput = '500000'" class="min-h-[38px] rounded-lg border border-[var(--border-subtle)] bg-[var(--canvas-subtle)] px-3 text-xs font-semibold">Rp 500rb</button>
-            </div>
-
-            <div class="flex items-center justify-between border-t border-[var(--border-subtle)] pt-2.5 text-sm">
-              <span class="text-[var(--text-muted)]">Kembalian</span>
-              <strong class="text-base tabular-nums text-[var(--accent-brand)]" x-text="formatRp(cashChange)"></strong>
-            </div>
-
-            <template x-if="staffCashExceedsLimit">
-              <p class="py-1 pl-3 text-xs text-[var(--text-body)]" style="border-left: 3px solid var(--status-verify);">
-                Nota di atas batas tunai Rp 500.000 — pada Mode Karyawan akan otomatis masuk status <strong>Menunggu Verifikasi Owner</strong>.
+            <!-- UNPAID -->
+            <template x-if="payMethod === 'UNPAID'">
+              <p class="py-1.5 pl-3 text-sm text-[var(--text-body)]" style="border-left: 3px solid var(--status-unpaid);">
+                Barang diserahkan ke <strong x-text="activeCustomer.name"></strong> &amp; dicatat sebagai <strong>Belum Bayar (Piutang)</strong>.
               </p>
             </template>
           </div>
-        </template>
 
-        <!-- QRIS Dinamis EMVCo -->
-        <template x-if="payMethod === 'QRIS'">
-          <div class="flex flex-col items-center space-y-2 text-center">
-            <div class="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]" x-text="qrisMeta.merchantName"></div>
-            <div class="rounded-xl border border-[var(--border-subtle)] bg-white p-2">
-              <canvas x-ref="qrisCanvas" aria-label="Kode QRIS Dinamis"></canvas>
-            </div>
-            <div class="text-sm font-bold tabular-nums text-[var(--text-primary)]" x-text="'Nominal Terkunci: ' + formatRp(cartTotal)"></div>
-            <div class="text-xs text-[var(--text-muted)]" x-show="qrisMeta.nmid" x-text="'NMID: ' + qrisMeta.nmid"></div>
-            <p class="w-full py-1.5 pl-3 text-left text-xs text-[var(--text-body)]" style="border-left: 3px solid var(--status-verify);">
-              <span x-show="role === 'STAFF'">Mode Karyawan: Setelah pembeli scan, status menjadi <strong>Menunggu Verifikasi Owner</strong> agar mutasi dicek di HP Owner/Adik.</span>
-              <span x-show="role === 'OWNER'">Mode Owner: Pembayaran QRIS langsung dicatat <strong>Lunas</strong>.</span>
-            </p>
+          <!-- Pinned Bottom Footer Step 2 (Always visible without scrolling!) -->
+          <div class="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--canvas-surface)] px-5 py-3.5">
+            <button
+              type="button"
+              @click="submitCheckout()"
+              :disabled="isSubmitting"
+              :class="isSubmitting ? 'opacity-50 pointer-events-none' : ''"
+              class="min-h-[50px] w-full rounded-full bg-[#9FE870] text-[15px] font-bold text-[#163300] transition hover:bg-[#8FE05E] active:scale-[0.98]">
+              <span x-show="!isSubmitting">Simpan &amp; Buat Nota</span>
+              <span x-show="isSubmitting">Menyimpan...</span>
+            </button>
           </div>
-        </template>
-
-        <!-- UNPAID / Bon -->
-        <template x-if="payMethod === 'UNPAID'">
-          <div class="space-y-2">
-            <p class="py-1 pl-3 text-xs text-[var(--text-body)]" style="border-left: 3px solid var(--status-unpaid);">
-              Barang diserahkan kepada <strong x-text="activeCustomer.name"></strong> dan stok langsung dipotong; transaksi dicatat sebagai <strong>Belum Bayar (Piutang)</strong>.
-            </p>
-          </div>
-        </template>
-      </div>
-
-      <!-- Sticky Footer inside Payment Sheet so Submit is always visible without scrolling -->
-      <div class="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--canvas-surface)] p-4">
-        <button
-          type="button"
-          @click="submitCheckout()"
-          :disabled="isSubmitting"
-          :class="isSubmitting ? 'opacity-50 pointer-events-none' : ''"
-          class="min-h-[48px] w-full rounded-xl bg-[var(--accent-brand)] text-sm font-semibold text-white active:scale-[0.98]">
-          <span x-show="!isSubmitting">Simpan Transaksi</span>
-          <span x-show="isSubmitting">Menyimpan...</span>
-        </button>
-      </div>
-    </dialog>
-
-    <!-- 2. Digital Receipt & Print Sheet -->
-    <dialog x-ref="receiptDialog" closedby="any" aria-labelledby="receipt-title" class="sheet-dialog">
-      <div class="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
-        <h1 id="receipt-title" class="text-base font-semibold">Nota Digital</h1>
-        <button type="button" @click="closeDialog('receiptDialog')" class="min-h-[36px] px-2 text-sm text-[var(--text-muted)]">Tutup</button>
-      </div>
-      <div class="overflow-y-auto p-4 space-y-4">
-        <template x-if="activeReceiptOrder">
-          <div class="space-y-3">
-            <pre class="whitespace-pre-wrap rounded-xl border border-[var(--border-subtle)] bg-[var(--canvas-bg)] p-3 font-mono text-xs leading-relaxed text-[var(--text-primary)]" x-text="buildWhatsAppText(activeReceiptOrder)"></pre>
-
-            <div class="grid grid-cols-2 gap-2">
-              <a
-                :href="buildWhatsAppUrl(activeReceiptOrder)"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="flex min-h-[46px] items-center justify-center rounded-xl bg-[var(--accent-brand)] px-3 text-xs font-semibold text-white active:scale-[0.98]">
-                Kirim Nota ke WA
-              </a>
-              <button
-                type="button"
-                @click="printThermal()"
-                class="min-h-[46px] rounded-xl border border-[var(--border-strong)] bg-[var(--canvas-subtle)] px-3 text-xs font-semibold text-[var(--text-primary)] active:scale-[0.98]">
-                Cetak Thermal 58mm
-              </button>
-            </div>
-          </div>
-        </template>
-      </div>
-    </dialog>
-
-    <!-- 3. Void Reason Modal -->
-    <dialog x-ref="voidDialog" closedby="any" aria-labelledby="void-title" class="sheet-dialog">
-      <div class="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
-        <h1 id="void-title" class="text-base font-semibold">Batalkan Transaksi (Audit Void)</h1>
-        <button type="button" @click="closeDialog('voidDialog')" class="min-h-[36px] px-2 text-sm text-[var(--text-muted)]">Tutup</button>
-      </div>
-      <form @submit.prevent="submitVoid()" class="p-4 space-y-3">
-        <p class="text-xs text-[var(--text-muted)]">
-          Transaksi <strong x-text="voidTargetOrder?.order_number"></strong> tidak akan dihapus permanen. Alasan &amp; jam batal otomatis dikirim ke Telegram Owner.
-        </p>
-        <div>
-          <label for="void-reason" class="block text-xs font-medium text-[var(--text-primary)]">Alasan Pembatalan (minimal 10 karakter) *</label>
-          <textarea
-            id="void-reason"
-            x-model="voidReason"
-            rows="3"
-            placeholder="Contoh: Pembeli membatalkan karena salah ukuran kemasan"
-            :class="voidShake ? 'animate-shake border-[var(--status-unpaid)]' : 'border-[var(--border-strong)]'"
-            class="mt-1 w-full rounded-xl border bg-[var(--canvas-bg)] p-3 text-sm"></textarea>
-          <p class="mt-1 text-xs text-[var(--text-muted)]" x-text="voidReason.trim().length + '/10 karakter minimal'"></p>
         </div>
-        <div class="flex justify-end gap-2">
-          <button type="button" @click="closeDialog('voidDialog')" autofocus class="min-h-[44px] rounded-xl border border-[var(--border-subtle)] px-4 text-xs font-semibold">Batal</button>
-          <button
-            type="submit"
-            :disabled="isSubmitting"
-            class="min-h-[44px] rounded-xl bg-[var(--status-unpaid)] px-4 text-xs font-semibold text-white active:scale-[0.98]">
-            Konfirmasi Void
+      </template>
+    </dialog>
+
+    <!-- ========================================================= -->
+    <!-- PROFILE & PENGATURAN DRAWER (Wise Hidden Menu Pattern!)   -->
+    <!-- ========================================================= -->
+    <dialog x-ref="profileDialog" closedby="any" aria-labelledby="profile-title" class="wise-modal">
+      <div class="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5">
+        <button type="button" @click="closeDialog('profileDialog')" aria-label="Tutup pengaturan" class="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--canvas-subtle)] font-bold">✕</button>
+        <h1 id="profile-title" class="text-sm font-bold">Akun &amp; Pengaturan</h1>
+        <div class="w-10"></div>
+      </div>
+      <div class="flex-1 space-y-5 overflow-y-auto px-5 py-5 text-sm">
+        <div class="flex items-center gap-3">
+          <div class="flex h-12 w-12 items-center justify-center rounded-full bg-[var(--wise-mint)] text-base font-extrabold text-[#163300] dark:text-[#9FE870]" x-text="role === 'OWNER' ? 'OW' : 'K1'"></div>
+          <div>
+            <div class="font-bold text-[var(--text-primary)]" x-text="role === 'OWNER' ? 'Owner / Adik (Manajemen)' : 'Karyawan 1 (Kasir)'"></div>
+            <div class="text-xs text-[var(--text-muted)]" x-text="store.name"></div>
+          </div>
+        </div>
+
+        <div class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
+          <button type="button" @click="toggleColorScheme()" class="flex min-h-[50px] w-full items-center justify-between py-2.5 text-left">
+            <span class="font-medium">Tema Tampilan</span>
+            <span class="text-xs font-bold text-[var(--text-muted)]" x-text="resolvedDark ? 'Mode Gelap ›' : 'Mode Terang ›'"></span>
+          </button>
+
+          <button type="button" @click="closeDialog('profileDialog'); openQrisSettings()" class="flex min-h-[50px] w-full items-center justify-between py-2.5 text-left">
+            <span class="font-medium">Atur QRIS Toko (Lokal Browser)</span>
+            <span class="text-xs font-bold text-[var(--text-muted)]" x-text="customStaticQris ? 'Kustom ›' : 'Dummy ›'"></span>
+          </button>
+
+          <button type="button" @click="resetDemoState(true); closeDialog('profileDialog')" class="flex min-h-[50px] w-full items-center justify-between py-2.5 text-left text-[var(--status-unpaid)]">
+            <span class="font-semibold">Reset Data Simulasi</span>
+            <span>›</span>
           </button>
         </div>
+
+        <p class="text-center text-xs text-[var(--text-muted)]">Serambi POS · Lisensi MIT · Prototipe Issue #6</p>
+      </div>
+    </dialog>
+
+    <!-- ========================================================= -->
+    <!-- SUPPORTING DIALOGS (Receipt, Void, Cicilan, StockIn, etc) -->
+    <!-- ========================================================= -->
+
+    <!-- Digital Receipt Dialog -->
+    <dialog x-ref="receiptDialog" closedby="any" aria-labelledby="receipt-title" class="wise-sheet">
+      <div class="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5">
+        <h1 id="receipt-title" class="text-base font-bold">Nota Digital</h1>
+        <button type="button" @click="closeDialog('receiptDialog')" class="min-h-[36px] px-2 text-sm text-[var(--text-muted)]">Tutup</button>
+      </div>
+      <div class="space-y-4 overflow-y-auto p-5">
+        <template x-if="activeReceiptOrder">
+          <div class="space-y-3">
+            <pre class="whitespace-pre-wrap rounded-2xl bg-[var(--canvas-subtle)] p-3.5 font-mono text-xs leading-relaxed text-[var(--text-primary)]" x-text="buildWhatsAppText(activeReceiptOrder)"></pre>
+            <div class="grid grid-cols-2 gap-2.5">
+              <a :href="buildWhatsAppUrl(activeReceiptOrder)" target="_blank" rel="noopener noreferrer" class="flex min-h-[46px] items-center justify-center rounded-full bg-[#9FE870] px-4 text-xs font-bold text-[#163300]">Kirim Nota WA</a>
+              <button type="button" @click="printThermal()" class="min-h-[46px] rounded-full bg-[var(--canvas-subtle)] px-4 text-xs font-bold text-[var(--text-primary)]">Cetak 58mm</button>
+            </div>
+          </div>
+        </template>
+      </div>
+    </dialog>
+
+    <!-- Void Reason Dialog -->
+    <dialog x-ref="voidDialog" closedby="any" aria-labelledby="void-title" class="wise-sheet">
+      <div class="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5">
+        <h1 id="void-title" class="text-base font-bold">Batalkan Transaksi</h1>
+        <button type="button" @click="closeDialog('voidDialog')" class="min-h-[36px] px-2 text-sm text-[var(--text-muted)]">Tutup</button>
+      </div>
+      <form @submit.prevent="submitVoid()" class="space-y-3 p-5">
+        <p class="text-xs text-[var(--text-muted)]">Nota <strong x-text="voidTargetOrder?.order_number"></strong> tidak dihapus permanen; alasan &amp; jam batal langsung dikirim ke Telegram Owner.</p>
+        <div>
+          <label for="void-reason" class="block text-xs font-semibold">Alasan Pembatalan (minimal 10 karakter) *</label>
+          <textarea id="void-reason" x-model="voidReason" rows="3" placeholder="Contoh: Pembeli batal karena salah ukuran" :class="voidShake ? 'animate-shake border-[var(--status-unpaid)]' : 'border-[var(--border-strong)]'" class="mt-1 w-full rounded-2xl border bg-[var(--canvas-bg)] p-3 text-sm"></textarea>
+          <p class="mt-1 text-xs text-[var(--text-muted)]" x-text="voidReason.trim().length + '/10 karakter'"></p>
+        </div>
+        <div class="flex justify-end gap-2">
+          <button type="button" @click="closeDialog('voidDialog')" autofocus class="min-h-[44px] rounded-full bg-[var(--canvas-subtle)] px-4 text-xs font-bold">Kembali</button>
+          <button type="submit" :disabled="isSubmitting" class="min-h-[44px] rounded-full bg-[var(--status-unpaid)] px-5 text-xs font-bold text-white">Konfirmasi Void</button>
+        </div>
       </form>
     </dialog>
 
-    <!-- 4. Installment Modal -->
-    <dialog x-ref="installmentDialog" closedby="any" aria-labelledby="inst-title" class="sheet-dialog">
-      <div class="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
-        <h1 id="inst-title" class="text-base font-semibold">Catat Pembayaran Piutang</h1>
+    <!-- Installment Dialog -->
+    <dialog x-ref="installmentDialog" closedby="any" aria-labelledby="inst-title" class="wise-sheet">
+      <div class="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5">
+        <h1 id="inst-title" class="text-base font-bold">Catat Cicilan Piutang</h1>
         <button type="button" @click="closeDialog('installmentDialog')" class="min-h-[36px] px-2 text-sm text-[var(--text-muted)]">Tutup</button>
       </div>
-      <form @submit.prevent="submitInstallment()" class="p-4 space-y-3">
-        <div class="text-sm text-[var(--text-body)]">
-          Sisa tagihan <strong x-text="installmentTargetOrder?.customer_name"></strong>:
-          <strong class="tabular-nums text-[var(--status-unpaid)]" x-text="formatRp((installmentTargetOrder?.grand_total || 0) - (installmentTargetOrder?.paid_total || 0))"></strong>
-        </div>
+      <form @submit.prevent="submitInstallment()" class="space-y-3.5 p-5">
+        <div class="text-sm text-[var(--text-body)]">Sisa <strong x-text="installmentTargetOrder?.customer_name"></strong>: <strong class="tabular-nums text-[var(--status-unpaid)]" x-text="formatRp((installmentTargetOrder?.grand_total || 0) - (installmentTargetOrder?.paid_total || 0))"></strong></div>
         <div>
           <label for="inst-amount" class="block text-xs font-medium text-[var(--text-muted)]">Nominal Bayar (Rp)</label>
-          <input id="inst-amount" x-model="installmentAmount" type="text" inputmode="numeric" class="mt-1 min-h-[44px] w-full rounded-lg border border-[var(--border-strong)] bg-[var(--canvas-bg)] px-3 font-semibold tabular-nums">
+          <input id="inst-amount" x-model="installmentAmount" type="text" inputmode="numeric" class="mt-1 min-h-[46px] w-full rounded-2xl bg-[var(--canvas-subtle)] px-4 font-bold tabular-nums">
         </div>
-        <div class="flex gap-2">
-          <button type="button" @click="installmentMethod = 'CASH'" :class="installmentMethod === 'CASH' ? 'border-[var(--accent-brand)] bg-[var(--accent-surface)] text-[var(--accent-brand)]' : 'border-[var(--border-subtle)]'" class="min-h-[40px] flex-1 rounded-lg border text-xs font-semibold">Tunai</button>
-          <button type="button" @click="installmentMethod = 'QRIS'" :class="installmentMethod === 'QRIS' ? 'border-[var(--accent-brand)] bg-[var(--accent-surface)] text-[var(--accent-brand)]' : 'border-[var(--border-subtle)]'" class="min-h-[40px] flex-1 rounded-lg border text-xs font-semibold">QRIS / Transfer</button>
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" @click="installmentMethod = 'CASH'" :class="installmentMethod === 'CASH' ? 'bg-[#163300] text-white' : 'bg-[var(--canvas-subtle)]'" class="min-h-[42px] rounded-full text-xs font-bold">Tunai</button>
+          <button type="button" @click="installmentMethod = 'QRIS'" :class="installmentMethod === 'QRIS' ? 'bg-[#163300] text-white' : 'bg-[var(--canvas-subtle)]'" class="min-h-[42px] rounded-full text-xs font-bold">QRIS / Transfer</button>
         </div>
-        <button type="submit" class="min-h-[46px] w-full rounded-xl bg-[var(--accent-brand)] text-sm font-semibold text-white active:scale-[0.98]">Simpan Pembayaran</button>
+        <button type="submit" class="min-h-[48px] w-full rounded-full bg-[#9FE870] text-sm font-bold text-[#163300]">Simpan Pembayaran</button>
       </form>
     </dialog>
 
-    <!-- 5. Stock-In 10 Detik Modal (Owner Only) -->
-    <dialog x-ref="stockInDialog" closedby="any" aria-labelledby="stockin-title" class="sheet-dialog">
-      <div class="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
-        <h1 id="stockin-title" class="text-base font-semibold">Stok Masuk 10 Detik</h1>
+    <!-- Stock-In 10 Detik Dialog -->
+    <dialog x-ref="stockInDialog" closedby="any" aria-labelledby="stockin-title" class="wise-sheet">
+      <div class="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5">
+        <h1 id="stockin-title" class="text-base font-bold">Stok Masuk 10 Detik</h1>
         <button type="button" @click="closeDialog('stockInDialog')" class="min-h-[36px] px-2 text-sm text-[var(--text-muted)]">Tutup</button>
       </div>
-      <form @submit.prevent="submitStockIn()" class="p-4 space-y-3">
+      <form @submit.prevent="submitStockIn()" class="space-y-3 p-5">
         <div>
           <label for="si-prod" class="block text-xs font-medium text-[var(--text-muted)]">Barang</label>
-          <select id="si-prod" x-model="stockInForm.product_id" class="mt-1 min-h-[44px] w-full rounded-lg border border-[var(--border-strong)] bg-[var(--canvas-bg)] px-3 text-sm">
+          <select id="si-prod" x-model="stockInForm.product_id" class="mt-1 min-h-[46px] w-full rounded-2xl bg-[var(--canvas-subtle)] px-3.5 text-sm font-semibold">
             <template x-for="p in products" :key="p.id">
               <option :value="p.id" x-text="p.name + ' (' + p.rack + ')'"></option>
             </template>
           </select>
         </div>
-        <div class="grid grid-cols-2 gap-2">
+        <div class="grid grid-cols-2 gap-2.5">
           <div>
-            <label for="si-qty" class="block text-xs font-medium text-[var(--text-muted)]">Jumlah Masuk (<span x-text="stockInSelectedProduct?.base_unit"></span>)</label>
-            <input id="si-qty" x-model="stockInForm.qty" type="text" inputmode="decimal" placeholder="10" class="mt-1 min-h-[44px] w-full rounded-lg border border-[var(--border-strong)] bg-[var(--canvas-bg)] px-3 tabular-nums">
+            <label for="si-qty" class="block text-xs font-medium text-[var(--text-muted)]">Jumlah (<span x-text="stockInSelectedProduct?.base_unit"></span>)</label>
+            <input id="si-qty" x-model="stockInForm.qty" type="text" inputmode="decimal" placeholder="10" class="mt-1 min-h-[46px] w-full rounded-2xl bg-[var(--canvas-subtle)] px-3.5 font-bold tabular-nums">
           </div>
           <div>
-            <label for="si-cost" class="block text-xs font-medium text-[var(--text-muted)]">HPP Baru (opsional)</label>
-            <input id="si-cost" x-model="stockInForm.unit_cost" type="text" inputmode="numeric" class="mt-1 min-h-[44px] w-full rounded-lg border border-[var(--border-strong)] bg-[var(--canvas-bg)] px-3 tabular-nums">
+            <label for="si-cost" class="block text-xs font-medium text-[var(--text-muted)]">HPP Baru</label>
+            <input id="si-cost" x-model="stockInForm.unit_cost" type="text" inputmode="numeric" class="mt-1 min-h-[46px] w-full rounded-2xl bg-[var(--canvas-subtle)] px-3.5 tabular-nums">
           </div>
         </div>
         <template x-if="stockInSelectedProduct?.track_expiry">
           <div>
-            <label for="si-exp" class="block text-xs font-medium text-[var(--text-muted)]">Tanggal Kadaluarsa Batch</label>
-            <input id="si-exp" x-model="stockInForm.expiry_date" type="date" class="mt-1 min-h-[44px] w-full rounded-lg border border-[var(--border-strong)] bg-[var(--canvas-bg)] px-3">
+            <label for="si-exp" class="block text-xs font-medium text-[var(--text-muted)]">Tanggal Kadaluarsa</label>
+            <input id="si-exp" x-model="stockInForm.expiry_date" type="date" class="mt-1 min-h-[46px] w-full rounded-2xl bg-[var(--canvas-subtle)] px-3.5">
           </div>
         </template>
-        <button type="submit" class="min-h-[46px] w-full rounded-xl bg-[var(--accent-brand)] text-sm font-semibold text-white active:scale-[0.98]">Simpan Stok Masuk</button>
+        <button type="submit" class="min-h-[48px] w-full rounded-full bg-[#9FE870] text-sm font-bold text-[#163300]">Simpan Stok Masuk</button>
       </form>
     </dialog>
 
-    <!-- 6. Owner Report Drill-Down Dialog -->
-    <dialog x-ref="reportDialog" closedby="any" aria-labelledby="rep-title" class="sheet-dialog">
-      <div class="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
-        <h1 id="rep-title" class="text-base font-semibold">
-          <span x-show="activeReportKey === 'pending'">Laporan Pending / Antrean</span>
-          <span x-show="activeReportKey === 'receivables'">Laporan Belum Bayar (Piutang)</span>
-          <span x-show="activeReportKey === 'voids'">Laporan Dibatalkan (Audit Void)</span>
-          <span x-show="activeReportKey === 'fast'">Laporan Stok Paling Laku</span>
-          <span x-show="activeReportKey === 'slow'">Laporan Stok Belum Laku</span>
-          <span x-show="activeReportKey === 'expiring'">Laporan Mendekati Kadaluarsa</span>
+    <!-- Owner Report Drilldown Dialog -->
+    <dialog x-ref="reportDialog" closedby="any" aria-labelledby="rep-title" class="wise-sheet">
+      <div class="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5">
+        <h1 id="rep-title" class="text-base font-bold">
+          <span x-show="activeReportKey === 'pending'">Pending / Antrean</span>
+          <span x-show="activeReportKey === 'receivables'">Belum Bayar (Piutang)</span>
+          <span x-show="activeReportKey === 'voids'">Dibatalkan (Audit Void)</span>
+          <span x-show="activeReportKey === 'fast'">Stok Paling Laku</span>
+          <span x-show="activeReportKey === 'slow'">Stok Belum Laku</span>
+          <span x-show="activeReportKey === 'expiring'">Mendekati Kadaluarsa</span>
         </h1>
         <button type="button" @click="closeDialog('reportDialog')" class="min-h-[36px] px-2 text-sm text-[var(--text-muted)]">Tutup</button>
       </div>
-
-      <div class="overflow-y-auto p-4">
+      <div class="overflow-y-auto px-5 py-3">
         <template x-if="activeReportKey === 'pending'">
           <ul class="divide-y divide-[var(--border-subtle)]">
             <template x-for="o in ownerDashboard.pending" :key="o.id">
-              <li class="flex justify-between py-2.5 text-sm">
-                <div>
-                  <div class="font-medium" x-text="(o.queue_label || o.customer_name) + ' · ' + o.order_number"></div>
-                  <div class="text-xs text-[var(--text-muted)]" x-text="'oleh ' + o.created_by + ' · ' + formatMinutesAgo(o.ordered_at)"></div>
-                </div>
+              <li class="flex justify-between py-3 text-sm">
+                <div><div class="font-semibold" x-text="(o.queue_label || o.customer_name) + ' · ' + o.order_number"></div><div class="text-xs text-[var(--text-muted)]" x-text="'oleh ' + o.created_by + ' · ' + formatMinutesAgo(o.ordered_at)"></div></div>
                 <strong class="tabular-nums" x-text="formatRp(o.grand_total)"></strong>
               </li>
             </template>
           </ul>
         </template>
-
         <template x-if="activeReportKey === 'receivables'">
           <ul class="divide-y divide-[var(--border-subtle)]">
             <template x-for="o in ownerDashboard.unpaid" :key="o.id">
-              <li class="flex justify-between py-2.5 text-sm">
-                <div>
-                  <div class="font-medium" x-text="o.customer_name + ' · ' + o.order_number"></div>
-                  <div class="text-xs text-[var(--text-muted)]" x-text="'Umur tunggakan: ' + formatMinutesAgo(o.ordered_at)"></div>
-                </div>
+              <li class="flex justify-between py-3 text-sm">
+                <div><div class="font-semibold" x-text="o.customer_name + ' · ' + o.order_number"></div><div class="text-xs text-[var(--text-muted)]" x-text="'Umur: ' + formatMinutesAgo(o.ordered_at)"></div></div>
                 <strong class="tabular-nums text-[var(--status-unpaid)]" x-text="formatRp(o.grand_total - o.paid_total)"></strong>
               </li>
             </template>
           </ul>
         </template>
-
         <template x-if="activeReportKey === 'voids'">
           <ul class="divide-y divide-[var(--border-subtle)]">
             <template x-for="o in ownerDashboard.voided" :key="o.id">
-              <li class="py-2.5 text-sm">
-                <div class="flex justify-between">
-                  <span class="font-mono text-xs font-bold" x-text="formatTimeHms(o.voided_at) + ' · ' + o.order_number"></span>
-                  <strong class="tabular-nums" x-text="formatRp(o.grand_total)"></strong>
-                </div>
+              <li class="py-3 text-sm">
+                <div class="flex justify-between"><span class="font-mono text-xs font-bold" x-text="formatTimeHms(o.voided_at) + ' · ' + o.order_number"></span><strong class="tabular-nums" x-text="formatRp(o.grand_total)"></strong></div>
                 <div class="mt-0.5 text-xs text-[var(--text-muted)]" x-text="o.voided_by + ': &quot;' + o.void_reason + '&quot;'"></div>
               </li>
             </template>
           </ul>
         </template>
-
         <template x-if="activeReportKey === 'fast'">
           <ul class="divide-y divide-[var(--border-subtle)]">
             <template x-for="p in ownerDashboard.fastList" :key="p.id">
-              <li class="flex justify-between py-2.5 text-sm">
-                <div>
-                  <div class="font-medium" x-text="p.name"></div>
-                  <div class="text-xs text-[var(--text-muted)]">
-                    <span class="font-mono" x-text="p.rack"></span> · Sisa <strong :class="p.stock <= p.min_stock ? 'text-[var(--status-unpaid)]' : ''" x-text="p.stock + ' ' + p.base_unit"></strong>
-                  </div>
-                </div>
-                <div class="text-right">
-                  <strong class="tabular-nums text-[var(--accent-brand)]" x-text="p.sales_30d + ' ' + p.base_unit"></strong>
-                  <div class="text-xs text-[var(--text-muted)]">30 hari</div>
-                </div>
+              <li class="flex justify-between py-3 text-sm">
+                <div><div class="font-semibold" x-text="p.name"></div><div class="text-xs text-[var(--text-muted)]"><span class="font-mono" x-text="p.rack"></span> · Sisa <strong :class="p.stock <= p.min_stock ? 'text-[var(--status-unpaid)]' : ''" x-text="p.stock + ' ' + p.base_unit"></strong></div></div>
+                <div class="text-right"><strong class="tabular-nums text-[var(--status-paid)]" x-text="p.sales_30d + ' ' + p.base_unit"></strong><div class="text-[11px] text-[var(--text-muted)]">30 hari</div></div>
               </li>
             </template>
           </ul>
         </template>
-
         <template x-if="activeReportKey === 'slow'">
           <ul class="divide-y divide-[var(--border-subtle)]">
             <template x-for="p in ownerDashboard.slowList" :key="p.id">
-              <li class="flex justify-between py-2.5 text-sm">
-                <div>
-                  <div class="font-medium" x-text="p.name"></div>
-                  <div class="text-xs text-[var(--text-muted)]" x-text="p.rack + ' · Stok ' + p.stock + ' ' + p.base_unit + ' (0 terjual)'"></div>
-                </div>
+              <li class="flex justify-between py-3 text-sm">
+                <div><div class="font-semibold" x-text="p.name"></div><div class="text-xs text-[var(--text-muted)]" x-text="p.rack + ' · Stok ' + p.stock + ' ' + p.base_unit"></div></div>
                 <strong class="tabular-nums" x-text="formatRp(p.capital_tied)"></strong>
               </li>
             </template>
           </ul>
         </template>
-
         <template x-if="activeReportKey === 'expiring'">
           <ul class="divide-y divide-[var(--border-subtle)]">
             <template x-for="b in ownerDashboard.expiringList" :key="b.batch_code">
-              <li class="flex justify-between py-2.5 pl-3 text-sm" :style="'border-left: 3px solid ' + (b.days_left <= 7 ? 'var(--status-unpaid)' : 'var(--status-pending)')">
-                <div>
-                  <div class="font-medium" x-text="b.name"></div>
-                  <div class="text-xs text-[var(--text-muted)]" x-text="b.rack + ' · Batch ' + b.batch_code + ' · Exp ' + b.expiry_date"></div>
-                </div>
-                <div class="text-right">
-                  <strong class="text-xs" :class="b.days_left <= 7 ? 'text-[var(--status-unpaid)]' : 'text-[var(--status-pending)]'" x-text="b.days_left < 0 ? 'EXPIRED ' + Math.abs(b.days_left) + 'h' : 'H-' + b.days_left"></strong>
-                  <div class="text-xs text-[var(--text-muted)]" x-text="b.remaining_qty + ' ' + b.unit"></div>
-                </div>
+              <li class="flex justify-between py-3 pl-3 text-sm" :style="'border-left: 3px solid ' + (b.days_left <= 7 ? 'var(--status-unpaid)' : 'var(--status-pending)')">
+                <div><div class="font-semibold" x-text="b.name"></div><div class="text-xs text-[var(--text-muted)]" x-text="b.rack + ' · ' + b.batch_code + ' · Exp ' + b.expiry_date"></div></div>
+                <div class="text-right"><strong class="text-xs" :class="b.days_left <= 7 ? 'text-[var(--status-unpaid)]' : 'text-[var(--status-pending)]'" x-text="b.days_left < 0 ? 'EXPIRED ' + Math.abs(b.days_left) + 'h' : 'H-' + b.days_left"></strong><div class="text-xs text-[var(--text-muted)]" x-text="b.remaining_qty + ' ' + b.unit"></div></div>
               </li>
             </template>
           </ul>
@@ -1446,100 +1393,91 @@
       </div>
     </dialog>
 
-    <!-- 7. Spot-Check 5 Barang Rawan Modal -->
-    <dialog x-ref="spotCheckDialog" closedby="any" aria-labelledby="spot-title" class="sheet-dialog">
-      <div class="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
-        <h1 id="spot-title" class="text-base font-semibold">Spot-Check Acak 5 Barang Rawan</h1>
+    <!-- Spot-Check 5 Barang Rawan -->
+    <dialog x-ref="spotCheckDialog" closedby="any" aria-labelledby="spot-title" class="wise-sheet">
+      <div class="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5">
+        <h1 id="spot-title" class="text-base font-bold">Spot-Check 5 Barang Rawan</h1>
         <button type="button" @click="closeDialog('spotCheckDialog')" class="min-h-[36px] px-2 text-sm text-[var(--text-muted)]">Tutup</button>
       </div>
-      <div class="overflow-y-auto p-4 space-y-3">
-        <p class="text-xs text-[var(--text-muted)]">Cocokkan stok sistem berikut dengan barang fisik di rak (2 menit sepulang kunjungan).</p>
-        <ul class="divide-y divide-[var(--border-subtle)] border-t border-b border-[var(--border-subtle)]">
+      <div class="space-y-3 overflow-y-auto p-5">
+        <p class="text-xs text-[var(--text-muted)]">Cocokkan stok sistem dengan fisik di rak (2 menit sepulang kunjungan).</p>
+        <ul class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
           <template x-for="s in spotCheckItems" :key="s.id">
             <li class="flex items-center justify-between gap-3 py-3">
-              <div>
-                <div class="text-sm font-medium" x-text="s.name"></div>
-                <div class="text-xs text-[var(--text-muted)]"><span class="font-mono font-semibold" x-text="s.rack"></span> · <span x-text="s.sku"></span></div>
-              </div>
+              <div><div class="text-sm font-semibold" x-text="s.name"></div><div class="text-xs text-[var(--text-muted)]"><span class="font-mono font-bold" x-text="s.rack"></span> · <span x-text="s.sku"></span></div></div>
               <label class="flex items-center gap-2 text-sm font-bold tabular-nums">
                 <span x-text="s.system_stock + ' ' + s.unit"></span>
-                <input type="checkbox" x-model="s.checked" class="h-5 w-5 accent-[var(--accent-brand)]">
+                <input type="checkbox" x-model="s.checked" class="h-5 w-5 accent-[#163300]">
               </label>
             </li>
           </template>
         </ul>
-        <button type="button" @click="closeDialog('spotCheckDialog'); pushToast('Spot-check selesai dicatat.')" class="min-h-[44px] w-full rounded-xl bg-[var(--accent-brand)] text-xs font-semibold text-white">Selesai Spot-Check</button>
+        <button type="button" @click="closeDialog('spotCheckDialog'); pushToast('Spot-check selesai dicatat.')" class="min-h-[46px] w-full rounded-full bg-[#9FE870] text-sm font-bold text-[#163300]">Selesai Spot-Check</button>
       </div>
     </dialog>
 
-    <!-- 8. QRIS Settings Modal (Local Browser Only) -->
-    <dialog x-ref="qrisSettingsDialog" closedby="any" aria-labelledby="qris-set-title" class="sheet-dialog">
-      <div class="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
-        <h1 id="qris-set-title" class="text-base font-semibold">Atur Payload QRIS Statis (Lokal)</h1>
+    <!-- QRIS Settings Dialog -->
+    <dialog x-ref="qrisSettingsDialog" closedby="any" aria-labelledby="qris-set-title" class="wise-sheet">
+      <div class="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5">
+        <h1 id="qris-set-title" class="text-base font-bold">Atur QRIS Statis (Lokal)</h1>
         <button type="button" @click="closeDialog('qrisSettingsDialog')" class="min-h-[36px] px-2 text-sm text-[var(--text-muted)]">Tutup</button>
       </div>
-      <form @submit.prevent="saveCustomStaticQris()" class="p-4 space-y-3">
-        <p class="text-xs text-[var(--text-muted)]">
-          Hanya tersimpan di <code class="font-mono">localStorage</code> browser ini (aman, tidak dikirim ke server/GitHub). Kosongkan untuk memakai QRIS dummy bawaan.
-        </p>
+      <form @submit.prevent="saveCustomStaticQris()" class="space-y-3 p-5">
+        <p class="text-xs text-[var(--text-muted)]">Tersimpan hanya di <code class="font-mono">localStorage</code> browser ini. Kosongkan untuk kembali ke QRIS dummy.</p>
         <div>
-          <label for="qris-raw" class="block text-xs font-medium text-[var(--text-muted)]">String QRIS Statis EMVCo (diawali 000201...)</label>
-          <textarea id="qris-raw" x-model="qrisSettingsInput" rows="3" placeholder="Tempel string hasil scan QRIS toko di sini..." class="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--canvas-bg)] p-2.5 font-mono text-xs"></textarea>
+          <label for="qris-raw" class="block text-xs font-medium text-[var(--text-muted)]">Raw String QRIS EMVCo (000201...)</label>
+          <textarea id="qris-raw" x-model="qrisSettingsInput" rows="3" placeholder="Tempel hasil scan QRIS statis toko..." class="mt-1 w-full rounded-2xl bg-[var(--canvas-subtle)] p-3 font-mono text-xs"></textarea>
         </div>
         <template x-if="qrisSettingsError">
-          <p class="text-xs font-medium text-[var(--status-unpaid)]" x-text="qrisSettingsError"></p>
+          <p class="text-xs font-semibold text-[var(--status-unpaid)]" x-text="qrisSettingsError"></p>
         </template>
-        <button type="submit" class="min-h-[44px] w-full rounded-xl bg-[var(--accent-brand)] text-xs font-semibold text-white">Validasi &amp; Simpan Lokal</button>
+        <button type="submit" class="min-h-[46px] w-full rounded-full bg-[#9FE870] text-sm font-bold text-[#163300]">Validasi &amp; Simpan Lokal</button>
       </form>
     </dialog>
 
-    <!-- 9. Barcode Scan Simulator Modal -->
-    <dialog x-ref="scanDialog" closedby="any" aria-labelledby="scan-title" class="sheet-dialog">
-      <div class="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
-        <h1 id="scan-title" class="text-base font-semibold">Simulasi Scan Barcode</h1>
+    <!-- Barcode Scan Simulator -->
+    <dialog x-ref="scanDialog" closedby="any" aria-labelledby="scan-title" class="wise-sheet">
+      <div class="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5">
+        <h1 id="scan-title" class="text-base font-bold">Simulasi Scan Barcode</h1>
         <button type="button" @click="closeDialog('scanDialog')" class="min-h-[36px] px-2 text-sm text-[var(--text-muted)]">Tutup</button>
       </div>
-      <div class="p-4 space-y-2">
-        <p class="text-xs text-[var(--text-muted)]">Pada versi produksi Go + PWA, tombol ini membuka kamera HP. Pilih contoh barcode untuk tes:</p>
-        <button type="button" @click="simulateBarcodeScan('8990001000012')" class="flex min-h-[46px] w-full items-center justify-between rounded-xl border border-[var(--border-strong)] px-3 text-left text-xs">
-          <span>Cup Puding 120ml (DUS)</span>
-          <span class="font-mono text-[var(--text-muted)]">8990001000012</span>
+      <div class="space-y-2 p-5">
+        <button type="button" @click="simulateBarcodeScan('8990001000012')" class="flex min-h-[48px] w-full items-center justify-between rounded-2xl bg-[var(--canvas-subtle)] px-4 text-left text-xs font-semibold">
+          <span>Cup Puding 120ml (DUS)</span><span class="font-mono text-[var(--text-muted)]">8990001000012</span>
         </button>
-        <button type="button" @click="simulateBarcodeScan('8990001000021')" class="flex min-h-[46px] w-full items-center justify-between rounded-xl border border-[var(--border-strong)] px-3 text-left text-xs">
-          <span>Mika Kue 2C (PAK)</span>
-          <span class="font-mono text-[var(--text-muted)]">8990001000021</span>
+        <button type="button" @click="simulateBarcodeScan('8990001000021')" class="flex min-h-[48px] w-full items-center justify-between rounded-2xl bg-[var(--canvas-subtle)] px-4 text-left text-xs font-semibold">
+          <span>Mika Kue 2C (PAK)</span><span class="font-mono text-[var(--text-muted)]">8990001000021</span>
         </button>
-        <button type="button" @click="simulateBarcodeScan('8990001000061')" class="flex min-h-[46px] w-full items-center justify-between rounded-xl border border-[var(--border-strong)] px-3 text-left text-xs">
-          <span>Nugget Ayam Crispy 500g (PAK)</span>
-          <span class="font-mono text-[var(--text-muted)]">8990001000061</span>
+        <button type="button" @click="simulateBarcodeScan('8990001000061')" class="flex min-h-[48px] w-full items-center justify-between rounded-2xl bg-[var(--canvas-subtle)] px-4 text-left text-xs font-semibold">
+          <span>Nugget Ayam Crispy 500g (PAK)</span><span class="font-mono text-[var(--text-muted)]">8990001000061</span>
         </button>
       </div>
     </dialog>
 
-    <!-- 10. Quick Add Customer Modal -->
-    <dialog x-ref="customerDialog" closedby="any" aria-labelledby="cust-title" class="sheet-dialog">
-      <div class="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
-        <h1 id="cust-title" class="text-base font-semibold">Tambah Pelanggan Cepat</h1>
+    <!-- Quick Add Customer Dialog -->
+    <dialog x-ref="customerDialog" closedby="any" aria-labelledby="cust-title" class="wise-sheet">
+      <div class="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5">
+        <h1 id="cust-title" class="text-base font-bold">Tambah Pelanggan</h1>
         <button type="button" @click="closeDialog('customerDialog')" class="min-h-[36px] px-2 text-sm text-[var(--text-muted)]">Tutup</button>
       </div>
-      <form @submit.prevent="saveQuickCustomer()" class="p-4 space-y-3">
+      <form @submit.prevent="saveQuickCustomer()" class="space-y-3 p-5">
         <div>
-          <label for="qc-name" class="block text-xs font-medium text-[var(--text-muted)]">Nama Pelanggan / Dapur *</label>
-          <input id="qc-name" x-model="quickCustomerForm.name" type="text" required placeholder="Contoh: Warung Berkah" class="mt-1 min-h-[44px] w-full rounded-lg border border-[var(--border-strong)] bg-[var(--canvas-bg)] px-3 text-sm">
+          <label for="qc-name" class="block text-xs font-medium text-[var(--text-muted)]">Nama Pelanggan *</label>
+          <input id="qc-name" x-model="quickCustomerForm.name" type="text" required placeholder="Contoh: Warung Berkah" class="mt-1 min-h-[46px] w-full rounded-2xl bg-[var(--canvas-subtle)] px-4 text-sm">
         </div>
         <div>
           <label for="qc-wa" class="block text-xs font-medium text-[var(--text-muted)]">Nomor WhatsApp</label>
-          <input id="qc-wa" x-model="quickCustomerForm.phone_wa" type="tel" inputmode="numeric" placeholder="62812..." class="mt-1 min-h-[44px] w-full rounded-lg border border-[var(--border-strong)] bg-[var(--canvas-bg)] px-3 text-sm">
+          <input id="qc-wa" x-model="quickCustomerForm.phone_wa" type="tel" inputmode="numeric" placeholder="62812..." class="mt-1 min-h-[46px] w-full rounded-2xl bg-[var(--canvas-subtle)] px-4 text-sm">
         </div>
-        <div class="flex gap-2">
-          <button type="button" @click="quickCustomerForm.default_tier = 'RETAIL'" :class="quickCustomerForm.default_tier === 'RETAIL' ? 'border-[var(--accent-brand)] bg-[var(--accent-surface)] text-[var(--accent-brand)]' : 'border-[var(--border-subtle)]'" class="min-h-[40px] flex-1 rounded-lg border text-xs font-semibold">Harga Ecer</button>
-          <button type="button" @click="quickCustomerForm.default_tier = 'WHOLESALE'" :class="quickCustomerForm.default_tier === 'WHOLESALE' ? 'border-[var(--accent-brand)] bg-[var(--accent-surface)] text-[var(--accent-brand)]' : 'border-[var(--border-subtle)]'" class="min-h-[40px] flex-1 rounded-lg border text-xs font-semibold">Harga Grosir</button>
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" @click="quickCustomerForm.default_tier = 'RETAIL'" :class="quickCustomerForm.default_tier === 'RETAIL' ? 'bg-[#163300] text-white' : 'bg-[var(--canvas-subtle)]'" class="min-h-[42px] rounded-full text-xs font-bold">Ecer</button>
+          <button type="button" @click="quickCustomerForm.default_tier = 'WHOLESALE'" :class="quickCustomerForm.default_tier === 'WHOLESALE' ? 'bg-[#163300] text-white' : 'bg-[var(--canvas-subtle)]'" class="min-h-[42px] rounded-full text-xs font-bold">Grosir</button>
         </div>
-        <button type="submit" class="min-h-[46px] w-full rounded-xl bg-[var(--accent-brand)] text-sm font-semibold text-white">Simpan Pelanggan</button>
+        <button type="submit" class="min-h-[48px] w-full rounded-full bg-[#9FE870] text-sm font-bold text-[#163300]">Simpan Pelanggan</button>
       </form>
     </dialog>
 
-    <!-- Hidden 58mm Thermal Print Container -->
+    <!-- Hidden 58mm Thermal Print -->
     <div class="print-only" aria-hidden="true">
       <template x-if="activeReceiptOrder">
         <div>
