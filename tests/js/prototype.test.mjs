@@ -173,3 +173,18 @@ test('resolveUnitPrice supports optional wholesale min_qty, unit-only pricing, a
     reason: 'Harga Langganan',
   });
 });
+
+test('matchCatalog matches handwritten marker-code aliases like segitiga and boyo', () => {
+  const sgt = matchCatalog(DUMMY_PRODUCTS, 'segitiga');
+  assert.ok(sgt.length > 0);
+  assert.equal(sgt[0].product.sku, 'TPG-SGT-1KG');
+  assert.equal(sgt[0].qty, 1);
+
+  const sgtQty = matchCatalog(DUMMY_PRODUCTS, '5 kg segitiga');
+  assert.equal(sgtQty[0].product.sku, 'TPG-SGT-1KG');
+  assert.equal(sgtQty[0].selectedUnit.unit, 'KG');
+  assert.equal(sgtQty[0].qty, 5);
+
+  const boyo = matchCatalog(DUMMY_PRODUCTS, 'boyo 1kg');
+  assert.equal(boyo[0].product.sku, 'PLK-BOYO-1KG');
+});

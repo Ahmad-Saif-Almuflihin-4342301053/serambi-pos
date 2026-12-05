@@ -4,6 +4,8 @@ import {
   DUMMY_CUSTOMERS,
   DUMMY_INITIAL_ORDERS,
   DUMMY_INITIAL_SHIFT,
+  DUMMY_SHIFT_HISTORY,
+  DUMMY_PRIOR_6D_TREND,
 } from './mockData.js';
 import { matchCatalog } from './quickTypeParser.js';
 import {
@@ -13,7 +15,7 @@ import {
   renderQrToCanvas,
 } from './qrisEmvco.js';
 
-const STORAGE_KEY = 'serambi_proto_state_v2';
+const STORAGE_KEY = 'serambi_proto_state_v3';
 const SCHEME_KEY = 'serambi_color_scheme';
 
 function clone(obj) {
@@ -65,7 +67,16 @@ export function resolveUnitPrice(unitObj, qty = 1, customer = null) {
 
 export function formatRp(n) {
   const num = Math.round(Number(n) || 0);
-  return 'Rp ' + num.toLocaleString('id-ID');
+  const sign = num < 0 ? '−' : '';
+  return `${sign}Rp ${Math.abs(num).toLocaleString('id-ID')}`;
+}
+
+export function formatCompactRp(n) {
+  const num = Math.round(Number(n) || 0);
+  const abs = Math.abs(num);
+  if (abs >= 1_000_000) return `${(num / 1_000_000).toFixed(1).replace(/\.0$/, '')}jt`;
+  if (abs >= 1_000) return `${Math.round(num / 1_000)}rb`;
+  return String(num);
 }
 
 export function formatTimeHms(iso) {
@@ -78,6 +89,24 @@ export function formatTimeHms(iso) {
     second: '2-digit',
     hour12: false,
   });
+}
+
+export function formatTimeHm(iso) {
+  if (!iso) return '-';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '-';
+  return d.toLocaleTimeString('id-ID', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+}
+
+export function formatShortDate(iso) {
+  if (!iso) return '-';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '-';
+  return d.toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric', month: 'short' });
 }
 
 export function formatMinutesAgo(iso) {
@@ -176,25 +205,23 @@ export function createPosApp() {
   return {
     store: DUMMY_STORE,
     role: 'STAFF', // 'STAFF' | 'OWNER'
-    activeTab: 'beranda', // 'beranda' | 'antrean' | 'stok' | 'laporan'
-    stokSubTab: 'items', // 'items' | 'shift'
-    laporanSubTab: 'reports', // 'reports' | 'timeline' | 'shift'
-    orderFilter: 'PENDING',
+    activeTab: 'beranda', // 'beranda' | 'transaksi' | 'laci' | 'barang' | 'laporan'
+    orderFilter: 'PENDING', // 'PENDING' | 'OPEN_BILL' | 'PAID' | 'VOIDED'
     rackFilter: 'ALL',
     colorSchemePref: 'light dark',
     resolvedDark: false,
-    txStep: 1, // 1 = Pilih Barang & Keranjang, 2 = Pilih Pembayaran (Wise 2-step flow!)
+    txStep: 1, // 1 = Pilih Barang, 2 = Pilih Pembayaran
 
     products: [],
     customers: [],
     orders: [],
     shift: null,
+    shiftHistory: [],
     lastClosedSummary: null,
     customStaticQris: '',
 
     // Kasir state
     selectedCustomerId: 1,
-    priceTier: 'RETAIL',
     queueLabel: '',
     cart: [],
     editingOrderId: null,
@@ -208,21 +235,18 @@ export function createPosApp() {
     liveMessage: '',
 
     // Payment & Receipt sheets
-    payMethod: 'CASH',
+    payMethod: 'CASH', // 'CASH' | 'QRIS' | 'UNPAID' | 'PENDING'
     cashReceivedInput: '',
     dpAmountInput: '',
     dpMethod: 'CASH',
     checkoutError: '',
-    payNotesInput: '',
     dynamicQrisPayload: '',
     qrisMeta: { merchantName: DUMMY_STORE.name, nmid: '' },
     activeReceiptOrder: null,
 
-    // Owner optional price & wholesale rule editor
-    priceRuleProductId: null,
-    priceRuleProductName: '',
-    priceRuleUnits: [],
-    priceRuleError: '',
+    // Detail modals (Tap any transaction or past shift!)
+    activeOrderDetail: null,
+    activeShiftDetail: null,
 
     // Void modal
     voidTargetOrder: null,
@@ -233,15 +257,40 @@ export function createPosApp() {
     installmentTargetOrder: null,
     installmentAmount: '',
     installmentMethod: 'CASH',
+    installmentError: '',
 
-    // Stock-in modal (Owner only)
-    stockInForm: { product_id: '', qty: '', unit_cost: '', expiry_date: '', notes: '' },
+    // Owner: Add New Product modal (no mandatory photo, supports marker alias & optional wholesale/2nd unit)
+    addProductForm: {
+      name: '',
+      alias: '',
+      rack: 'RAK A1',
+      unit_name: 'PAK',
+      retail_price: '',
+      cost_price: '',
+      stock: '10',
+      min_stock: '5',
+      wholesale_min_qty: '',
+      wholesale_price: '',
+      unit2_name: '',
+      unit2_conversion: '',
+      unit2_price: '',
+      error: '',
+    },
 
-    // Shift open/close & movement
+    // Owner: Price & Wholesale Rule Editor
+    priceRuleProductId: null,
+    priceRuleProductName: '',
+    priceRuleAlias: '',
+    priceRuleUnits: [],
+    priceRuleError: '',
+
+    // Owner: Stock-in modal
+    stockInForm: { product_id: '', qty: '', unit_cost: '', expiry_date: '', error: '' },
+
+    // Shift modals (clean 3-step Laci Kas flow!)
     openShiftForm: { pic_name: 'Karyawan 1', opening_cash: '200000' },
-    closeShiftForm: { actual_cash: '', notes: '' },
+    closeShiftForm: { actual_cash: '', error: '' },
     movementForm: {
-      type: 'CASH_OUT',
       amount: '',
       notes: '',
       proof_data_url: null,
@@ -251,9 +300,9 @@ export function createPosApp() {
       error: '',
     },
 
-    // Owner reports & tools
-    activeReportKey: 'pending',
-    spotCheckItems: [],
+    // Reports & Settings
+    selectedChartDayIndex: 6, // 0..6 (6 = Hari Ini)
+    activeReportKey: 'receivables',
     qrisSettingsInput: '',
     qrisSettingsError: '',
     quickCustomerForm: { name: '', phone_wa: '', default_tier: 'RETAIL' },
@@ -274,12 +323,12 @@ export function createPosApp() {
         }
       });
 
-      // Keep localStorage synced cleanly
       this.$watch('role', () => this.saveState());
       this.$watch('cart', () => this.saveState());
       this.$watch('orders', () => this.saveState());
       this.$watch('products', () => this.saveState());
       this.$watch('shift', () => this.saveState());
+      this.$watch('shiftHistory', () => this.saveState());
     },
 
     loadState() {
@@ -290,13 +339,15 @@ export function createPosApp() {
           this.role = s.role === 'OWNER' ? 'OWNER' : 'STAFF';
           this.activeTab = s.activeTab || 'beranda';
           this.selectedCustomerId = s.selectedCustomerId || 1;
-          this.priceTier = s.priceTier === 'WHOLESALE' ? 'WHOLESALE' : 'RETAIL';
           this.queueLabel = s.queueLabel || '';
           this.cart = Array.isArray(s.cart) ? s.cart : [];
           this.products = Array.isArray(s.products) ? s.products : clone(DUMMY_PRODUCTS);
           this.customers = Array.isArray(s.customers) ? s.customers : clone(DUMMY_CUSTOMERS);
           this.orders = Array.isArray(s.orders) ? s.orders : clone(DUMMY_INITIAL_ORDERS);
           this.shift = s.shift || clone(DUMMY_INITIAL_SHIFT);
+          this.shiftHistory = Array.isArray(s.shiftHistory)
+            ? s.shiftHistory
+            : clone(DUMMY_SHIFT_HISTORY);
           this.lastClosedSummary = s.lastClosedSummary || null;
           this.customStaticQris = s.customStaticQris || '';
           this.editingOrderId = s.editingOrderId || null;
@@ -317,48 +368,48 @@ export function createPosApp() {
             role: this.role,
             activeTab: this.activeTab,
             selectedCustomerId: this.selectedCustomerId,
-            priceTier: this.priceTier,
             queueLabel: this.queueLabel,
             cart: this.cart,
             products: this.products,
             customers: this.customers,
             orders: this.orders,
             shift: this.shift,
+            shiftHistory: this.shiftHistory,
             lastClosedSummary: this.lastClosedSummary,
             customStaticQris: this.customStaticQris,
             editingOrderId: this.editingOrderId,
           })
         );
       } catch {
-        // Ignore quota errors on restricted environments
+        // Ignore quota errors
       }
     },
 
     resetDemoState(notify = true) {
       this.role = 'STAFF';
       this.activeTab = 'beranda';
-      this.stokSubTab = 'items';
-      this.laporanSubTab = 'reports';
       this.orderFilter = 'PENDING';
+      this.rackFilter = 'ALL';
       this.selectedCustomerId = 1;
-      this.priceTier = 'RETAIL';
       this.queueLabel = '';
       this.cart = [];
       this.editingOrderId = null;
       this.txStep = 1;
       this.searchQuery = '';
       this.stockSearchQuery = '';
+      this.selectedChartDayIndex = 6;
       this.products = clone(DUMMY_PRODUCTS);
       this.customers = clone(DUMMY_CUSTOMERS);
       this.orders = clone(DUMMY_INITIAL_ORDERS);
       this.shift = clone(DUMMY_INITIAL_SHIFT);
+      this.shiftHistory = clone(DUMMY_SHIFT_HISTORY);
       this.lastClosedSummary = null;
       this.customStaticQris = '';
       this.saveState();
       if (notify) this.pushToast('Data simulasi di-reset ke kondisi awal.');
     },
 
-    // --- Color scheme (follows modern-web-guidance dark-mode-toggle) ---
+    // --- Color scheme (Modern Web Guidance dark-mode-toggle) ---
     syncColorScheme() {
       let stored = null;
       try {
@@ -397,17 +448,17 @@ export function createPosApp() {
       this.saveState();
       this.pushToast(
         nextRole === 'OWNER'
-          ? 'Mode Owner/Adik aktif: Laporan & Profit terbuka.'
-          : 'Mode Karyawan aktif: HPP & Profit disembunyikan.'
+          ? 'Mode Owner/Adik aktif: Laporan, Histori Laci & HPP terbuka.'
+          : 'Mode Karyawan aktif: HPP & Perkiraan Laci disembunyikan.'
       );
     },
 
     validateRoleTab() {
       if (this.role === 'STAFF') {
-        if (!['beranda', 'antrean', 'stok'].includes(this.activeTab)) {
+        if (!['beranda', 'transaksi', 'laci', 'barang'].includes(this.activeTab)) {
           this.activeTab = 'beranda';
         }
-      } else if (!['beranda', 'antrean', 'stok', 'laporan'].includes(this.activeTab)) {
+      } else if (!['beranda', 'transaksi', 'laci', 'barang', 'laporan'].includes(this.activeTab)) {
         this.activeTab = 'beranda';
       }
     },
@@ -415,12 +466,14 @@ export function createPosApp() {
     // --- Wise 2-Step Full-Screen Transaction Flow ---
     openNewTransaction() {
       this.txStep = 1;
+      this.checkoutError = '';
       this.openDialog('txDialog');
       this.$nextTick(() => this.$refs.searchInput?.focus());
     },
 
     closeTxDialog() {
       this.txStep = 1;
+      this.checkoutError = '';
       this.closeDialog('txDialog');
     },
 
@@ -431,7 +484,6 @@ export function createPosApp() {
       this.dpAmountInput = '';
       this.dpMethod = 'CASH';
       this.checkoutError = '';
-      this.payNotesInput = '';
       this.txStep = 2;
       this.refreshDynamicQris();
     },
@@ -441,7 +493,7 @@ export function createPosApp() {
       this.txStep = 1;
     },
 
-    // --- Toast & Native Dialog helpers ---
+    // --- Top-Layer Toast & Native Dialog helpers ---
     syncToastPopover() {
       this.$nextTick(() => {
         const host = this.$refs.toastHost;
@@ -454,7 +506,7 @@ export function createPosApp() {
             host.hidePopover();
           }
         } catch {
-          // Graceful fallback on browsers without popover API
+          // Graceful fallback
         }
       });
     },
@@ -466,7 +518,7 @@ export function createPosApp() {
         return;
       }
       const id = Date.now() + Math.random();
-      this.toasts = [...this.toasts.slice(-1), { id, msg }]; // Max 2 toasts
+      this.toasts = [...this.toasts.slice(-1), { id, msg }];
       this.liveMessage = msg;
       this.syncToastPopover();
       setTimeout(() => {
@@ -496,7 +548,7 @@ export function createPosApp() {
         } finally {
           this.isSubmitting = false;
         }
-      }, 280);
+      }, 240);
     },
 
     // --- Computed Helpers ---
@@ -549,14 +601,6 @@ export function createPosApp() {
       return this.role === 'STAFF' && this.cartTotal > this.store.cashApprovalLimit;
     },
 
-    get shiftNeedsCashDrop() {
-      return (
-        this.shift &&
-        this.shift.status === 'OPEN' &&
-        Number(this.shift.expected_cash) >= this.store.cashDropLimit
-      );
-    },
-
     get filteredProducts() {
       const q = this.stockSearchQuery.trim().toLowerCase();
       return this.products.filter((p) => {
@@ -565,6 +609,7 @@ export function createPosApp() {
         if (!q) return true;
         return (
           p.sku.toLowerCase().includes(q) ||
+          (p.alias || '').toLowerCase().includes(q) ||
           p.name.toLowerCase().includes(q) ||
           p.rack.toLowerCase().includes(q)
         );
@@ -578,14 +623,20 @@ export function createPosApp() {
 
     get filteredOrders() {
       return this.orders
-        .filter((o) => o.status === this.orderFilter)
+        .filter((o) => {
+          if (this.orderFilter === 'OPEN_BILL') {
+            return o.status === 'UNPAID' || o.status === 'WAITING_APPROVAL';
+          }
+          return o.status === this.orderFilter;
+        })
         .sort((a, b) => new Date(b.ordered_at) - new Date(a.ordered_at));
     },
 
     get orderCounts() {
-      const c = { PENDING: 0, WAITING_APPROVAL: 0, UNPAID: 0, PAID: 0, VOIDED: 0 };
+      const c = { PENDING: 0, WAITING_APPROVAL: 0, UNPAID: 0, OPEN_BILL: 0, PAID: 0, VOIDED: 0 };
       for (const o of this.orders) {
         if (c[o.status] !== undefined) c[o.status] += 1;
+        if (o.status === 'UNPAID' || o.status === 'WAITING_APPROVAL') c.OPEN_BILL += 1;
       }
       return c;
     },
@@ -612,16 +663,16 @@ export function createPosApp() {
         .map((p) => ({ ...p, capital_tied: Math.round(p.stock * p.cost_price) }))
         .sort((a, b) => b.capital_tied - a.capital_tied);
 
+      const lowStockList = [...this.products]
+        .filter((p) => p.stock <= p.min_stock)
+        .sort((a, b) => a.stock - b.stock);
+
       const expiringList = [];
       for (const p of this.products) {
         for (const b of p.batches || []) {
           if (b.remaining_qty <= 0) continue;
           const d = daysUntil(b.expiry_date);
           if (d !== null && d <= 30) {
-            let bucket = 'WATCH';
-            if (d < 0) bucket = 'EXPIRED';
-            else if (d <= 7) bucket = 'CRITICAL';
-            else if (d <= 14) bucket = 'WARNING';
             expiringList.push({
               product_id: p.id,
               sku: p.sku,
@@ -632,7 +683,6 @@ export function createPosApp() {
               expiry_date: b.expiry_date,
               remaining_qty: b.remaining_qty,
               days_left: d,
-              bucket,
             });
           }
         }
@@ -652,75 +702,102 @@ export function createPosApp() {
         fastList,
         slowList,
         slowCapitalTotal: slowList.reduce((s, p) => s + p.capital_tied, 0),
+        lowStockList,
         expiringList,
+        stockAlertCount: lowStockList.length + expiringList.length,
       };
     },
 
-    get cctvTimeline() {
-      const events = [];
+    // --- 7-Day Mobile Bar Chart (0 KB chart library!) ---
+    get weeklyChartData() {
+      const today = new Date();
+      const shortDays = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+      const points = DUMMY_PRIOR_6D_TREND.map((item) => {
+        const d = new Date(today);
+        d.setDate(today.getDate() - item.daysAgo);
+        return {
+          dayLabel: shortDays[d.getDay()],
+          dateLabel: d.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'short' }),
+          revenue: item.revenue,
+          profit: item.profit,
+          isToday: false,
+        };
+      });
+
+      points.push({
+        dayLabel: 'Hari ini',
+        dateLabel: 'Hari ini (Live)',
+        revenue: this.ownerDashboard.revenuePaid,
+        profit: this.ownerDashboard.grossProfit,
+        isToday: true,
+      });
+
+      const maxRev = Math.max(1, ...points.map((p) => p.revenue));
+      return points.map((p, idx) => ({
+        ...p,
+        idx,
+        heightPct: Math.max(10, Math.round((p.revenue / maxRev) * 100)),
+      }));
+    },
+
+    get selectedChartDay() {
+      const list = this.weeklyChartData;
+      return list[this.selectedChartDayIndex] || list[list.length - 1];
+    },
+
+    // --- 1-Line Payment Composition Bar ---
+    get paymentMix() {
+      let cash = 0;
+      let qris = 0;
+      let receivable = 0;
+
       for (const o of this.orders) {
-        events.push({
-          ts: o.ordered_at,
-          hms: formatTimeHms(o.ordered_at),
-          kind: o.status === 'PENDING' ? 'Antrean' : 'Transaksi',
-          accent: this.statusAccentColor(o.status),
-          title: `${o.order_number} · ${o.customer_name}`,
-          detail: `${this.formatRp(o.grand_total)} (${this.statusLabel(o.status)}) · oleh ${o.created_by}`,
-        });
-        if (o.status === 'VOIDED' && o.voided_at) {
-          events.push({
-            ts: o.voided_at,
-            hms: formatTimeHms(o.voided_at),
-            kind: 'VOID',
-            accent: 'var(--status-unpaid)',
-            title: `VOID ${o.order_number} (${this.formatRp(o.grand_total)})`,
-            detail: `oleh ${o.voided_by} — "${o.void_reason}"`,
-          });
+        if (o.status === 'VOIDED' || o.status === 'PENDING') continue;
+        if (o.status === 'PAID') {
+          if (o.payment_method === 'QRIS') qris += o.grand_total;
+          else cash += o.grand_total;
+        } else if (o.status === 'WAITING_APPROVAL') {
+          if (o.payment_method === 'QRIS') qris += o.grand_total;
+          else cash += o.grand_total;
+        } else if (o.status === 'UNPAID') {
+          if (o.paid_total > 0) {
+            if (o.payment_method === 'QRIS') qris += o.paid_total;
+            else cash += o.paid_total;
+          }
+          receivable += Math.max(0, o.grand_total - o.paid_total);
         }
       }
-      if (this.shift) {
-        events.push({
-          ts: this.shift.opened_at,
-          hms: formatTimeHms(this.shift.opened_at),
-          kind: 'Buka Laci',
-          accent: 'var(--accent-brand)',
-          title: `Shift dibuka · PIC ${this.shift.pic_name}`,
-          detail: `Modal awal ${this.formatRp(this.shift.opening_cash)}`,
-        });
-        for (const m of this.shift.movements || []) {
-          events.push({
-            ts: m.created_at,
-            hms: formatTimeHms(m.created_at),
-            kind: m.type === 'CASH_DROP' ? 'Setor Box' : 'Kas Keluar',
-            accent: 'var(--status-pending)',
-            title: `${this.formatRp(m.amount)} · ${m.notes}`,
-            detail: `oleh ${m.actor} · Bukti: ${m.proof_label}`,
-          });
-        }
-        if (this.shift.closed_at) {
-          events.push({
-            ts: this.shift.closed_at,
-            hms: formatTimeHms(this.shift.closed_at),
-            kind: 'Tutup Laci',
-            accent: 'var(--status-verify)',
-            title: `Shift ditutup oleh ${this.shift.pic_name}`,
-            detail: `Setor fisik ${this.formatRp(this.shift.actual_cash)} (Selisih ${this.formatRp(this.shift.variance)})`,
-          });
-        }
-      }
-      return events.sort((a, b) => new Date(b.ts) - new Date(a.ts));
+
+      const total = Math.max(1, cash + qris + receivable);
+      return {
+        cash,
+        qris,
+        receivable,
+        total: cash + qris + receivable,
+        cashPct: Math.round((cash / total) * 100),
+        qrisPct: Math.round((qris / total) * 100),
+        receivablePct: Math.max(0, 100 - Math.round((cash / total) * 100) - Math.round((qris / total) * 100)),
+      };
     },
 
     // --- Formatting & Status Helpers ---
     formatRp,
+    formatCompactRp,
     formatTimeHms,
+    formatTimeHm,
+    formatShortDate,
     formatMinutesAgo,
     daysUntil,
 
     formatPhysicalCount(items) {
       const kinds = items.length;
       const totalQty = roundQty(items.reduce((s, it) => s + Number(it.qty || 0), 0));
-      return `${kinds} Macam · Total ${totalQty} Item`;
+      return `${kinds} Macam · ${totalQty} Item`;
+    },
+
+    shiftCashOutTotal(sh) {
+      if (!sh || !Array.isArray(sh.movements)) return 0;
+      return sh.movements.reduce((s, m) => s + Math.round(Number(m.amount || 0)), 0);
     },
 
     unitPriceFor(unitObj, qty = 1) {
@@ -747,10 +824,10 @@ export function createPosApp() {
     statusLabel(status) {
       const map = {
         PENDING: 'Antrean',
-        WAITING_APPROVAL: 'Menunggu Verifikasi',
+        WAITING_APPROVAL: 'Cek Mutasi',
         UNPAID: 'Belum Bayar',
         PAID: 'Lunas',
-        VOIDED: 'Dibatalkan',
+        VOIDED: 'Batal',
       };
       return map[status] || status;
     },
@@ -769,8 +846,6 @@ export function createPosApp() {
     // --- Cart & Quick-Type Actions ---
     onCustomerSelect(customerId) {
       this.selectedCustomerId = Number(customerId);
-      const cust = this.activeCustomer;
-      this.priceTier = cust?.default_tier === 'WHOLESALE' ? 'WHOLESALE' : 'RETAIL';
       this.repriceCart();
       this.saveState();
     },
@@ -896,14 +971,13 @@ export function createPosApp() {
       }
     },
 
-    // --- Quick Add Customer ---
+    // --- Quick Add Customer (Anti-bocor: only OWNER can assign Langganan Grosir) ---
     saveQuickCustomer() {
       const name = this.quickCustomerForm.name.trim();
       if (!name) {
         this.pushToast('Nama pelanggan wajib diisi.');
         return;
       }
-      // Anti-bocor: STAFF cannot grant Langganan Grosir tier; only OWNER can
       const tier =
         this.role === 'OWNER' && this.quickCustomerForm.default_tier === 'WHOLESALE'
           ? 'WHOLESALE'
@@ -924,7 +998,7 @@ export function createPosApp() {
       this.pushToast(`Pelanggan "${cust.name}" tersimpan.`);
     },
 
-    // --- Checkout: Send to Cashier (PENDING) or Pay ---
+    // --- Checkout: Pending, Cash, QRIS, Partial DP/Unpaid ---
     sendCartToQueue() {
       if (this.cart.length === 0) return;
       this.withSubmitLock(() => {
@@ -936,15 +1010,9 @@ export function createPosApp() {
         this.closeTxDialog();
         this.clearCart();
         this.orderFilter = 'PENDING';
-        this.activeTab = 'antrean';
-        this.pushToast(`Order ${order.order_number} dikirim ke Antrean Kasir.`);
+        this.activeTab = 'transaksi';
+        this.pushToast(`Order ${order.order_number} disimpan ke Antrean.`);
       });
-    },
-
-    openPaySheet() {
-      if (this.cart.length === 0) return;
-      this.openDialog('txDialog');
-      this.goToPayStep();
     },
 
     setPayMethod(method) {
@@ -993,7 +1061,7 @@ export function createPosApp() {
         !this.staffCashExceedsLimit &&
         this.shift?.status !== 'OPEN'
       ) {
-        this.checkoutError = 'Shift laci belum dibuka. Buka shift dulu di menu Stok & Rak.';
+        this.checkoutError = 'Shift laci belum dibuka. Buka laci dulu di menu Laci Kas.';
         return;
       }
 
@@ -1005,7 +1073,7 @@ export function createPosApp() {
       const dpNow = this.payMethod === 'UNPAID' ? this.dpAmountNum : 0;
       if (this.payMethod === 'UNPAID') {
         if (dpNow >= this.cartTotal) {
-          this.checkoutError = 'Nominal DP sudah penuh/melebihi total. Pilih metode Tunai atau QRIS untuk transaksi Lunas.';
+          this.checkoutError = 'Nominal DP sudah penuh/melebihi total. Pilih metode Tunai atau QRIS untuk Lunas.';
           return;
         }
         if (dpNow > 0 && this.dpMethod === 'CASH' && this.role === 'STAFF' && this.shift?.status !== 'OPEN') {
@@ -1039,9 +1107,11 @@ export function createPosApp() {
 
         this.deductProductStocks(order.items);
         if (finalStatus === 'PAID' && this.payMethod === 'CASH' && this.shift?.status === 'OPEN') {
+          this.shift.cash_in_sales = Math.round((this.shift.cash_in_sales || 0) + this.cartTotal);
           this.shift.expected_cash = Math.round(Number(this.shift.expected_cash) + this.cartTotal);
           this.shift = { ...this.shift };
         } else if (finalStatus === 'UNPAID' && dpNow > 0 && this.dpMethod === 'CASH' && this.shift?.status === 'OPEN') {
+          this.shift.cash_in_sales = Math.round((this.shift.cash_in_sales || 0) + dpNow);
           this.shift.expected_cash = Math.round(Number(this.shift.expected_cash) + dpNow);
           this.shift = { ...this.shift };
         }
@@ -1052,7 +1122,7 @@ export function createPosApp() {
         this.openDialog('receiptDialog');
 
         if (finalStatus === 'WAITING_APPROVAL') {
-          this.pushToast('Order tersimpan · Permintaan verifikasi terkirim ke Owner.');
+          this.pushToast('Order tersimpan · Menunggu pengecekan Owner.');
         } else if (finalStatus === 'UNPAID') {
           this.pushToast(
             dpNow > 0
@@ -1089,7 +1159,7 @@ export function createPosApp() {
             customer_name: cust.name,
             queue_label: this.queueLabel.trim(),
             status,
-            price_tier: this.priceTier,
+            price_tier: 'AUTO',
             payment_method,
             grand_total: this.cartTotal,
             paid_total,
@@ -1112,7 +1182,7 @@ export function createPosApp() {
         queue_label: this.queueLabel.trim(),
         status,
         channel: 'POS',
-        price_tier: this.priceTier,
+        price_tier: 'AUTO',
         payment_method,
         grand_total: this.cartTotal,
         paid_total,
@@ -1153,12 +1223,17 @@ export function createPosApp() {
       this.products = [...this.products];
     },
 
-    // --- Orders Actions ---
+    // --- Order Detail Modal & Contextual Actions ---
+    openOrderDetail(order) {
+      if (!order) return;
+      this.activeOrderDetail = order;
+      this.openDialog('orderDetailDialog');
+    },
+
     loadPendingToCheckout(order) {
+      this.closeDialog('orderDetailDialog');
       this.editingOrderId = order.id;
       this.selectedCustomerId = order.customer_id;
-      const cust = this.activeCustomer;
-      this.priceTier = cust?.default_tier === 'WHOLESALE' ? 'WHOLESALE' : 'RETAIL';
       this.queueLabel = order.queue_label || '';
       this.cart = order.items.map((it) => {
         const prod = this.products.find((p) => p.id === it.product_id);
@@ -1186,33 +1261,39 @@ export function createPosApp() {
     },
 
     approveOrder(order) {
-      if (this.role !== 'OWNER') return;
+      if (this.role !== 'OWNER' || !order) return;
       this.withSubmitLock(() => {
         order.status = 'PAID';
         order.paid_total = order.grand_total;
         if (order.payment_method === 'CASH' && this.shift?.status === 'OPEN') {
+          this.shift.cash_in_sales = Math.round((this.shift.cash_in_sales || 0) + order.grand_total);
           this.shift.expected_cash = Math.round(Number(this.shift.expected_cash) + order.grand_total);
           this.shift = { ...this.shift };
         }
         this.orders = [...this.orders];
+        this.closeDialog('orderDetailDialog');
         this.pushToast(`${order.order_number} dikonfirmasi LUNAS.`);
       });
     },
 
     openInstallmentDialog(order) {
+      this.closeDialog('orderDetailDialog');
+      this.closeDialog('reportDialog');
       this.installmentTargetOrder = order;
       this.installmentAmount = String(order.grand_total - order.paid_total);
       this.installmentMethod = 'CASH';
+      this.installmentError = '';
       this.openDialog('installmentDialog');
     },
 
     submitInstallment() {
       const order = this.installmentTargetOrder;
       if (!order) return;
+      this.installmentError = '';
       const amt = parseRupiahInput(this.installmentAmount);
       const remaining = order.grand_total - order.paid_total;
       if (amt <= 0 || amt > remaining) {
-        this.pushToast(`Nominal harus di antara Rp 1 s/d ${this.formatRp(remaining)}.`);
+        this.installmentError = `Nominal harus di antara Rp 1 s/d ${this.formatRp(remaining)}.`;
         return;
       }
 
@@ -1220,10 +1301,11 @@ export function createPosApp() {
         if (this.role === 'STAFF' && this.installmentMethod === 'QRIS') {
           order.status = 'WAITING_APPROVAL';
           order.payment_method = 'QRIS';
-          this.pushToast('Pelunasan QRIS menunggu verifikasi Owner.');
+          this.pushToast('Pelunasan QRIS menunggu pengecekan Owner.');
         } else {
           order.paid_total += amt;
           if (this.installmentMethod === 'CASH' && this.shift?.status === 'OPEN') {
+            this.shift.cash_in_sales = Math.round((this.shift.cash_in_sales || 0) + amt);
             this.shift.expected_cash = Math.round(Number(this.shift.expected_cash) + amt);
             this.shift = { ...this.shift };
           }
@@ -1240,6 +1322,7 @@ export function createPosApp() {
     },
 
     openVoidDialog(order) {
+      this.closeDialog('orderDetailDialog');
       this.voidTargetOrder = order;
       this.voidReason = '';
       this.voidShake = false;
@@ -1269,22 +1352,26 @@ export function createPosApp() {
         if (['PAID', 'UNPAID', 'WAITING_APPROVAL'].includes(prevStatus)) {
           this.restoreProductStocks(order.items);
         }
-        if (prevStatus === 'PAID' && order.payment_method === 'CASH' && this.shift?.status === 'OPEN') {
-          this.shift.expected_cash = Math.max(
-            0,
-            Math.round(Number(this.shift.expected_cash) - order.paid_total)
-          );
+        if (
+          (prevStatus === 'PAID' || prevStatus === 'UNPAID') &&
+          order.payment_method === 'CASH' &&
+          order.paid_total > 0 &&
+          this.shift?.status === 'OPEN'
+        ) {
+          this.shift.cash_in_sales = Math.max(0, Math.round((this.shift.cash_in_sales || 0) - order.paid_total));
+          this.shift.expected_cash = Math.max(0, Math.round(Number(this.shift.expected_cash) - order.paid_total));
           this.shift = { ...this.shift };
         }
 
         this.orders = [...this.orders];
         this.closeDialog('voidDialog');
-        this.pushToast('Transaksi dibatalkan · Alert Telegram terkirim ke Owner.');
+        this.pushToast('Transaksi dibatalkan · Alert terkirim ke Owner.');
       });
     },
 
     // --- Receipt & Print ---
     openReceiptForOrder(order) {
+      this.closeDialog('orderDetailDialog');
       this.activeReceiptOrder = order;
       this.openDialog('receiptDialog');
     },
@@ -1328,11 +1415,125 @@ export function createPosApp() {
       window.print();
     },
 
-    // --- Owner Optional Price & Wholesale Rule Editor ---
+    // --- Owner: Add New Product (Marker-code alias + optional wholesale/2nd unit, NO mandatory photo) ---
+    openAddProductDialog() {
+      if (this.role !== 'OWNER') return;
+      this.addProductForm = {
+        name: '',
+        alias: '',
+        rack: 'RAK A1',
+        unit_name: 'PAK',
+        retail_price: '',
+        cost_price: '',
+        stock: '10',
+        min_stock: '5',
+        wholesale_min_qty: '',
+        wholesale_price: '',
+        unit2_name: '',
+        unit2_conversion: '',
+        unit2_price: '',
+        error: '',
+      };
+      this.openDialog('addProductDialog');
+    },
+
+    submitAddProduct() {
+      if (this.role !== 'OWNER') return;
+      const f = this.addProductForm;
+      f.error = '';
+
+      const name = f.name.trim();
+      const unitName = (f.unit_name || 'PCS').trim().toUpperCase();
+      const retail = parseRupiahInput(f.retail_price);
+      const cost = parseRupiahInput(f.cost_price);
+      const stock = Math.max(0, roundQty(String(f.stock || '0').replace(',', '.')));
+      const minStock = Math.max(0, roundQty(String(f.min_stock || '0').replace(',', '.')));
+
+      if (!name || retail <= 0) {
+        f.error = 'Nama barang dan Harga Normal (> Rp 0) wajib diisi.';
+        return;
+      }
+
+      let wsMin = null;
+      let wsPrice = null;
+      if (String(f.wholesale_min_qty || '').trim() !== '' || String(f.wholesale_price || '').trim() !== '') {
+        wsPrice = parseRupiahInput(f.wholesale_price);
+        wsMin = String(f.wholesale_min_qty || '').trim() === ''
+          ? null
+          : roundQty(String(f.wholesale_min_qty).replace(',', '.'));
+        if (wsPrice <= 0 || wsPrice >= retail) {
+          f.error = 'Harga grosir harus lebih murah dari harga normal.';
+          return;
+        }
+        if (wsMin !== null && (!Number.isFinite(wsMin) || wsMin < 2)) {
+          f.error = 'Minimal beli grosir minimal 2.';
+          return;
+        }
+      }
+
+      const units = [
+        {
+          unit: unitName,
+          conversion: 1,
+          barcode: null,
+          retail_price: retail,
+          wholesale_min_qty: wsMin,
+          wholesale_price: wsPrice,
+        },
+      ];
+
+      if (f.unit2_name.trim() !== '' || String(f.unit2_price || '').trim() !== '') {
+        const u2Name = f.unit2_name.trim().toUpperCase();
+        const u2Conv = roundQty(String(f.unit2_conversion || '0').replace(',', '.'));
+        const u2Price = parseRupiahInput(f.unit2_price);
+        if (!u2Name || u2Conv <= 1 || u2Price <= 0) {
+          f.error = 'Untuk satuan kedua, isi nama satuan (mis. DUS), isi (> 1), dan harga jualnya.';
+          return;
+        }
+        units.push({
+          unit: u2Name,
+          conversion: u2Conv,
+          barcode: null,
+          retail_price: u2Price,
+          wholesale_min_qty: null,
+          wholesale_price: null,
+        });
+      }
+
+      const nextId = Math.max(0, ...this.products.map((p) => p.id)) + 1;
+      const skuBase = name
+        .toUpperCase()
+        .replace(/[^A-Z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 12);
+
+      const newProd = {
+        id: nextId,
+        sku: `${skuBase || 'BRG'}-${nextId}`,
+        alias: f.alias.trim(),
+        name,
+        rack: (f.rack || 'RAK A1').trim().toUpperCase(),
+        base_unit: unitName,
+        stock,
+        min_stock: minStock,
+        cost_price: cost,
+        track_expiry: false,
+        sales_30d: 0,
+        batches: [],
+        units,
+      };
+
+      this.products = [newProd, ...this.products];
+      this.closeDialog('addProductDialog');
+      this.pushToast(`Barang "${newProd.name}" berhasil ditambahkan.`);
+    },
+
+    // --- Owner: Optional Price, Wholesale & Marker-Alias Editor ---
     openPriceRuleDialog(product) {
       if (this.role !== 'OWNER' || !product) return;
       this.priceRuleProductId = product.id;
       this.priceRuleProductName = product.name;
+      this.priceRuleAlias = product.alias || '';
       this.priceRuleError = '';
       this.priceRuleUnits = product.units.map((u) => ({
         unit: u.unit,
@@ -1367,11 +1568,11 @@ export function createPosApp() {
           wsPrice = parseRupiahInput(wsPriceRaw);
           wsMin = wsMinRaw === '' ? null : roundQty(wsMinRaw.replace(',', '.'));
           if (wsPrice <= 0 || wsPrice >= retail) {
-            this.priceRuleError = `Harga grosir ${row.unit} harus lebih murah dari harga normal (${this.formatRp(retail)}). Kosongkan keduanya jika tanpa grosir.`;
+            this.priceRuleError = `Harga grosir ${row.unit} harus lebih murah dari harga normal (${this.formatRp(retail)}).`;
             return;
           }
           if (wsMin !== null && (!Number.isFinite(wsMin) || wsMin < 2)) {
-            this.priceRuleError = `Minimal beli grosir ${row.unit} minimal 2 (atau kosongkan jika khusus pelanggan langganan).`;
+            this.priceRuleError = `Minimal beli grosir ${row.unit} minimal 2 (atau kosongkan jika khusus langganan).`;
             return;
           }
         }
@@ -1386,6 +1587,7 @@ export function createPosApp() {
         });
       }
 
+      prod.alias = this.priceRuleAlias.trim();
       prod.units = updatedUnits;
       this.products = [...this.products];
       this.repriceCart();
@@ -1403,7 +1605,7 @@ export function createPosApp() {
         qty: '',
         unit_cost: String(target.cost_price),
         expiry_date: '',
-        notes: '',
+        error: '',
       };
       this.openDialog('stockInDialog');
     },
@@ -1414,14 +1616,15 @@ export function createPosApp() {
 
     submitStockIn() {
       const prod = this.stockInSelectedProduct;
-      const qty = roundQty(this.stockInForm.qty);
+      const qty = roundQty(String(this.stockInForm.qty || '0').replace(',', '.'));
+      this.stockInForm.error = '';
       if (!prod || qty <= 0) {
-        this.pushToast('Pilih barang & isi jumlah masuk > 0.');
+        this.stockInForm.error = 'Pilih barang & isi jumlah masuk > 0.';
         return;
       }
       this.withSubmitLock(() => {
         prod.stock = roundQty(prod.stock + qty);
-        const newCost = Number(this.stockInForm.unit_cost || 0);
+        const newCost = parseRupiahInput(this.stockInForm.unit_cost);
         if (newCost > 0) prod.cost_price = newCost;
         if (prod.track_expiry && this.stockInForm.expiry_date) {
           prod.batches = [
@@ -1439,7 +1642,37 @@ export function createPosApp() {
       });
     },
 
-    // --- Shift Laci, Blind Count & WebP Photo Proof ---
+    // --- Laci Kas (Clean Modal Flow + Histori Shift Harian) ---
+    openOpenShiftDialog() {
+      this.openShiftForm = { pic_name: 'Karyawan 1', opening_cash: '200000' };
+      this.openDialog('openShiftDialog');
+    },
+
+    openCashOutDialog() {
+      this.movementForm = {
+        amount: '',
+        notes: '',
+        proof_data_url: null,
+        proof_label: '',
+        proof_size_kb: 0,
+        compressing: false,
+        error: '',
+      };
+      if (this.$refs.proofFileInput) this.$refs.proofFileInput.value = '';
+      this.openDialog('cashOutDialog');
+    },
+
+    openCloseShiftDialog() {
+      this.closeShiftForm = { actual_cash: '', error: '' };
+      this.openDialog('closeShiftDialog');
+    },
+
+    openShiftDetail(sh) {
+      if (this.role !== 'OWNER' || !sh) return;
+      this.activeShiftDetail = sh;
+      this.openDialog('shiftDetailDialog');
+    },
+
     async handleProofFileChange(event) {
       const file = event.target?.files?.[0];
       if (!file) return;
@@ -1450,7 +1683,6 @@ export function createPosApp() {
         this.movementForm.proof_data_url = res.dataUrl;
         this.movementForm.proof_label = res.label;
         this.movementForm.proof_size_kb = res.sizeKb;
-        this.pushToast(`Foto dikompres jadi ${res.sizeKb} KB WebP.`);
       } catch (err) {
         this.movementForm.error = err.message;
       } finally {
@@ -1460,24 +1692,24 @@ export function createPosApp() {
 
     submitCashMovement() {
       if (this.shift?.status !== 'OPEN') {
-        this.pushToast('Shift laci belum dibuka.');
+        this.movementForm.error = 'Shift laci belum dibuka.';
         return;
       }
       const amount = parseRupiahInput(this.movementForm.amount);
       const notes = this.movementForm.notes.trim();
       if (amount <= 0 || notes.length < 3) {
-        this.movementForm.error = 'Isi nominal > 0 dan keterangan kas keluar/setor.';
+        this.movementForm.error = 'Isi nominal > 0 dan keterangan kas keluar.';
         return;
       }
       if (!this.movementForm.proof_data_url) {
-        this.movementForm.error = 'Foto bukti nota wajib dilampirkan (otomatis dikompres WebP).';
+        this.movementForm.error = 'Lampirkan foto bukti nota (otomatis dikompres WebP).';
         return;
       }
 
       this.withSubmitLock(() => {
         const mv = {
           id: Date.now(),
-          type: this.movementForm.type,
+          type: 'CASH_OUT',
           amount,
           notes,
           actor: this.role === 'OWNER' ? 'Owner' : this.shift.pic_name,
@@ -1490,18 +1722,8 @@ export function createPosApp() {
         this.shift.movements = [mv, ...(this.shift.movements || [])];
         this.shift = { ...this.shift };
 
-        this.movementForm = {
-          type: 'CASH_OUT',
-          amount: '',
-          notes: '',
-          proof_data_url: null,
-          proof_label: '',
-          proof_size_kb: 0,
-          compressing: false,
-          error: '',
-        };
-        if (this.$refs.proofFileInput) this.$refs.proofFileInput.value = '';
-        this.pushToast(`Kas keluar ${this.formatRp(amount)} & foto WebP (${mv.proof_size_kb} KB) terkirim ke Telegram Owner.`);
+        this.closeDialog('cashOutDialog');
+        this.pushToast(`Kas keluar ${this.formatRp(amount)} & foto WebP (${mv.proof_size_kb} KB) tercatat.`);
       });
     },
 
@@ -1513,6 +1735,7 @@ export function createPosApp() {
           status: 'OPEN',
           pic_name: this.openShiftForm.pic_name.trim() || 'Karyawan 1',
           opening_cash: opening,
+          cash_in_sales: 0,
           expected_cash: opening,
           actual_cash: null,
           variance: null,
@@ -1521,61 +1744,53 @@ export function createPosApp() {
           movements: [],
         };
         this.lastClosedSummary = null;
-        this.pushToast(`Shift dibuka · PIC ${this.shift.pic_name}.`);
+        this.closeDialog('openShiftDialog');
+        this.pushToast(`Laci dibuka · PIC ${this.shift.pic_name}.`);
       });
     },
 
     submitCloseShift() {
       if (this.shift?.status !== 'OPEN') return;
-      if (this.closeShiftForm.actual_cash === '') {
-        this.pushToast('Masukkan nominal uang fisik hasil hitung laci.');
+      this.closeShiftForm.error = '';
+      if (String(this.closeShiftForm.actual_cash || '').trim() === '') {
+        this.closeShiftForm.error = 'Masukkan hasil hitung fisik uang laci.';
         return;
       }
       const actual = parseRupiahInput(this.closeShiftForm.actual_cash);
       this.withSubmitLock(() => {
         const expected = Math.round(this.shift.expected_cash);
         const variance = actual - expected;
-        this.shift.status = 'CLOSED';
-        this.shift.actual_cash = actual;
-        this.shift.variance = variance;
-        this.shift.closed_at = new Date().toISOString();
-        this.shift = { ...this.shift };
+        const closedShift = {
+          ...clone(this.shift),
+          status: 'CLOSED',
+          actual_cash: actual,
+          variance,
+          closed_at: new Date().toISOString(),
+        };
 
+        this.shift = closedShift;
+        this.shiftHistory = [closedShift, ...this.shiftHistory];
         this.lastClosedSummary = {
-          pic_name: this.shift.pic_name,
+          pic_name: closedShift.pic_name,
           expected_cash: expected,
           actual_cash: actual,
           variance,
-          closed_at: this.shift.closed_at,
+          closed_at: closedShift.closed_at,
         };
-        this.closeShiftForm = { actual_cash: '', notes: '' };
+
+        this.closeDialog('closeShiftDialog');
         this.pushToast(
           this.role === 'STAFF'
-            ? 'Shift ditutup · Laporan setoran Blind Count terkirim ke Telegram Owner.'
-            : `Shift ditutup · Selisih kas ${this.formatRp(variance)}.`
+            ? 'Laci ditutup · Setoran fisik terkirim ke Owner.'
+            : `Laci ditutup · ${variance === 0 ? 'PAS' : 'Selisih ' + this.formatRp(variance)}.`
         );
       });
     },
 
-    // --- Owner Tools (Reports, Spot Check, Custom QRIS) ---
+    // --- Owner Reports & QRIS Settings ---
     openReportDrilldown(key) {
       this.activeReportKey = key;
       this.openDialog('reportDialog');
-    },
-
-    runSpotCheck() {
-      const pool = [...this.products].sort((a, b) => b.sales_30d - a.sales_30d).slice(0, 10);
-      const picked = pool.sort(() => Math.random() - 0.5).slice(0, 5);
-      this.spotCheckItems = picked.map((p) => ({
-        id: p.id,
-        sku: p.sku,
-        name: p.name,
-        rack: p.rack,
-        unit: p.base_unit,
-        system_stock: p.stock,
-        checked: false,
-      }));
-      this.openDialog('spotCheckDialog');
     },
 
     openQrisSettings() {

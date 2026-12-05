@@ -151,6 +151,11 @@ export function parseQuickType(rawInput) {
 
 function scoreProduct(product, queryLower, unitHint) {
   const skuLower = product.sku.toLowerCase();
+  const aliasLower = (product.alias || '').toLowerCase();
+  const aliasTokens = aliasLower
+    .split(/[,/]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
   const nameLower = product.name.toLowerCase();
   const rackLower = (product.rack || '').toLowerCase();
   const units = product.units || [];
@@ -173,13 +178,16 @@ function scoreProduct(product, queryLower, unitHint) {
   }
 
   if (skuLower === queryLower) return { score: 900, barcodeUnit: null };
+  if (aliasTokens.includes(queryLower)) return { score: 850, barcodeUnit: null };
   if (skuLower.startsWith(queryLower)) return { score: 700, barcodeUnit: null };
+  if (aliasTokens.some((t) => t.startsWith(queryLower))) return { score: 650, barcodeUnit: null };
   if (skuLower.includes(queryLower)) return { score: 520, barcodeUnit: null };
+  if (aliasLower && aliasLower.includes(queryLower)) return { score: 480, barcodeUnit: null };
   if (nameLower.startsWith(queryLower)) return { score: 420, barcodeUnit: null };
   if (nameLower.includes(queryLower)) return { score: 320, barcodeUnit: null };
 
   const words = queryLower.split(/\s+/).filter(Boolean);
-  const haystack = `${skuLower} ${nameLower} ${rackLower}`;
+  const haystack = `${skuLower} ${aliasLower} ${nameLower} ${rackLower}`;
   if (words.length > 0 && words.every((w) => haystack.includes(w))) {
     return { score: 220, barcodeUnit: null };
   }

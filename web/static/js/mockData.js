@@ -80,6 +80,7 @@ export const DUMMY_PRODUCTS = [
   {
     id: 1,
     sku: 'CUP-120ML',
+    alias: 'cup kotak, 120ml',
     name: 'Cup Puding 120ml Kotak',
     rack: 'RAK A1',
     base_unit: 'PCS',
@@ -98,6 +99,7 @@ export const DUMMY_PRODUCTS = [
   {
     id: 2,
     sku: 'MIKA-2C',
+    alias: '2c, mika kue',
     name: 'Mika Kue 2C Bening',
     rack: 'RAK L1',
     base_unit: 'PAK',
@@ -112,6 +114,7 @@ export const DUMMY_PRODUCTS = [
   {
     id: 3,
     sku: 'PLK-BOYO-1KG',
+    alias: 'boyo 1kg, pp 1kg',
     name: 'Plastik PP 1kg Tebal',
     rack: 'RAK A1',
     base_unit: 'PAK',
@@ -124,6 +127,24 @@ export const DUMMY_PRODUCTS = [
     units: [
       { unit: 'PAK', conversion: 1, barcode: '8990001000031', retail_price: 7500, wholesale_min_qty: 10, wholesale_price: 6800 },
       { unit: 'BAL', conversion: 20, barcode: null, retail_price: 135000, wholesale_min_qty: null, wholesale_price: null },
+    ],
+  },
+  {
+    id: 16,
+    sku: 'TPG-SGT-1KG',
+    alias: 'segitiga, sgt, terigu',
+    name: 'Tepung Terigu Segitiga 1kg',
+    rack: 'RAK A1',
+    base_unit: 'KG',
+    stock: 46,
+    min_stock: 15,
+    cost_price: 11200,
+    track_expiry: true,
+    sales_30d: 128,
+    batches: [{ code: 'TP-2604', expiry_date: addDaysIso(75), remaining_qty: 46 }],
+    units: [
+      { unit: 'KG', conversion: 1, barcode: null, retail_price: 13500, wholesale_min_qty: 5, wholesale_price: 12800 },
+      { unit: 'SAK', conversion: 25, barcode: null, retail_price: 310000, wholesale_min_qty: null, wholesale_price: null },
     ],
   },
   {
@@ -448,11 +469,12 @@ export const DUMMY_INITIAL_ORDERS = [
 ];
 
 export const DUMMY_INITIAL_SHIFT = {
-  id: 1,
+  id: 3,
   status: 'OPEN',
   pic_name: 'Karyawan 1',
   opening_cash: 200000,
-  expected_cash: 725000, // 200k modal + 450k paid cash + 100k DP piutang - 25k cash out
+  cash_in_sales: 550000, // 450k paid cash + 100k DP piutang
+  expected_cash: 725000, // 200k modal + 550k masuk - 25k kas keluar
   actual_cash: null,
   variance: null,
   opened_at: minutesAgoIso(180),
@@ -471,3 +493,66 @@ export const DUMMY_INITIAL_SHIFT = {
     },
   ],
 };
+
+export const DUMMY_SHIFT_HISTORY = [
+  {
+    id: 2,
+    status: 'CLOSED',
+    pic_name: 'Karyawan 2',
+    opening_cash: 200000,
+    cash_in_sales: 685000,
+    expected_cash: 840000,
+    actual_cash: 830000,
+    variance: -10000,
+    opened_at: daysAgoIso(1),
+    closed_at: new Date(Date.now() - 14 * 3_600_000).toISOString(),
+    movements: [
+      {
+        id: 21,
+        type: 'CASH_OUT',
+        amount: 45000,
+        notes: 'Bayar ongkir kuli angkut tepung 10 sak',
+        actor: 'Karyawan 2',
+        created_at: new Date(Date.now() - 18 * 3_600_000).toISOString(),
+        proof_label: 'nota-ongkir-52kb.webp',
+        proof_size_kb: 52,
+        proof_data_url: null,
+      },
+    ],
+  },
+  {
+    id: 1,
+    status: 'CLOSED',
+    pic_name: 'Karyawan 1',
+    opening_cash: 200000,
+    cash_in_sales: 745000,
+    expected_cash: 915000,
+    actual_cash: 915000,
+    variance: 0,
+    opened_at: daysAgoIso(2),
+    closed_at: new Date(Date.now() - 38 * 3_600_000).toISOString(),
+    movements: [
+      {
+        id: 11,
+        type: 'CASH_OUT',
+        amount: 30000,
+        notes: 'Beli bensin kurir antar order SPPG',
+        actor: 'Karyawan 1',
+        created_at: new Date(Date.now() - 42 * 3_600_000).toISOString(),
+        proof_label: 'nota-bensin-48kb.webp',
+        proof_size_kb: 48,
+        proof_data_url: null,
+      },
+    ],
+  },
+];
+
+// 6 prior days dummy trend (Day 7 "Hari Ini" is computed live from orders!)
+export const DUMMY_PRIOR_6D_TREND = [
+  { daysAgo: 6, revenue: 1180000, profit: 192000 },
+  { daysAgo: 5, revenue: 940000, profit: 158000 },
+  { daysAgo: 4, revenue: 1420000, profit: 245000 },
+  { daysAgo: 3, revenue: 860000, profit: 141000 },
+  { daysAgo: 2, revenue: 1650000, profit: 288000 },
+  { daysAgo: 1, revenue: 1290000, profit: 214000 },
+];
