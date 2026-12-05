@@ -1,0 +1,144 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { parseQuickType, matchCatalog } from '../../web/static/js/quickTypeParser.js';
+import {
+  crc16Ccitt,
+  parseTlv,
+  validateQrisPayload,
+  generateDynamicQris,
+  extractQrisMeta,
+} from '../../web/static/js/qrisEmvco.js';
+import { DUMMY_PRODUCTS, DUMMY_STORE } from '../../web/static/js/mockData.js';
+
+test('quickTypeParser handles leading qty + unit + query', () => {
+  const res = parseQuickType('2 dus cup');
+  assert.equal(res.qty, 2);
+  assert.equal(res.unitHint, 'DUS');
+  assert.equal(res.query, 'cup');
+});
+
+test('quickTypeParser handles trailing qty + unit', () => {
+  const res = parseQuickType('cup 2 dus');
+  assert.equal(res.qty, 2);
+  assert.equal(res.unitHint, 'DUS');
+  assert.equal(res.query, 'cup');
+});
+
+test('quickTypeParser resolves Indonesian unit aliases (renceng, bks, lsn, ktg)', () => {
+  const renceng = parseQuickType('3 renceng kopi');
+  assert.deepEqual({ qty: renceng.qty, unit: renceng.unitHint, q: renceng.query }, {
+    qty: 3,
+    unit: 'RENTENG',
+    q: 'kopi',
+  });
+
+  const bks = parseQuickType('2 bks rokok');
+  assert.equal(bks.unitHint, 'BUNGKUS');
+  assert.equal(bks.qty, 2);
+
+  const lsn = parseQuickType('1 lsn tisu');
+  assert.equal(lsn.unitHint, 'LUSIN');
+
+  const ktg = parseQuickType('4 ktg plastik');
+  assert.equal(ktg.unitHint, 'PAK');
+});
+
+test('quickTypeParser handles decimal quantities (dot and comma)', () => {
+  const dotRes = parseQuickType('0.5 kg gula');
+  assert.equal(dotRes.qty, 0.5);
+  assert.equal(dotRes.unitHint, 'KG');
+  assert.equal(dotRes.query, 'gula');
+
+  const commaRes = parseQuickType('1,5 kg gula');
+  assert.equal(commaRes.qty, 1.5);
+  assert.equal(commaRes.unitHint, 'KG');
+  assert.equal(commaRes.query, 'gula');
+});
+
+test('quickTypeParser handles multiplier syntax (3x mika) and bare SKU codes', () => {
+  const mul = parseQuickType('3x mika');
+  assert.equal(mul.qty, 3);
+  assert.equal(mul.unitHint, null);
+  assert.equal(mul.query, 'mika');
+
+  const sku = parseQuickType('MIKA-2C');
+  assert.equal(sku.qty, 1);
+  assert.equal(sku.unitHint, null);
+  assert.equal(sku.query, 'MIKA-2C');
+});
+
+test('matchCatalog selects matching product, unit, and qty cleanly', () => {
+  const dusMatch = matchCatalog(DUMMY_PRODUCTS, '2 dus cup');
+  assert.ok(dusMatch.length > 0);
+  assert.equal(dusMatch[0].product.sku, 'CUP-120ML');
+  assert.equal(dusMatch[0].selectedUnit.unit, 'DUS');
+  assert.equal(dusMatch[0].qty, 2);
+  assert.equal(dusMatch[0].unitMatched, true);
+
+  const exactSku = matchCatalog(DUMMY_PRODUCTS, 'MIKA-2C');
+  assert.equal(exactSku[0].product.sku, 'MIKA-2C');
+  assert.equal(exactSku[0].selectedUnit.unit, 'PAK');
+  assert.equal(exactSku[0].qty, 1);
+
+  const barcodeHit = matchCatalog(DUMMY_PRODUCTS, '8990001000012');
+  assert.equal(barcodeHit[0].product.sku, 'CUP-120ML');
+  assert.equal(barcodeHit[0].selectedUnit.unit, 'DUS');
+});
+
+test('matchCatalog preserves numeric product codes like 120ml or 18 VINS without treating leading digits as qty', () => {
+  const synthetic = [
+    ...DUMMY_PRODUCTS,
+    {
+      id: 99,
+      sku: '18 VINS',
+      name: 'Mika 18 Vins',
+      rack: 'RAK A1',
+      base_unit: 'PAK',
+      units: [{ unit: 'PAK', conversion: 1, barcode: null, retail_price: 5000, wholesale_price: 4500 }],
+    },
+  ];
+  const res120 = matchCatalog(synthetic, '120ml');
+  assert.equal(res120[0].product.sku, 'CUP-120ML');
+  assert.equal(res120[0].qty, 1);
+
+  const res18 = matchCatalog(synthetic, '18 vins');
+  assert.equal(res18[0].product.sku, '18 VINS');
+  assert.equal(res18[0].qty, 1);
+});
+
+test('qrisEmvco CRC16-CCITT matches official EMVCo test vector', () => {
+  // Known standard EMVCo CRC16-CCITT test vector over "123456789" -> "29B1"
+  assert.equal(crc16Ccitt('123456789'), '29B1');
+});
+
+test('qrisEmvco validates dummy static QRIS and converts to valid dynamic QRIS', () => {
+  const staticCheck = validateQrisPayload(DUMMY_STORE.staticQris);
+  assert.equal(staticCheck.valid, true, staticCheck.error);
+
+  const dyn = generateDynamicQris(DUMMY_STORE.staticQris, 15000);
+  const dynCheck = validateQrisPayload(dyn);
+  assert.equal(dynCheck.valid, true, dynCheck.error);
+
+  const tags = parseTlv(dyn);
+  const tag01 = tags.find((t) => t.tag === '01');
+  const tag54 = tags.find((t) => t.tag === '54');
+  const tag63 = tags.find((t) => t.tag === '63');
+
+  assert.equal(tag01?.value, '12');
+  assert.equal(tag54?.value, '15000');
+  assert.equal(tag54?.length, 5);
+  assert.ok(dyn.includes('5405150005802ID'));
+  assert.equal(tag63?.value, crc16Ccitt(dyn.slice(0, -4)));
+
+  const meta = extractQrisMeta(dyn);
+  assert.equal(meta.merchantName, 'TOKO SERAMBI BERKAH');
+  assert.equal(meta.isDynamic, true);
+  assert.equal(meta.amount, 15000);
+});
+
+test('qrisEmvco rejects zero/negative amounts and corrupted payloads', () => {
+  assert.throws(() => generateDynamicQris(DUMMY_STORE.staticQris, 0));
+  assert.throws(() => generateDynamicQris(DUMMY_STORE.staticQris, -5000));
+  assert.throws(() => generateDynamicQris(DUMMY_STORE.staticQris.slice(0, -4) + '0000', 10000));
+});

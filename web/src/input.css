@@ -1,0 +1,174 @@
+@import "tailwindcss";
+@source "../prototype.html";
+@source "../static/js/app.js";
+
+:root {
+  color-scheme: light dark;
+  --canvas-bg: #FAFAF9;
+  --canvas-surface: #FFFFFF;
+  --canvas-subtle: #F5F5F4;
+  --border-subtle: rgba(28, 25, 23, 0.09);
+  --border-strong: rgba(28, 25, 23, 0.18);
+  --text-primary: #1C1917;
+  --text-body: #44403C;
+  --text-muted: #78716C;
+  --text-subtle: #A8A29E;
+  --accent-brand: #059669;
+  --accent-brand-hover: #047857;
+  --accent-surface: #ECFDF5;
+  --status-paid: #059669;
+  --status-pending: #D97706;
+  --status-verify: #0284C7;
+  --status-unpaid: #E11D48;
+  --status-void: #78716C;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    --canvas-bg: #0F172A;
+    --canvas-surface: #1E293B;
+    --canvas-subtle: #334155;
+    --border-subtle: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.18);
+    --text-primary: #F8FAFC;
+    --text-body: #CBD5E1;
+    --text-muted: #94A3B8;
+    --text-subtle: #64748B;
+    --accent-brand: #10B981;
+    --accent-brand-hover: #059669;
+    --accent-surface: rgba(16, 185, 129, 0.14);
+    --status-paid: #10B981;
+    --status-pending: #F59E0B;
+    --status-verify: #38BDF8;
+    --status-unpaid: #FB7185;
+    --status-void: #94A3B8;
+  }
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+  --canvas-bg: #0F172A;
+  --canvas-surface: #1E293B;
+  --canvas-subtle: #334155;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --text-primary: #F8FAFC;
+  --text-body: #CBD5E1;
+  --text-muted: #94A3B8;
+  --text-subtle: #64748B;
+  --accent-brand: #10B981;
+  --accent-brand-hover: #059669;
+  --accent-surface: rgba(16, 185, 129, 0.14);
+  --status-paid: #10B981;
+  --status-pending: #F59E0B;
+  --status-verify: #38BDF8;
+  --status-unpaid: #FB7185;
+  --status-void: #94A3B8;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+}
+
+html, body {
+  background-color: var(--canvas-bg);
+  color: var(--text-primary);
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+input, textarea, select {
+  font-size: max(1rem, 1em);
+}
+
+:where(a:any-link, button, input, select, textarea):focus-visible {
+  outline: 3px solid var(--accent-brand);
+  outline-offset: 2px;
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+dialog.sheet-dialog {
+  margin: auto auto 0 auto;
+  width: 100%;
+  max-width: 32rem;
+  max-height: 90dvh;
+  border: 1px solid var(--border-subtle);
+  border-bottom: none;
+  border-radius: 1rem 1rem 0 0;
+  background-color: var(--canvas-surface);
+  color: var(--text-primary);
+  padding: 0;
+}
+
+@media (min-width: 640px) {
+  dialog.sheet-dialog {
+    margin: auto;
+    border-bottom: 1px solid var(--border-subtle);
+    border-radius: 1rem;
+  }
+}
+
+dialog.sheet-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background: rgba(15, 23, 42, 0.5);
+  backdrop-filter: blur(2px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+@keyframes gentle-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-4px); }
+  75% { transform: translateX(4px); }
+}
+
+.animate-shake {
+  animation: gentle-shake 0.25s ease-in-out;
+}
+
+[x-cloak] {
+  display: none !important;
+}
+
+/* 58mm Thermal Receipt Print Layout */
+.print-only {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: 58mm auto;
+    margin: 2mm;
+  }
+  body > *:not(.print-only) {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+    width: 54mm;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+    line-height: 1.35;
+    color: #000000;
+    background: #FFFFFF;
+  }
+}
