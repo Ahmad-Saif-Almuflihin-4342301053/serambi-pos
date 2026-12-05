@@ -13,7 +13,7 @@ import {
   renderQrToCanvas,
 } from './qrisEmvco.js';
 
-const STORAGE_KEY = 'serambi_proto_state_v1';
+const STORAGE_KEY = 'serambi_proto_state_v2';
 const SCHEME_KEY = 'serambi_color_scheme';
 
 function clone(obj) {
@@ -22,6 +22,45 @@ function clone(obj) {
 
 function roundQty(n) {
   return Math.round(Number(n) * 1000) / 1000;
+}
+
+function parseRupiahInput(val) {
+  const digits = String(val ?? '').replace(/[^0-9]/g, '');
+  return digits ? Math.max(0, parseInt(digits, 10)) : 0;
+}
+
+/**
+ * Pure server-mirrored pricing rule (anti-bocor: STAFF cannot override price or toggle wholesale).
+ * Wholesale discount is completely optional per unit:
+ * - If wholesale_price is empty/null -> always use retail_price (supports single-price or multi-unit DUS/SLOP only).
+ * - If wholesale_min_qty > 0 and qty >= wholesale_min_qty -> automatic wholesale price.
+ * - Else if customer is Owner-marked WHOLESALE and wholesale_price > 0 -> automatic wholesale price.
+ */
+export function resolveUnitPrice(unitObj, qty = 1, customer = null) {
+  if (!unitObj) return { price: 0, isWholesale: false, reason: '' };
+  const basePrice = Math.max(0, Number(unitObj.retail_price ?? unitObj.price ?? 0));
+  const wsPrice = Number(unitObj.wholesale_price || 0);
+  const wsMin = Number(unitObj.wholesale_min_qty || 0);
+  const q = Number(qty || 0);
+
+  if (wsPrice > 0 && wsPrice < basePrice) {
+    if (wsMin > 0 && q >= wsMin) {
+      return {
+        price: wsPrice,
+        isWholesale: true,
+        reason: `Grosir ≥ ${wsMin} ${unitObj.unit}`,
+      };
+    }
+    if (customer?.default_tier === 'WHOLESALE') {
+      return {
+        price: wsPrice,
+        isWholesale: true,
+        reason: 'Harga Langganan',
+      };
+    }
+  }
+
+  return { price: basePrice, isWholesale: false, reason: '' };
 }
 
 export function formatRp(n) {
@@ -171,10 +210,19 @@ export function createPosApp() {
     // Payment & Receipt sheets
     payMethod: 'CASH',
     cashReceivedInput: '',
+    dpAmountInput: '',
+    dpMethod: 'CASH',
+    checkoutError: '',
     payNotesInput: '',
     dynamicQrisPayload: '',
     qrisMeta: { merchantName: DUMMY_STORE.name, nmid: '' },
     activeReceiptOrder: null,
+
+    // Owner optional price & wholesale rule editor
+    priceRuleProductId: null,
+    priceRuleProductName: '',
+    priceRuleUnits: [],
+    priceRuleError: '',
 
     // Void modal
     voidTargetOrder: null,
@@ -208,7 +256,7 @@ export function createPosApp() {
     spotCheckItems: [],
     qrisSettingsInput: '',
     qrisSettingsError: '',
-    quickCustomerForm: { name: '', phone_wa: '', default_tier: 'WHOLESALE' },
+    quickCustomerForm: { name: '', phone_wa: '', default_tier: 'RETAIL' },
 
     init() {
       this.loadState();
@@ -380,24 +428,50 @@ export function createPosApp() {
       if (this.cart.length === 0) return;
       this.payMethod = 'CASH';
       this.cashReceivedInput = String(this.cartTotal);
+      this.dpAmountInput = '';
+      this.dpMethod = 'CASH';
+      this.checkoutError = '';
       this.payNotesInput = '';
       this.txStep = 2;
       this.refreshDynamicQris();
     },
 
     backToStep1() {
+      this.checkoutError = '';
       this.txStep = 1;
     },
 
     // --- Toast & Native Dialog helpers ---
+    syncToastPopover() {
+      this.$nextTick(() => {
+        const host = this.$refs.toastHost;
+        if (!host || typeof host.showPopover !== 'function') return;
+        try {
+          if (this.toasts.length > 0) {
+            if (host.matches(':popover-open')) host.hidePopover();
+            host.showPopover();
+          } else if (host.matches(':popover-open')) {
+            host.hidePopover();
+          }
+        } catch {
+          // Graceful fallback on browsers without popover API
+        }
+      });
+    },
+
     pushToast(msg) {
       if (!msg) return;
-      if (this.toasts.some((t) => t.msg === msg)) return;
+      if (this.toasts.some((t) => t.msg === msg)) {
+        this.syncToastPopover();
+        return;
+      }
       const id = Date.now() + Math.random();
       this.toasts = [...this.toasts.slice(-1), { id, msg }]; // Max 2 toasts
       this.liveMessage = msg;
+      this.syncToastPopover();
       setTimeout(() => {
         this.toasts = this.toasts.filter((t) => t.id !== id);
+        if (this.toasts.length === 0) this.syncToastPopover();
       }, 3600);
     },
 
@@ -451,9 +525,24 @@ export function createPosApp() {
       return this.formatPhysicalCount(this.cart);
     },
 
+    get cashReceivedNum() {
+      return parseRupiahInput(this.cashReceivedInput);
+    },
+
+    get cashShortfall() {
+      return Math.max(0, this.cartTotal - this.cashReceivedNum);
+    },
+
     get cashChange() {
-      const received = Number(this.cashReceivedInput || 0);
-      return Math.max(0, received - this.cartTotal);
+      return Math.max(0, this.cashReceivedNum - this.cartTotal);
+    },
+
+    get dpAmountNum() {
+      return parseRupiahInput(this.dpAmountInput);
+    },
+
+    get unpaidRemaining() {
+      return Math.max(0, this.cartTotal - this.dpAmountNum);
     },
 
     get staffCashExceedsLimit() {
@@ -634,9 +723,25 @@ export function createPosApp() {
       return `${kinds} Macam · Total ${totalQty} Item`;
     },
 
-    unitPriceFor(unitObj, tier = this.priceTier) {
-      if (!unitObj) return 0;
-      return tier === 'WHOLESALE' ? unitObj.wholesale_price : unitObj.retail_price;
+    unitPriceFor(unitObj, qty = 1) {
+      return resolveUnitPrice(unitObj, qty, this.activeCustomer).price;
+    },
+
+    unitPricingMeta(unitObj, qty = 1) {
+      return resolveUnitPrice(unitObj, qty, this.activeCustomer);
+    },
+
+    productPriceSummary(p) {
+      if (!p || !Array.isArray(p.units) || p.units.length === 0) return '-';
+      const unitPrices = p.units.map((u) => `${u.unit} ${formatRp(u.retail_price)}`).join(' · ');
+      const wsRules = p.units
+        .filter((u) => Number(u.wholesale_price || 0) > 0 && Number(u.wholesale_price) < Number(u.retail_price))
+        .map((u) =>
+          Number(u.wholesale_min_qty || 0) > 0
+            ? `Grosir ≥${u.wholesale_min_qty} ${u.unit}: ${formatRp(u.wholesale_price)}`
+            : `Langganan ${u.unit}: ${formatRp(u.wholesale_price)}`
+        );
+      return wsRules.length > 0 ? `${unitPrices} · ${wsRules[0]}` : unitPrices;
     },
 
     statusLabel(status) {
@@ -665,21 +770,24 @@ export function createPosApp() {
     onCustomerSelect(customerId) {
       this.selectedCustomerId = Number(customerId);
       const cust = this.activeCustomer;
-      if (cust) {
-        this.setPriceTier(cust.default_tier);
-      }
+      this.priceTier = cust?.default_tier === 'WHOLESALE' ? 'WHOLESALE' : 'RETAIL';
+      this.repriceCart();
       this.saveState();
     },
 
-    setPriceTier(tier) {
-      this.priceTier = tier === 'WHOLESALE' ? 'WHOLESALE' : 'RETAIL';
+    repriceCart() {
       this.cart = this.cart.map((item) => {
         const prod = this.products.find((p) => p.id === item.product_id);
         const unitObj = prod?.units.find((u) => u.unit === item.unit);
-        const nextPrice = unitObj ? this.unitPriceFor(unitObj, this.priceTier) : item.unit_price;
-        return { ...item, unit_price: nextPrice };
+        if (!unitObj) return item;
+        const pricing = this.unitPricingMeta(unitObj, item.qty);
+        return {
+          ...item,
+          units: prod.units,
+          unit_price: pricing.price,
+          price_reason: pricing.reason,
+        };
       });
-      this.saveState();
     },
 
     submitSearch(e) {
@@ -697,16 +805,19 @@ export function createPosApp() {
 
     addMatchToCart(match) {
       const { product, selectedUnit, qty } = match;
-      const price = this.unitPriceFor(selectedUnit, this.priceTier);
       const hpp = Math.round(product.cost_price * selectedUnit.conversion);
       const existing = this.cart.find(
         (c) => c.product_id === product.id && c.unit === selectedUnit.unit
       );
       if (existing) {
         existing.qty = roundQty(existing.qty + qty);
-        existing.unit_price = price;
+        const pricing = this.unitPricingMeta(selectedUnit, existing.qty);
+        existing.unit_price = pricing.price;
+        existing.price_reason = pricing.reason;
         this.cart = [...this.cart];
       } else {
+        const nextQty = roundQty(qty);
+        const pricing = this.unitPricingMeta(selectedUnit, nextQty);
         this.cart = [
           ...this.cart,
           {
@@ -716,8 +827,9 @@ export function createPosApp() {
             rack: product.rack,
             unit: selectedUnit.unit,
             conversion: selectedUnit.conversion,
-            qty: roundQty(qty),
-            unit_price: price,
+            qty: nextQty,
+            unit_price: pricing.price,
+            price_reason: pricing.reason,
             unit_hpp: hpp,
             units: product.units,
           },
@@ -740,9 +852,11 @@ export function createPosApp() {
       const item = this.cart[index];
       if (!item || !unitObj) return;
       const prod = this.products.find((p) => p.id === item.product_id);
+      const pricing = this.unitPricingMeta(unitObj, item.qty);
       item.unit = unitObj.unit;
       item.conversion = unitObj.conversion;
-      item.unit_price = this.unitPriceFor(unitObj, this.priceTier);
+      item.unit_price = pricing.price;
+      item.price_reason = pricing.reason;
       item.unit_hpp = Math.round((prod?.cost_price || 0) * unitObj.conversion);
       this.cart = [...this.cart];
     },
@@ -755,6 +869,13 @@ export function createPosApp() {
         this.cart = this.cart.filter((_, i) => i !== index);
       } else {
         item.qty = next;
+        const prod = this.products.find((p) => p.id === item.product_id);
+        const unitObj = prod?.units.find((u) => u.unit === item.unit);
+        if (unitObj) {
+          const pricing = this.unitPricingMeta(unitObj, next);
+          item.unit_price = pricing.price;
+          item.price_reason = pricing.reason;
+        }
         this.cart = [...this.cart];
       }
     },
@@ -782,18 +903,23 @@ export function createPosApp() {
         this.pushToast('Nama pelanggan wajib diisi.');
         return;
       }
+      // Anti-bocor: STAFF cannot grant Langganan Grosir tier; only OWNER can
+      const tier =
+        this.role === 'OWNER' && this.quickCustomerForm.default_tier === 'WHOLESALE'
+          ? 'WHOLESALE'
+          : 'RETAIL';
       const nextId = Math.max(0, ...this.customers.map((c) => c.id)) + 1;
       const cust = {
         id: nextId,
         code: name.toUpperCase().replace(/[^A-Z0-9]+/g, '-').slice(0, 16),
         name,
-        type: this.quickCustomerForm.default_tier === 'WHOLESALE' ? 'WHOLESALE' : 'RETAIL',
-        default_tier: this.quickCustomerForm.default_tier,
+        type: tier === 'WHOLESALE' ? 'WHOLESALE' : 'RETAIL',
+        default_tier: tier,
         phone_wa: this.quickCustomerForm.phone_wa.replace(/[^0-9]/g, ''),
       };
       this.customers = [...this.customers, cust];
       this.onCustomerSelect(cust.id);
-      this.quickCustomerForm = { name: '', phone_wa: '', default_tier: 'WHOLESALE' };
+      this.quickCustomerForm = { name: '', phone_wa: '', default_tier: 'RETAIL' };
       this.closeDialog('customerDialog');
       this.pushToast(`Pelanggan "${cust.name}" tersimpan.`);
     },
@@ -823,9 +949,18 @@ export function createPosApp() {
 
     setPayMethod(method) {
       this.payMethod = method;
+      this.checkoutError = '';
       if (method === 'QRIS') {
         this.refreshDynamicQris();
       }
+    },
+
+    switchShortCashToDp() {
+      const paidNow = this.cashReceivedNum;
+      this.payMethod = 'UNPAID';
+      this.dpMethod = 'CASH';
+      this.dpAmountInput = paidNow > 0 && paidNow < this.cartTotal ? String(paidNow) : '';
+      this.checkoutError = '';
     },
 
     refreshDynamicQris() {
@@ -845,28 +980,49 @@ export function createPosApp() {
 
     submitCheckout() {
       if (this.cart.length === 0) return;
+      this.checkoutError = '';
+
+      if (this.payMethod === 'PENDING') {
+        this.sendCartToQueue();
+        return;
+      }
+
       if (
         this.payMethod === 'CASH' &&
         this.role === 'STAFF' &&
         !this.staffCashExceedsLimit &&
         this.shift?.status !== 'OPEN'
       ) {
-        this.pushToast('Shift laci belum dibuka. Buka shift dulu di menu Stok & Rak.');
+        this.checkoutError = 'Shift laci belum dibuka. Buka shift dulu di menu Stok & Rak.';
         return;
       }
 
-      if (this.payMethod === 'CASH' && Number(this.cashReceivedInput || 0) < this.cartTotal) {
-        this.pushToast('Uang diterima kurang dari total belanja.');
+      if (this.payMethod === 'CASH' && this.cashReceivedNum < this.cartTotal) {
+        this.checkoutError = `Uang tunai kurang ${this.formatRp(this.cashShortfall)}. Tambah uang atau ketuk "Catat sebagai DP" di atas.`;
         return;
+      }
+
+      const dpNow = this.payMethod === 'UNPAID' ? this.dpAmountNum : 0;
+      if (this.payMethod === 'UNPAID') {
+        if (dpNow >= this.cartTotal) {
+          this.checkoutError = 'Nominal DP sudah penuh/melebihi total. Pilih metode Tunai atau QRIS untuk transaksi Lunas.';
+          return;
+        }
+        if (dpNow > 0 && this.dpMethod === 'CASH' && this.role === 'STAFF' && this.shift?.status !== 'OPEN') {
+          this.checkoutError = 'Shift laci belum dibuka untuk menerima DP tunai.';
+          return;
+        }
       }
 
       this.withSubmitLock(() => {
         let finalStatus = 'PAID';
         let paidTotal = this.cartTotal;
+        let paymentMethod = this.payMethod;
 
         if (this.payMethod === 'UNPAID') {
           finalStatus = 'UNPAID';
-          paidTotal = 0;
+          paidTotal = dpNow;
+          paymentMethod = dpNow > 0 ? this.dpMethod : null;
         } else if (this.payMethod === 'QRIS') {
           finalStatus = this.role === 'STAFF' ? 'WAITING_APPROVAL' : 'PAID';
           paidTotal = finalStatus === 'PAID' ? this.cartTotal : 0;
@@ -877,13 +1033,16 @@ export function createPosApp() {
 
         const order = this.persistOrderRecord({
           status: finalStatus,
-          payment_method: this.payMethod === 'UNPAID' ? null : this.payMethod,
+          payment_method: paymentMethod,
           paid_total: paidTotal,
         });
 
         this.deductProductStocks(order.items);
         if (finalStatus === 'PAID' && this.payMethod === 'CASH' && this.shift?.status === 'OPEN') {
           this.shift.expected_cash = Math.round(Number(this.shift.expected_cash) + this.cartTotal);
+          this.shift = { ...this.shift };
+        } else if (finalStatus === 'UNPAID' && dpNow > 0 && this.dpMethod === 'CASH' && this.shift?.status === 'OPEN') {
+          this.shift.expected_cash = Math.round(Number(this.shift.expected_cash) + dpNow);
           this.shift = { ...this.shift };
         }
 
@@ -895,7 +1054,11 @@ export function createPosApp() {
         if (finalStatus === 'WAITING_APPROVAL') {
           this.pushToast('Order tersimpan · Permintaan verifikasi terkirim ke Owner.');
         } else if (finalStatus === 'UNPAID') {
-          this.pushToast(`Piutang ${order.order_number} dicatat atas nama ${order.customer_name}.`);
+          this.pushToast(
+            dpNow > 0
+              ? `DP ${this.formatRp(dpNow)} tercatat · Sisa piutang ${this.formatRp(order.grand_total - dpNow)}.`
+              : `Piutang ${order.order_number} dicatat atas nama ${order.customer_name}.`
+          );
         } else {
           this.pushToast(`Transaksi ${order.order_number} lunas.`);
         }
@@ -994,11 +1157,15 @@ export function createPosApp() {
     loadPendingToCheckout(order) {
       this.editingOrderId = order.id;
       this.selectedCustomerId = order.customer_id;
-      this.priceTier = order.price_tier || 'RETAIL';
+      const cust = this.activeCustomer;
+      this.priceTier = cust?.default_tier === 'WHOLESALE' ? 'WHOLESALE' : 'RETAIL';
       this.queueLabel = order.queue_label || '';
       this.cart = order.items.map((it) => {
         const prod = this.products.find((p) => p.id === it.product_id);
         const unitObj = prod?.units.find((u) => u.unit === it.unit);
+        const pricing = unitObj
+          ? this.unitPricingMeta(unitObj, it.qty)
+          : { price: it.unit_price, reason: '' };
         return {
           product_id: it.product_id,
           sku: it.sku,
@@ -1007,9 +1174,10 @@ export function createPosApp() {
           unit: it.unit,
           conversion: unitObj?.conversion || 1,
           qty: it.qty,
-          unit_price: it.unit_price,
+          unit_price: pricing.price,
+          price_reason: pricing.reason,
           unit_hpp: it.unit_hpp || 0,
-          units: prod?.units || [{ unit: it.unit, conversion: 1, retail_price: it.unit_price, wholesale_price: it.unit_price }],
+          units: prod?.units || [{ unit: it.unit, conversion: 1, retail_price: it.unit_price, wholesale_min_qty: null, wholesale_price: null }],
         };
       });
       this.txStep = 1;
@@ -1041,7 +1209,7 @@ export function createPosApp() {
     submitInstallment() {
       const order = this.installmentTargetOrder;
       if (!order) return;
-      const amt = Math.round(Number(this.installmentAmount || 0));
+      const amt = parseRupiahInput(this.installmentAmount);
       const remaining = order.grand_total - order.paid_total;
       if (amt <= 0 || amt > remaining) {
         this.pushToast(`Nominal harus di antara Rp 1 s/d ${this.formatRp(remaining)}.`);
@@ -1160,6 +1328,72 @@ export function createPosApp() {
       window.print();
     },
 
+    // --- Owner Optional Price & Wholesale Rule Editor ---
+    openPriceRuleDialog(product) {
+      if (this.role !== 'OWNER' || !product) return;
+      this.priceRuleProductId = product.id;
+      this.priceRuleProductName = product.name;
+      this.priceRuleError = '';
+      this.priceRuleUnits = product.units.map((u) => ({
+        unit: u.unit,
+        conversion: u.conversion,
+        barcode: u.barcode || null,
+        retail_price: String(u.retail_price ?? ''),
+        wholesale_min_qty: u.wholesale_min_qty ? String(u.wholesale_min_qty) : '',
+        wholesale_price: u.wholesale_price ? String(u.wholesale_price) : '',
+      }));
+      this.openDialog('priceRuleDialog');
+    },
+
+    savePriceRules() {
+      if (this.role !== 'OWNER') return;
+      const prod = this.products.find((p) => p.id === this.priceRuleProductId);
+      if (!prod) return;
+      this.priceRuleError = '';
+
+      const updatedUnits = [];
+      for (const row of this.priceRuleUnits) {
+        const retail = parseRupiahInput(row.retail_price);
+        if (retail <= 0) {
+          this.priceRuleError = `Harga normal satuan ${row.unit} wajib diisi > 0.`;
+          return;
+        }
+        const wsMinRaw = String(row.wholesale_min_qty || '').trim();
+        const wsPriceRaw = String(row.wholesale_price || '').trim();
+        let wsMin = null;
+        let wsPrice = null;
+
+        if (wsMinRaw !== '' || wsPriceRaw !== '') {
+          wsPrice = parseRupiahInput(wsPriceRaw);
+          wsMin = wsMinRaw === '' ? null : roundQty(wsMinRaw.replace(',', '.'));
+          if (wsPrice <= 0 || wsPrice >= retail) {
+            this.priceRuleError = `Harga grosir ${row.unit} harus lebih murah dari harga normal (${this.formatRp(retail)}). Kosongkan keduanya jika tanpa grosir.`;
+            return;
+          }
+          if (wsMin !== null && (!Number.isFinite(wsMin) || wsMin < 2)) {
+            this.priceRuleError = `Minimal beli grosir ${row.unit} minimal 2 (atau kosongkan jika khusus pelanggan langganan).`;
+            return;
+          }
+        }
+
+        updatedUnits.push({
+          unit: row.unit,
+          conversion: row.conversion,
+          barcode: row.barcode,
+          retail_price: retail,
+          wholesale_min_qty: wsMin,
+          wholesale_price: wsPrice,
+        });
+      }
+
+      prod.units = updatedUnits;
+      this.products = [...this.products];
+      this.repriceCart();
+      this.saveState();
+      this.closeDialog('priceRuleDialog');
+      this.pushToast(`Aturan harga "${prod.name}" diperbarui.`);
+    },
+
     // --- Stock-In (Owner Only) ---
     openStockInDialog(product = null) {
       if (this.role !== 'OWNER') return;
@@ -1229,7 +1463,7 @@ export function createPosApp() {
         this.pushToast('Shift laci belum dibuka.');
         return;
       }
-      const amount = Math.round(Number(this.movementForm.amount || 0));
+      const amount = parseRupiahInput(this.movementForm.amount);
       const notes = this.movementForm.notes.trim();
       if (amount <= 0 || notes.length < 3) {
         this.movementForm.error = 'Isi nominal > 0 dan keterangan kas keluar/setor.';
@@ -1272,7 +1506,7 @@ export function createPosApp() {
     },
 
     submitOpenShift() {
-      const opening = Math.max(0, Math.round(Number(this.openShiftForm.opening_cash || 0)));
+      const opening = parseRupiahInput(this.openShiftForm.opening_cash);
       this.withSubmitLock(() => {
         this.shift = {
           id: Date.now(),
@@ -1297,7 +1531,7 @@ export function createPosApp() {
         this.pushToast('Masukkan nominal uang fisik hasil hitung laci.');
         return;
       }
-      const actual = Math.max(0, Math.round(Number(this.closeShiftForm.actual_cash)));
+      const actual = parseRupiahInput(this.closeShiftForm.actual_cash);
       this.withSubmitLock(() => {
         const expected = Math.round(this.shift.expected_cash);
         const variance = actual - expected;

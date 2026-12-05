@@ -9,7 +9,8 @@ import {
   generateDynamicQris,
   extractQrisMeta,
 } from '../../web/static/js/qrisEmvco.js';
-import { DUMMY_PRODUCTS, DUMMY_STORE } from '../../web/static/js/mockData.js';
+import { DUMMY_PRODUCTS, DUMMY_STORE, DUMMY_CUSTOMERS } from '../../web/static/js/mockData.js';
+import { resolveUnitPrice } from '../../web/static/js/app.js';
 
 test('quickTypeParser handles leading qty + unit + query', () => {
   const res = parseQuickType('2 dus cup');
@@ -141,4 +142,34 @@ test('qrisEmvco rejects zero/negative amounts and corrupted payloads', () => {
   assert.throws(() => generateDynamicQris(DUMMY_STORE.staticQris, 0));
   assert.throws(() => generateDynamicQris(DUMMY_STORE.staticQris, -5000));
   assert.throws(() => generateDynamicQris(DUMMY_STORE.staticQris.slice(0, -4) + '0000', 10000));
+});
+
+test('resolveUnitPrice supports optional wholesale min_qty, unit-only pricing, and single-price items', () => {
+  const retailCust = DUMMY_CUSTOMERS[0]; // Pembeli Umum (RETAIL)
+  const b2bCust = DUMMY_CUSTOMERS[1]; // Dapur Melati (WHOLESALE)
+
+  // 1. Multi-unit without wholesale discount (Cup Puding DUS/SLOP/PCS)
+  const cup = DUMMY_PRODUCTS.find((p) => p.sku === 'CUP-120ML');
+  const cupDus = cup.units.find((u) => u.unit === 'DUS');
+  assert.deepEqual(resolveUnitPrice(cupDus, 1, retailCust), { price: 315000, isWholesale: false, reason: '' });
+  assert.deepEqual(resolveUnitPrice(cupDus, 5, b2bCust), { price: 315000, isWholesale: false, reason: '' });
+
+  // 2. Single-price item without wholesale discount (Mika 2C)
+  const mika = DUMMY_PRODUCTS.find((p) => p.sku === 'MIKA-2C');
+  assert.deepEqual(resolveUnitPrice(mika.units[0], 20, b2bCust), { price: 42000, isWholesale: false, reason: '' });
+
+  // 3. Optional wholesale min_qty (Plastik PP 1kg: >= 10 PAK -> Rp 6.800)
+  const plastik = DUMMY_PRODUCTS.find((p) => p.sku === 'PLK-BOYO-1KG');
+  const plastikPak = plastik.units.find((u) => u.unit === 'PAK');
+  assert.deepEqual(resolveUnitPrice(plastikPak, 9, retailCust), { price: 7500, isWholesale: false, reason: '' });
+  assert.deepEqual(resolveUnitPrice(plastikPak, 10, retailCust), {
+    price: 6800,
+    isWholesale: true,
+    reason: 'Grosir ≥ 10 PAK',
+  });
+  assert.deepEqual(resolveUnitPrice(plastikPak, 1, b2bCust), {
+    price: 6800,
+    isWholesale: true,
+    reason: 'Harga Langganan',
+  });
 });

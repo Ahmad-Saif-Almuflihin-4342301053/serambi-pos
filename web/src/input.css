@@ -209,6 +209,33 @@ dialog::backdrop {
   display: none !important;
 }
 
+/* Top-layer toast host so toasts stay visible ABOVE <dialog>.showModal() */
+.wise-toast-host {
+  position: fixed;
+  inset: auto 0 5rem 0;
+  margin: 0 auto;
+  width: 100%;
+  max-width: 28rem;
+  padding: 0 1rem;
+  border: none;
+  background: transparent;
+  overflow: visible;
+  pointer-events: none;
+}
+
+@media (min-width: 1024px) {
+  .wise-toast-host {
+    bottom: 1.5rem;
+  }
+}
+
+.wise-toast-host:popover-open {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 /* 58mm Thermal Receipt Print Layout */
 .print-only {
   display: none;

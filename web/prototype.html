@@ -25,8 +25,8 @@
     <!-- Polite Live Region -->
     <div class="visually-hidden" aria-live="polite" x-text="liveMessage"></div>
 
-    <!-- Quiet Wise Pill Toast (Max 2 active) -->
-    <div class="pointer-events-none fixed inset-x-0 bottom-20 z-50 mx-auto flex max-w-md flex-col items-center gap-2 px-4 lg:bottom-6">
+    <!-- Quiet Wise Pill Toast (Top-layer popover so it renders ABOVE <dialog>) -->
+    <div x-ref="toastHost" popover="manual" class="wise-toast-host z-50">
       <template x-for="t in toasts" :key="t.id">
         <div
           class="pointer-events-auto rounded-full bg-[#163300] px-5 py-2.5 text-center text-xs font-medium text-white shadow-lg"
@@ -620,10 +620,9 @@
                       <li class="flex items-center justify-between gap-3 py-3.5">
                         <div class="min-w-0 flex-1">
                           <div class="text-sm font-bold text-[var(--text-primary)]" x-text="p.name"></div>
-                          <div class="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-[var(--text-muted)]">
+                          <div class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--text-muted)]">
                             <span class="font-mono font-bold text-[var(--text-body)]" x-text="p.rack"></span>
-                            <span>Ecer <strong class="text-[var(--text-primary)]" x-text="formatRp(p.units[0].retail_price)"></strong></span>
-                            <span>Grosir <strong class="text-[var(--text-primary)]" x-text="formatRp(p.units[0].wholesale_price)"></strong></span>
+                            <span class="text-[var(--text-body)]" x-text="productPriceSummary(p)"></span>
                             <template x-if="role === 'OWNER'">
                               <span class="font-semibold text-[#163300] dark:text-[#9FE870]" x-text="'HPP ' + formatRp(p.cost_price)"></span>
                             </template>
@@ -632,7 +631,10 @@
                         <div class="shrink-0 text-right">
                           <div :class="p.stock <= p.min_stock ? 'text-[var(--status-unpaid)]' : 'text-[var(--text-primary)]'" class="text-sm font-extrabold tabular-nums" x-text="p.stock + ' ' + p.base_unit"></div>
                           <template x-if="role === 'OWNER'">
-                            <button type="button" @click="openStockInDialog(p)" class="mt-0.5 text-xs font-bold text-[#163300] dark:text-[#9FE870]">+ Masuk</button>
+                            <div class="mt-0.5 flex items-center justify-end gap-2.5">
+                              <button type="button" @click="openPriceRuleDialog(p)" class="text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)]">Atur Harga</button>
+                              <button type="button" @click="openStockInDialog(p)" class="text-xs font-bold text-[#163300] dark:text-[#9FE870]">+ Masuk</button>
+                            </div>
                           </template>
                         </div>
                       </li>
@@ -916,11 +918,11 @@
           <span class="text-xs font-semibold text-[var(--text-muted)]" x-text="txStep === 1 ? 'Langkah 1 dari 2' : 'Langkah 2 dari 2'"></span>
         </div>
 
-        <!-- Price Tier Quick Pill -->
-        <div class="inline-flex rounded-full bg-[var(--canvas-subtle)] p-0.5 text-xs font-bold" role="group" aria-label="Mode Harga">
-          <button type="button" @click="setPriceTier('RETAIL')" :aria-pressed="priceTier === 'RETAIL'" :class="priceTier === 'RETAIL' ? 'bg-[var(--canvas-surface)] text-[var(--text-primary)]' : 'text-[var(--text-muted)]'" class="min-h-[34px] rounded-full px-3">Ecer</button>
-          <button type="button" @click="setPriceTier('WHOLESALE')" :aria-pressed="priceTier === 'WHOLESALE'" :class="priceTier === 'WHOLESALE' ? 'bg-[#163300] text-[#9FE870]' : 'text-[var(--text-muted)]'" class="min-h-[34px] rounded-full px-3">Grosir</button>
-        </div>
+        <!-- Locked Automatic Pricing Indicator (Anti-bocor: STAFF cannot toggle wholesale) -->
+        <span
+          class="rounded-full bg-[var(--canvas-subtle)] px-3 py-1.5 text-[11px] font-semibold text-[var(--text-muted)]"
+          x-text="activeCustomer?.default_tier === 'WHOLESALE' ? 'Harga Langganan · Auto' : 'Harga Otomatis'">
+        </span>
       </div>
 
       <!-- STEP 1: PILIH BARANG & KERANJANG -->
@@ -967,7 +969,7 @@
                       </div>
                     </div>
                     <div class="shrink-0 text-right">
-                      <div class="text-sm font-bold tabular-nums text-[#163300] dark:text-[#9FE870]" x-text="formatRp(unitPriceFor(m.selectedUnit))"></div>
+                      <div class="text-sm font-bold tabular-nums text-[#163300] dark:text-[#9FE870]" x-text="formatRp(unitPriceFor(m.selectedUnit, m.qty))"></div>
                       <div class="text-xs font-semibold text-[var(--text-muted)]" x-text="'+' + m.qty + ' ' + m.selectedUnit.unit"></div>
                     </div>
                   </button>
@@ -991,6 +993,9 @@
                           <div class="text-sm font-bold text-[var(--text-primary)]" x-text="item.name"></div>
                           <div class="text-xs text-[var(--text-muted)]">
                             <span class="font-mono font-semibold" x-text="item.rack"></span> · <span x-text="formatRp(item.unit_price) + '/' + item.unit"></span>
+                            <template x-if="item.price_reason">
+                              <span class="font-semibold text-[var(--status-paid)]" x-text="' · ' + item.price_reason"></span>
+                            </template>
                           </div>
                         </div>
                         <div class="shrink-0 text-sm font-extrabold tabular-nums text-[var(--text-primary)]" x-text="formatRp(item.qty * item.unit_price)"></div>
@@ -1081,7 +1086,7 @@
                   @click="sendCartToQueue()"
                   :disabled="isSubmitting"
                   class="min-h-[48px] shrink-0 rounded-full bg-[var(--wise-mint)] px-4 text-xs font-bold text-[#163300] dark:text-[#9FE870] active:scale-[0.98]">
-                  Kirim ke Kasir
+                  Simpan Pending
                 </button>
                 <button
                   type="button"
@@ -1095,23 +1100,24 @@
         </div>
       </template>
 
-      <!-- STEP 2: PILIH PEMBAYARAN (TUNAI / QRIS DINAMIS / BON) -->
+      <!-- STEP 2: PILIH PEMBAYARAN (TUNAI / QRIS / BELUM BAYAR-DP / PENDING) -->
       <template x-if="txStep === 2">
         <div class="flex min-h-0 flex-1 flex-col">
-          <div class="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+          <div class="flex-1 space-y-4 overflow-y-auto px-5 py-4">
             <div>
               <h1 id="tx-heading" class="text-2xl font-extrabold tracking-tight text-[var(--text-primary)]">Bayar pakai apa?</h1>
-              <div class="mt-1 flex items-baseline justify-between">
-                <span class="text-xs text-[var(--text-muted)]" x-text="activeCustomer.name + ' · ' + cartPhysicalSummary"></span>
-                <span class="text-2xl font-extrabold tabular-nums text-[var(--text-primary)]" x-text="formatRp(cartTotal)"></span>
+              <div class="mt-1 flex items-baseline justify-between gap-3">
+                <span class="min-w-0 text-xs text-[var(--text-muted)]" x-text="activeCustomer.name + ' · ' + cartPhysicalSummary"></span>
+                <span class="shrink-0 whitespace-nowrap text-2xl font-extrabold tabular-nums text-[var(--text-primary)]" x-text="formatRp(cartTotal)"></span>
               </div>
             </div>
 
-            <!-- 3 Clean Wise Pills -->
-            <div class="grid grid-cols-3 gap-2" role="group" aria-label="Metode pembayaran">
+            <!-- 4 Clean Wise Pills (2x2 Grid so Pending & DP are unmistakable) -->
+            <div class="grid grid-cols-2 gap-2" role="group" aria-label="Metode pembayaran">
               <button type="button" @click="setPayMethod('CASH')" :aria-pressed="payMethod === 'CASH'" :class="payMethod === 'CASH' ? 'bg-[#163300] text-white' : 'bg-[var(--canvas-subtle)] text-[var(--text-body)]'" class="min-h-[44px] rounded-full text-xs font-bold">Tunai</button>
               <button type="button" @click="setPayMethod('QRIS')" :aria-pressed="payMethod === 'QRIS'" :class="payMethod === 'QRIS' ? 'bg-[#163300] text-white' : 'bg-[var(--canvas-subtle)] text-[var(--text-body)]'" class="min-h-[44px] rounded-full text-xs font-bold">QRIS Dinamis</button>
-              <button type="button" @click="setPayMethod('UNPAID')" :aria-pressed="payMethod === 'UNPAID'" :class="payMethod === 'UNPAID' ? 'bg-[#163300] text-white' : 'bg-[var(--canvas-subtle)] text-[var(--text-body)]'" class="min-h-[44px] rounded-full text-xs font-bold">Belum Bayar</button>
+              <button type="button" @click="setPayMethod('UNPAID')" :aria-pressed="payMethod === 'UNPAID'" :class="payMethod === 'UNPAID' ? 'bg-[#163300] text-white' : 'bg-[var(--canvas-subtle)] text-[var(--text-body)]'" class="min-h-[44px] rounded-full text-xs font-bold">Belum Bayar / DP</button>
+              <button type="button" @click="setPayMethod('PENDING')" :aria-pressed="payMethod === 'PENDING'" :class="payMethod === 'PENDING' ? 'bg-[#163300] text-white' : 'bg-[var(--canvas-subtle)] text-[var(--text-body)]'" class="min-h-[44px] rounded-full text-xs font-bold">Pending / Antrean</button>
             </div>
 
             <!-- CASH -->
@@ -1119,18 +1125,38 @@
               <div class="space-y-3.5">
                 <div class="rounded-2xl bg-[var(--canvas-subtle)] p-4">
                   <label for="cash-received" class="block text-xs font-medium text-[var(--text-muted)]">Uang Diterima (Rp)</label>
-                  <input id="cash-received" x-model="cashReceivedInput" type="text" inputmode="numeric" class="mt-1 w-full bg-transparent text-2xl font-extrabold tabular-nums text-[var(--text-primary)] focus:outline-none">
+                  <input id="cash-received" x-model="cashReceivedInput" @input="checkoutError = ''" type="text" inputmode="numeric" placeholder="0" class="mt-1 w-full bg-transparent text-2xl font-extrabold tabular-nums text-[var(--text-primary)] focus:outline-none">
                 </div>
                 <div class="flex flex-wrap gap-2">
-                  <button type="button" @click="cashReceivedInput = String(cartTotal)" class="min-h-[38px] rounded-full bg-[var(--wise-mint)] px-3.5 text-xs font-bold text-[#163300] dark:text-[#9FE870]">Uang Pas</button>
-                  <button type="button" @click="cashReceivedInput = '50000'" class="min-h-[38px] rounded-full bg-[var(--canvas-subtle)] px-3.5 text-xs font-semibold">Rp 50rb</button>
-                  <button type="button" @click="cashReceivedInput = '100000'" class="min-h-[38px] rounded-full bg-[var(--canvas-subtle)] px-3.5 text-xs font-semibold">Rp 100rb</button>
-                  <button type="button" @click="cashReceivedInput = '500000'" class="min-h-[38px] rounded-full bg-[var(--canvas-subtle)] px-3.5 text-xs font-semibold">Rp 500rb</button>
+                  <button type="button" @click="cashReceivedInput = String(cartTotal); checkoutError = ''" class="min-h-[38px] rounded-full bg-[var(--wise-mint)] px-3.5 text-xs font-bold text-[#163300] dark:text-[#9FE870]">Uang Pas</button>
+                  <button type="button" @click="cashReceivedInput = '50000'; checkoutError = ''" class="min-h-[38px] rounded-full bg-[var(--canvas-subtle)] px-3.5 text-xs font-semibold">Rp 50rb</button>
+                  <button type="button" @click="cashReceivedInput = '100000'; checkoutError = ''" class="min-h-[38px] rounded-full bg-[var(--canvas-subtle)] px-3.5 text-xs font-semibold">Rp 100rb</button>
+                  <button type="button" @click="cashReceivedInput = '500000'; checkoutError = ''" class="min-h-[38px] rounded-full bg-[var(--canvas-subtle)] px-3.5 text-xs font-semibold">Rp 500rb</button>
                 </div>
-                <div class="flex items-center justify-between border-y border-[var(--border-subtle)] py-3 text-sm">
-                  <span class="text-[var(--text-muted)]">Kembalian</span>
-                  <strong class="text-lg tabular-nums text-[var(--status-paid)]" x-text="formatRp(cashChange)"></strong>
-                </div>
+
+                <!-- Live Change OR Shortfall + 1-Tap DP Shortcut -->
+                <template x-if="cashShortfall === 0">
+                  <div class="flex items-center justify-between border-y border-[var(--border-subtle)] py-3 text-sm">
+                    <span class="text-[var(--text-muted)]">Kembalian</span>
+                    <strong class="text-lg tabular-nums text-[var(--status-paid)]" x-text="formatRp(cashChange)"></strong>
+                  </div>
+                </template>
+                <template x-if="cashShortfall > 0">
+                  <div class="space-y-2.5 border-y border-[var(--border-subtle)] py-3">
+                    <div class="flex items-center justify-between text-sm">
+                      <span class="font-semibold text-[var(--status-unpaid)]">Uang Kurang</span>
+                      <strong class="text-lg tabular-nums text-[var(--status-unpaid)]" x-text="'− ' + formatRp(cashShortfall)"></strong>
+                    </div>
+                    <button
+                      type="button"
+                      @click="switchShortCashToDp()"
+                      class="min-h-[42px] w-full rounded-full bg-[var(--wise-mint)] px-4 text-xs font-bold text-[#163300] dark:text-[#9FE870] active:scale-[0.98]">
+                      <span x-show="cashReceivedNum > 0" x-text="'Catat sebagai DP ' + formatRp(cashReceivedNum) + ' (Sisa Piutang ' + formatRp(cashShortfall) + ')'"></span>
+                      <span x-show="cashReceivedNum === 0">Catat sebagai Belum Bayar (Piutang)</span>
+                    </button>
+                  </div>
+                </template>
+
                 <template x-if="staffCashExceedsLimit">
                   <p class="py-1 pl-3 text-xs text-[var(--text-body)]" style="border-left: 3px solid var(--status-verify);">
                     Di atas batas tunai Rp 500.000 — otomatis masuk <strong>Menunggu Verifikasi Owner</strong>.
@@ -1155,23 +1181,61 @@
               </div>
             </template>
 
-            <!-- UNPAID -->
+            <!-- UNPAID / PARTIAL DP -->
             <template x-if="payMethod === 'UNPAID'">
-              <p class="py-1.5 pl-3 text-sm text-[var(--text-body)]" style="border-left: 3px solid var(--status-unpaid);">
-                Barang diserahkan ke <strong x-text="activeCustomer.name"></strong> &amp; dicatat sebagai <strong>Belum Bayar (Piutang)</strong>.
-              </p>
+              <div class="space-y-3.5">
+                <p class="py-1 pl-3 text-xs text-[var(--text-body)]" style="border-left: 3px solid var(--status-unpaid);">
+                  Barang diserahkan ke <strong x-text="activeCustomer.name"></strong> &amp; dicatat sebagai <strong>Belum Bayar / Piutang</strong>.
+                </p>
+                <div class="rounded-2xl bg-[var(--canvas-subtle)] p-4">
+                  <label for="dp-amount" class="block text-xs font-medium text-[var(--text-muted)]">Bayar Sebagian / DP Sekarang (opsional, Rp)</label>
+                  <input id="dp-amount" x-model="dpAmountInput" @input="checkoutError = ''" type="text" inputmode="numeric" placeholder="0 (tanpa DP)" class="mt-1 w-full bg-transparent text-2xl font-extrabold tabular-nums text-[var(--text-primary)] focus:outline-none">
+                </div>
+                <div class="flex flex-wrap gap-2">
+                  <button type="button" @click="dpAmountInput = ''; checkoutError = ''" class="min-h-[36px] rounded-full bg-[var(--canvas-subtle)] px-3.5 text-xs font-semibold">Rp 0 (Full Bon)</button>
+                  <button type="button" @click="dpAmountInput = String(Math.round(cartTotal / 2)); checkoutError = ''" class="min-h-[36px] rounded-full bg-[var(--canvas-subtle)] px-3.5 text-xs font-semibold">DP 50%</button>
+                </div>
+                <template x-if="dpAmountNum > 0">
+                  <div class="grid grid-cols-2 gap-2">
+                    <button type="button" @click="dpMethod = 'CASH'" :class="dpMethod === 'CASH' ? 'bg-[#163300] text-white' : 'bg-[var(--canvas-subtle)] text-[var(--text-body)]'" class="min-h-[40px] rounded-full text-xs font-bold">DP Tunai</button>
+                    <button type="button" @click="dpMethod = 'QRIS'" :class="dpMethod === 'QRIS' ? 'bg-[#163300] text-white' : 'bg-[var(--canvas-subtle)] text-[var(--text-body)]'" class="min-h-[40px] rounded-full text-xs font-bold">DP QRIS / Transfer</button>
+                  </div>
+                </template>
+                <div class="flex items-center justify-between border-y border-[var(--border-subtle)] py-3 text-sm">
+                  <span class="text-[var(--text-muted)]">Sisa Piutang</span>
+                  <strong class="text-lg tabular-nums text-[var(--status-unpaid)]" x-text="formatRp(unpaidRemaining)"></strong>
+                </div>
+              </div>
+            </template>
+
+            <!-- PENDING / ANTREAN -->
+            <template x-if="payMethod === 'PENDING'">
+              <div class="space-y-3.5">
+                <p class="py-1.5 pl-3 text-xs text-[var(--text-body)]" style="border-left: 3px solid var(--status-pending);">
+                  Order disimpan ke daftar <strong>Pending / Antrean Kasir</strong> (stok belum terpotong). Cocok untuk order WA yang belum diambil atau kirim keranjang dari rak ke meja kasir.
+                </p>
+                <div class="rounded-2xl bg-[var(--canvas-subtle)] p-4">
+                  <label for="pending-label" class="block text-xs font-medium text-[var(--text-muted)]">Nama / Catatan Antrean (opsional)</label>
+                  <input id="pending-label" x-model="queueLabel" type="text" placeholder="Misal: Ibu Kerudung Biru / Order WA Siang" class="mt-1 w-full bg-transparent text-sm font-semibold text-[var(--text-primary)] focus:outline-none">
+                </div>
+              </div>
             </template>
           </div>
 
-          <!-- Pinned Bottom Footer Step 2 (Always visible without scrolling!) -->
-          <div class="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--canvas-surface)] px-5 py-3.5">
+          <!-- Pinned Bottom Footer Step 2 (Always visible without scrolling + inline error!) -->
+          <div class="shrink-0 space-y-2 border-t border-[var(--border-subtle)] bg-[var(--canvas-surface)] px-5 py-3.5">
+            <template x-if="checkoutError">
+              <p role="alert" class="py-1 pl-3 text-xs font-semibold text-[var(--status-unpaid)]" style="border-left: 3px solid var(--status-unpaid);" x-text="checkoutError"></p>
+            </template>
             <button
               type="button"
               @click="submitCheckout()"
               :disabled="isSubmitting"
               :class="isSubmitting ? 'opacity-50 pointer-events-none' : ''"
               class="min-h-[50px] w-full rounded-full bg-[#9FE870] text-[15px] font-bold text-[#163300] transition hover:bg-[#8FE05E] active:scale-[0.98]">
-              <span x-show="!isSubmitting">Simpan &amp; Buat Nota</span>
+              <span x-show="!isSubmitting && payMethod === 'PENDING'">Simpan ke Pending</span>
+              <span x-show="!isSubmitting && payMethod === 'UNPAID'" x-text="dpAmountNum > 0 ? 'Simpan DP &amp; Piutang' : 'Simpan Belum Bayar'"></span>
+              <span x-show="!isSubmitting && (payMethod === 'CASH' || payMethod === 'QRIS')">Simpan &amp; Buat Nota</span>
               <span x-show="isSubmitting">Menyimpan...</span>
             </button>
           </div>
@@ -1278,6 +1342,45 @@
           <button type="button" @click="installmentMethod = 'QRIS'" :class="installmentMethod === 'QRIS' ? 'bg-[#163300] text-white' : 'bg-[var(--canvas-subtle)]'" class="min-h-[42px] rounded-full text-xs font-bold">QRIS / Transfer</button>
         </div>
         <button type="submit" class="min-h-[48px] w-full rounded-full bg-[#9FE870] text-sm font-bold text-[#163300]">Simpan Pembayaran</button>
+      </form>
+    </dialog>
+
+    <!-- Owner Optional Price & Wholesale Rule Dialog -->
+    <dialog x-ref="priceRuleDialog" closedby="any" aria-labelledby="price-rule-title" class="wise-sheet">
+      <div class="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5">
+        <div class="min-w-0">
+          <h1 id="price-rule-title" class="truncate text-base font-bold">Atur Harga &amp; Grosir</h1>
+          <p class="truncate text-xs text-[var(--text-muted)]" x-text="priceRuleProductName"></p>
+        </div>
+        <button type="button" @click="closeDialog('priceRuleDialog')" class="min-h-[36px] shrink-0 px-2 text-sm text-[var(--text-muted)]">Tutup</button>
+      </div>
+      <form @submit.prevent="savePriceRules()" class="space-y-4 overflow-y-auto p-5">
+        <p class="text-xs text-[var(--text-muted)]">Grosir bersifat <strong>opsional</strong>. Kosongkan kolom grosir jika barang hanya pakai harga normal atau cukup beda harga per satuan (SLOP/DUS).</p>
+        <div class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
+          <template x-for="(u, idx) in priceRuleUnits" :key="u.unit">
+            <div class="space-y-2.5 py-3.5">
+              <div class="text-xs font-bold tracking-wide text-[var(--text-primary)] uppercase" x-text="'Satuan: ' + u.unit + ' (isi ' + u.conversion + ')'"></div>
+              <div>
+                <label :for="'pr-ret-' + idx" class="block text-xs font-medium text-[var(--text-muted)]">Harga Normal (Rp) *</label>
+                <input :id="'pr-ret-' + idx" x-model="u.retail_price" type="text" inputmode="numeric" class="mt-1 min-h-[42px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3.5 text-sm font-bold tabular-nums">
+              </div>
+              <div class="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label :for="'pr-min-' + idx" class="block text-xs font-medium text-[var(--text-muted)]">Min. Beli Grosir (opsional)</label>
+                  <input :id="'pr-min-' + idx" x-model="u.wholesale_min_qty" type="text" inputmode="decimal" placeholder="Kosong = tanpa grosir" class="mt-1 min-h-[42px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3.5 text-xs tabular-nums">
+                </div>
+                <div>
+                  <label :for="'pr-ws-' + idx" class="block text-xs font-medium text-[var(--text-muted)]">Harga Grosir (opsional)</label>
+                  <input :id="'pr-ws-' + idx" x-model="u.wholesale_price" type="text" inputmode="numeric" placeholder="Kosong = tanpa grosir" class="mt-1 min-h-[42px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3.5 text-xs tabular-nums">
+                </div>
+              </div>
+            </div>
+          </template>
+        </div>
+        <template x-if="priceRuleError">
+          <p role="alert" class="text-xs font-semibold text-[var(--status-unpaid)]" x-text="priceRuleError"></p>
+        </template>
+        <button type="submit" class="min-h-[48px] w-full rounded-full bg-[#9FE870] text-sm font-bold text-[#163300]">Simpan Aturan Harga</button>
       </form>
     </dialog>
 
@@ -1469,10 +1572,15 @@
           <label for="qc-wa" class="block text-xs font-medium text-[var(--text-muted)]">Nomor WhatsApp</label>
           <input id="qc-wa" x-model="quickCustomerForm.phone_wa" type="tel" inputmode="numeric" placeholder="62812..." class="mt-1 min-h-[46px] w-full rounded-2xl bg-[var(--canvas-subtle)] px-4 text-sm">
         </div>
-        <div class="grid grid-cols-2 gap-2">
-          <button type="button" @click="quickCustomerForm.default_tier = 'RETAIL'" :class="quickCustomerForm.default_tier === 'RETAIL' ? 'bg-[#163300] text-white' : 'bg-[var(--canvas-subtle)]'" class="min-h-[42px] rounded-full text-xs font-bold">Ecer</button>
-          <button type="button" @click="quickCustomerForm.default_tier = 'WHOLESALE'" :class="quickCustomerForm.default_tier === 'WHOLESALE' ? 'bg-[#163300] text-white' : 'bg-[var(--canvas-subtle)]'" class="min-h-[42px] rounded-full text-xs font-bold">Grosir</button>
-        </div>
+        <template x-if="role === 'OWNER'">
+          <div class="space-y-1.5">
+            <span class="block text-xs font-medium text-[var(--text-muted)]">Status Harga Pelanggan (Khusus Owner)</span>
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button" @click="quickCustomerForm.default_tier = 'RETAIL'" :class="quickCustomerForm.default_tier === 'RETAIL' ? 'bg-[#163300] text-white' : 'bg-[var(--canvas-subtle)]'" class="min-h-[42px] rounded-full text-xs font-bold">Normal (Ikut Min. Beli)</button>
+              <button type="button" @click="quickCustomerForm.default_tier = 'WHOLESALE'" :class="quickCustomerForm.default_tier === 'WHOLESALE' ? 'bg-[#163300] text-white' : 'bg-[var(--canvas-subtle)]'" class="min-h-[42px] rounded-full text-xs font-bold">Langganan Grosir</button>
+            </div>
+          </div>
+        </template>
         <button type="submit" class="min-h-[48px] w-full rounded-full bg-[#9FE870] text-sm font-bold text-[#163300]">Simpan Pelanggan</button>
       </form>
     </dialog>

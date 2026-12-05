@@ -90,9 +90,9 @@ export const DUMMY_PRODUCTS = [
     sales_30d: 1850,
     batches: [],
     units: [
-      { unit: 'SLOP', conversion: 50, barcode: '8990001000011', retail_price: 16500, wholesale_price: 15000 },
-      { unit: 'DUS', conversion: 1000, barcode: '8990001000012', retail_price: 315000, wholesale_price: 285000 },
-      { unit: 'PCS', conversion: 1, barcode: null, retail_price: 400, wholesale_price: 350 },
+      { unit: 'SLOP', conversion: 50, barcode: '8990001000011', retail_price: 16500, wholesale_min_qty: null, wholesale_price: null },
+      { unit: 'DUS', conversion: 1000, barcode: '8990001000012', retail_price: 315000, wholesale_min_qty: null, wholesale_price: null },
+      { unit: 'PCS', conversion: 1, barcode: null, retail_price: 400, wholesale_min_qty: null, wholesale_price: null },
     ],
   },
   {
@@ -107,7 +107,7 @@ export const DUMMY_PRODUCTS = [
     track_expiry: false,
     sales_30d: 42,
     batches: [],
-    units: [{ unit: 'PAK', conversion: 1, barcode: '8990001000021', retail_price: 42000, wholesale_price: 39000 }],
+    units: [{ unit: 'PAK', conversion: 1, barcode: '8990001000021', retail_price: 42000, wholesale_min_qty: null, wholesale_price: null }],
   },
   {
     id: 3,
@@ -122,8 +122,8 @@ export const DUMMY_PRODUCTS = [
     sales_30d: 145,
     batches: [],
     units: [
-      { unit: 'PAK', conversion: 1, barcode: '8990001000031', retail_price: 7500, wholesale_price: 6800 },
-      { unit: 'BAL', conversion: 20, barcode: null, retail_price: 140000, wholesale_price: 130000 },
+      { unit: 'PAK', conversion: 1, barcode: '8990001000031', retail_price: 7500, wholesale_min_qty: 10, wholesale_price: 6800 },
+      { unit: 'BAL', conversion: 20, barcode: null, retail_price: 135000, wholesale_min_qty: null, wholesale_price: null },
     ],
   },
   {
@@ -142,9 +142,9 @@ export const DUMMY_PRODUCTS = [
       { code: 'KP-2605', expiry_date: addDaysIso(95), remaining_qty: 100 },
     ],
     units: [
-      { unit: 'RENTENG', conversion: 10, barcode: '8990001000041', retail_price: 14500, wholesale_price: 13500 },
-      { unit: 'DUS', conversion: 120, barcode: '8990001000042', retail_price: 168000, wholesale_price: 158000 },
-      { unit: 'PCS', conversion: 1, barcode: null, retail_price: 1500, wholesale_price: 1400 },
+      { unit: 'RENTENG', conversion: 10, barcode: '8990001000041', retail_price: 14500, wholesale_min_qty: 5, wholesale_price: 13500 },
+      { unit: 'DUS', conversion: 120, barcode: '8990001000042', retail_price: 158000, wholesale_min_qty: null, wholesale_price: null },
+      { unit: 'PCS', conversion: 1, barcode: null, retail_price: 1500, wholesale_min_qty: null, wholesale_price: null },
     ],
   },
   {
@@ -160,8 +160,8 @@ export const DUMMY_PRODUCTS = [
     sales_30d: 112,
     batches: [{ code: 'GL-2602', expiry_date: addDaysIso(150), remaining_qty: 85.5 }],
     units: [
-      { unit: 'KG', conversion: 1, barcode: null, retail_price: 17500, wholesale_price: 16500 },
-      { unit: 'SAK', conversion: 50, barcode: null, retail_price: 840000, wholesale_price: 810000 },
+      { unit: 'KG', conversion: 1, barcode: null, retail_price: 17500, wholesale_min_qty: 5, wholesale_price: 16500 },
+      { unit: 'SAK', conversion: 50, barcode: null, retail_price: 810000, wholesale_min_qty: null, wholesale_price: null },
     ],
   },
   {
@@ -179,7 +179,7 @@ export const DUMMY_PRODUCTS = [
       { code: 'NG-EX1', expiry_date: addDaysIso(4), remaining_qty: 4 },
       { code: 'NG-EX2', expiry_date: addDaysIso(45), remaining_qty: 5 },
     ],
-    units: [{ unit: 'PAK', conversion: 1, barcode: '8990001000061', retail_price: 33000, wholesale_price: 30500 }],
+    units: [{ unit: 'PAK', conversion: 1, barcode: '8990001000061', retail_price: 33000, wholesale_min_qty: 5, wholesale_price: 30500 }],
   },
   {
     id: 7,
@@ -196,7 +196,7 @@ export const DUMMY_PRODUCTS = [
       { code: 'SS-OLD', expiry_date: addDaysIso(-3), remaining_qty: 2 },
       { code: 'SS-NEW', expiry_date: addDaysIso(24), remaining_qty: 4 },
     ],
-    units: [{ unit: 'PAK', conversion: 1, barcode: '8990001000071', retail_price: 53000, wholesale_price: 49500 }],
+    units: [{ unit: 'PAK', conversion: 1, barcode: '8990001000071', retail_price: 53000, wholesale_min_qty: null, wholesale_price: null }],
   },
   {
     id: 8,
@@ -211,8 +211,8 @@ export const DUMMY_PRODUCTS = [
     sales_30d: 210,
     batches: [],
     units: [
-      { unit: 'BUNGKUS', conversion: 1, barcode: '8990001000081', retail_price: 31000, wholesale_price: 29500 },
-      { unit: 'SLOP', conversion: 10, barcode: '8990001000082', retail_price: 298000, wholesale_price: 289000 },
+      { unit: 'BUNGKUS', conversion: 1, barcode: '8990001000081', retail_price: 31000, wholesale_min_qty: null, wholesale_price: null },
+      { unit: 'SLOP', conversion: 10, barcode: '8990001000082', retail_price: 298000, wholesale_min_qty: null, wholesale_price: null },
     ],
   },
   {
@@ -228,8 +228,8 @@ export const DUMMY_PRODUCTS = [
     sales_30d: 95,
     batches: [],
     units: [
-      { unit: 'BUNGKUS', conversion: 1, barcode: '8990001000091', retail_price: 17000, wholesale_price: 16000 },
-      { unit: 'SLOP', conversion: 10, barcode: null, retail_price: 162000, wholesale_price: 156000 },
+      { unit: 'BUNGKUS', conversion: 1, barcode: '8990001000091', retail_price: 17000, wholesale_min_qty: null, wholesale_price: null },
+      { unit: 'SLOP', conversion: 10, barcode: null, retail_price: 162000, wholesale_min_qty: null, wholesale_price: null },
     ],
   },
   {
@@ -245,8 +245,8 @@ export const DUMMY_PRODUCTS = [
     sales_30d: 88,
     batches: [],
     units: [
-      { unit: 'SLOP', conversion: 1, barcode: '8990001000101', retail_price: 12000, wholesale_price: 10800 },
-      { unit: 'DUS', conversion: 40, barcode: '8990001000102', retail_price: 450000, wholesale_price: 420000 },
+      { unit: 'SLOP', conversion: 1, barcode: '8990001000101', retail_price: 12000, wholesale_min_qty: null, wholesale_price: null },
+      { unit: 'DUS', conversion: 40, barcode: '8990001000102', retail_price: 450000, wholesale_min_qty: null, wholesale_price: null },
     ],
   },
   {
@@ -262,8 +262,8 @@ export const DUMMY_PRODUCTS = [
     sales_30d: 72,
     batches: [],
     units: [
-      { unit: 'PAK', conversion: 1, barcode: null, retail_price: 9000, wholesale_price: 8000 },
-      { unit: 'IKAT', conversion: 5, barcode: null, retail_price: 42500, wholesale_price: 38500 },
+      { unit: 'PAK', conversion: 1, barcode: null, retail_price: 9000, wholesale_min_qty: 5, wholesale_price: 8000 },
+      { unit: 'IKAT', conversion: 5, barcode: null, retail_price: 40000, wholesale_min_qty: null, wholesale_price: null },
     ],
   },
   {
@@ -278,7 +278,7 @@ export const DUMMY_PRODUCTS = [
     track_expiry: true,
     sales_30d: 34,
     batches: [{ code: 'MG-2603', expiry_date: addDaysIso(22), remaining_qty: 19 }],
-    units: [{ unit: 'PCS', conversion: 1, barcode: '8990001000121', retail_price: 10000, wholesale_price: 9200 }],
+    units: [{ unit: 'PCS', conversion: 1, barcode: '8990001000121', retail_price: 10000, wholesale_min_qty: null, wholesale_price: null }],
   },
   {
     id: 13,
@@ -292,7 +292,7 @@ export const DUMMY_PRODUCTS = [
     track_expiry: true,
     sales_30d: 0,
     batches: [{ code: 'TH-2601', expiry_date: addDaysIso(120), remaining_qty: 38 }],
-    units: [{ unit: 'BOX', conversion: 1, barcode: '8990001000131', retail_price: 8500, wholesale_price: 7800 }],
+    units: [{ unit: 'BOX', conversion: 1, barcode: '8990001000131', retail_price: 8500, wholesale_min_qty: null, wholesale_price: null }],
   },
   {
     id: 14,
@@ -307,8 +307,8 @@ export const DUMMY_PRODUCTS = [
     sales_30d: 0,
     batches: [],
     units: [
-      { unit: 'ROL', conversion: 1, barcode: '8990001000141', retail_price: 12500, wholesale_price: 11200 },
-      { unit: 'SLOP', conversion: 6, barcode: null, retail_price: 70000, wholesale_price: 65000 },
+      { unit: 'ROL', conversion: 1, barcode: '8990001000141', retail_price: 12500, wholesale_min_qty: null, wholesale_price: null },
+      { unit: 'SLOP', conversion: 6, barcode: null, retail_price: 70000, wholesale_min_qty: null, wholesale_price: null },
     ],
   },
   {
@@ -324,8 +324,8 @@ export const DUMMY_PRODUCTS = [
     sales_30d: 0,
     batches: [],
     units: [
-      { unit: 'PAK', conversion: 1, barcode: '8990001000151', retail_price: 12000, wholesale_price: 10800 },
-      { unit: 'LUSIN', conversion: 12, barcode: null, retail_price: 132000, wholesale_price: 124000 },
+      { unit: 'PAK', conversion: 1, barcode: '8990001000151', retail_price: 12000, wholesale_min_qty: null, wholesale_price: null },
+      { unit: 'LUSIN', conversion: 12, barcode: null, retail_price: 132000, wholesale_min_qty: null, wholesale_price: null },
     ],
   },
 ];
@@ -339,7 +339,7 @@ export const DUMMY_INITIAL_ORDERS = [
     queue_label: 'Ibu Kerudung Biru',
     status: 'PENDING',
     channel: 'POS',
-    price_tier: 'RETAIL',
+    price_tier: 'AUTO',
     payment_method: null,
     grand_total: 150000,
     paid_total: 0,
@@ -364,9 +364,9 @@ export const DUMMY_INITIAL_ORDERS = [
     queue_label: 'Order WA Pagi',
     status: 'WAITING_APPROVAL',
     channel: 'WHATSAPP',
-    price_tier: 'WHOLESALE',
+    price_tier: 'AUTO',
     payment_method: 'QRIS',
-    grand_total: 285000,
+    grand_total: 315000,
     paid_total: 0,
     total_hpp: 260000,
     created_by: 'Karyawan 1',
@@ -375,7 +375,7 @@ export const DUMMY_INITIAL_ORDERS = [
     voided_by: '',
     voided_at: null,
     items: [
-      { product_id: 1, sku: 'CUP-120ML', name: 'Cup Puding 120ml Kotak', unit: 'DUS', qty: 1, unit_price: 285000, unit_hpp: 260000, line_total: 285000 },
+      { product_id: 1, sku: 'CUP-120ML', name: 'Cup Puding 120ml Kotak', unit: 'DUS', qty: 1, unit_price: 315000, unit_hpp: 260000, line_total: 315000 },
     ],
   },
   {
@@ -386,9 +386,9 @@ export const DUMMY_INITIAL_ORDERS = [
     queue_label: '',
     status: 'UNPAID',
     channel: 'POS',
-    price_tier: 'WHOLESALE',
+    price_tier: 'AUTO',
     payment_method: 'CASH',
-    grand_total: 316000,
+    grand_total: 325000,
     paid_total: 100000,
     total_hpp: 298000,
     created_by: 'Owner',
@@ -397,7 +397,7 @@ export const DUMMY_INITIAL_ORDERS = [
     voided_by: '',
     voided_at: null,
     items: [
-      { product_id: 8, sku: 'ROKOK-A', name: 'Rokok Filter Mild 16', unit: 'SLOP', qty: 1, unit_price: 289000, unit_hpp: 275000, line_total: 289000 },
+      { product_id: 8, sku: 'ROKOK-A', name: 'Rokok Filter Mild 16', unit: 'SLOP', qty: 1, unit_price: 298000, unit_hpp: 275000, line_total: 298000 },
       { product_id: 4, sku: 'KOPI-SACHET', name: 'Kopi Sachet Susu Renteng', unit: 'RENTENG', qty: 2, unit_price: 13500, unit_hpp: 11500, line_total: 27000 },
     ],
   },
@@ -409,10 +409,10 @@ export const DUMMY_INITIAL_ORDERS = [
     queue_label: '',
     status: 'PAID',
     channel: 'POS',
-    price_tier: 'WHOLESALE',
+    price_tier: 'AUTO',
     payment_method: 'CASH',
-    grand_total: 420000,
-    paid_total: 420000,
+    grand_total: 450000,
+    paid_total: 450000,
     total_hpp: 368000,
     created_by: 'Karyawan 1',
     ordered_at: minutesAgoIso(95),
@@ -420,7 +420,7 @@ export const DUMMY_INITIAL_ORDERS = [
     voided_by: '',
     voided_at: null,
     items: [
-      { product_id: 10, sku: 'GELAS-220ML', name: 'Gelas Plastik 220ml Bening', unit: 'DUS', qty: 1, unit_price: 420000, unit_hpp: 368000, line_total: 420000 },
+      { product_id: 10, sku: 'GELAS-220ML', name: 'Gelas Plastik 220ml Bening', unit: 'DUS', qty: 1, unit_price: 450000, unit_hpp: 368000, line_total: 450000 },
     ],
   },
   {
@@ -431,7 +431,7 @@ export const DUMMY_INITIAL_ORDERS = [
     queue_label: '',
     status: 'VOIDED',
     channel: 'POS',
-    price_tier: 'RETAIL',
+    price_tier: 'AUTO',
     payment_method: 'CASH',
     grand_total: 66000,
     paid_total: 0,
@@ -452,7 +452,7 @@ export const DUMMY_INITIAL_SHIFT = {
   status: 'OPEN',
   pic_name: 'Karyawan 1',
   opening_cash: 200000,
-  expected_cash: 695000, // 200k modal + 420k paid cash + 100k DP piutang - 25k cash out
+  expected_cash: 725000, // 200k modal + 450k paid cash + 100k DP piutang - 25k cash out
   actual_cash: null,
   variance: null,
   opened_at: minutesAgoIso(180),
