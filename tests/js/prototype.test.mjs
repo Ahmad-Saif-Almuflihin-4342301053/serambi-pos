@@ -9,8 +9,21 @@ import {
   generateDynamicQris,
   extractQrisMeta,
 } from '../../web/static/js/qrisEmvco.js';
-import { DUMMY_PRODUCTS, DUMMY_STORE, DUMMY_CUSTOMERS } from '../../web/static/js/mockData.js';
-import { resolveUnitPrice } from '../../web/static/js/app.js';
+import {
+  DUMMY_PRODUCTS,
+  DUMMY_STORE,
+  DUMMY_CUSTOMERS,
+  DUMMY_INITIAL_ORDERS,
+  DUMMY_SHIFT_HISTORY,
+} from '../../web/static/js/mockData.js';
+import {
+  resolveUnitPrice,
+  orderDisplayTitle,
+  orderDisplaySubtitle,
+  filterOrdersByPeriod,
+  buildProductSalesReport,
+  buildSalesCsv,
+} from '../../web/static/js/app.js';
 
 test('quickTypeParser handles leading qty + unit + query', () => {
   const res = parseQuickType('2 dus cup');
@@ -187,4 +200,38 @@ test('matchCatalog matches handwritten marker-code aliases like segitiga and boy
 
   const boyo = matchCatalog(DUMMY_PRODUCTS, 'boyo 1kg');
   assert.equal(boyo[0].product.sku, 'PLK-BOYO-1KG');
+});
+
+test('orderDisplayTitle shows named customer first and queue_label for Pembeli Umum', () => {
+  const b2bOrder = { customer_name: 'Dapur Melati', queue_label: 'Order WA Pagi' };
+  assert.equal(orderDisplayTitle(b2bOrder), 'Dapur Melati');
+  assert.equal(orderDisplaySubtitle(b2bOrder), 'Order WA Pagi');
+
+  const umumNamedQueue = { customer_name: 'Pembeli Umum', queue_label: 'Ibu Kerudung Biru' };
+  assert.equal(orderDisplayTitle(umumNamedQueue), 'Ibu Kerudung Biru');
+  assert.equal(orderDisplaySubtitle(umumNamedQueue), 'Pembeli Umum');
+});
+
+test('30-day dummy dataset aggregates consistently across today, 7d, and 30d + CSV export', () => {
+  assert.ok(DUMMY_PRODUCTS.length >= 25, 'Expected >= 25 products for pagination demo');
+  assert.ok(DUMMY_INITIAL_ORDERS.length >= 25, 'Expected 1 month of dummy orders');
+  assert.ok(DUMMY_SHIFT_HISTORY.length >= 4, 'Expected multi-day shift history');
+
+  const todayOrders = filterOrdersByPeriod(DUMMY_INITIAL_ORDERS, 'today');
+  const weekOrders = filterOrdersByPeriod(DUMMY_INITIAL_ORDERS, '7d');
+  const monthOrders = filterOrdersByPeriod(DUMMY_INITIAL_ORDERS, '30d');
+
+  assert.ok(todayOrders.length < weekOrders.length);
+  assert.ok(weekOrders.length < monthOrders.length);
+
+  const monthReport = buildProductSalesReport(DUMMY_PRODUCTS, DUMMY_INITIAL_ORDERS, '30d');
+  const soldItems = monthReport.filter((r) => r.qty_sold > 0);
+  const unsoldItems = monthReport.filter((r) => r.qty_sold === 0);
+  assert.ok(soldItems.length >= 20, `Expected >= 20 sold items in 30d, got ${soldItems.length}`);
+  assert.ok(unsoldItems.length >= 2, 'Expected at least 2 dead-stock/slow items');
+
+  const csv = buildSalesCsv(monthReport, 'Bulan Ini');
+  assert.ok(csv.startsWith('\uFEFFPeriode,Kode SKU,Nama Barang'));
+  assert.ok(csv.includes('Tepung Terigu Segitiga 1kg'));
+  assert.ok(csv.includes('segitiga, sgt, terigu'));
 });

@@ -205,13 +205,16 @@ function scoreProduct(product, queryLower, unitHint) {
 export function matchCatalog(products, rawInput, limit = 8) {
   const clean = String(rawInput ?? '').trim();
   if (!clean) {
-    return products.slice(0, limit).map((product) => ({
-      product,
-      selectedUnit: product.units[0],
-      qty: 1,
-      unitMatched: false,
-      score: 10,
-    }));
+    return products
+      .filter((p) => p.is_active !== false)
+      .slice(0, limit)
+      .map((product) => ({
+        product,
+        selectedUnit: product.units[0],
+        qty: 1,
+        unitMatched: false,
+        score: 10,
+      }));
   }
 
   const parsed = parseQuickType(clean);

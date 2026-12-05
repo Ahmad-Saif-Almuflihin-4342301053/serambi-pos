@@ -5,7 +5,6 @@ import {
   DUMMY_INITIAL_ORDERS,
   DUMMY_INITIAL_SHIFT,
   DUMMY_SHIFT_HISTORY,
-  DUMMY_PRIOR_6D_TREND,
 } from './mockData.js';
 import { matchCatalog } from './quickTypeParser.js';
 import {
@@ -15,7 +14,7 @@ import {
   renderQrToCanvas,
 } from './qrisEmvco.js';
 
-const STORAGE_KEY = 'serambi_proto_state_v3';
+const STORAGE_KEY = 'serambi_proto_state_v4';
 const SCHEME_KEY = 'serambi_color_scheme';
 
 function clone(obj) {
@@ -31,12 +30,19 @@ function parseRupiahInput(val) {
   return digits ? Math.max(0, parseInt(digits, 10)) : 0;
 }
 
+export function isSameLocalDay(dateA, dateB = new Date()) {
+  const a = dateA instanceof Date ? dateA : new Date(dateA);
+  const b = dateB instanceof Date ? dateB : new Date(dateB);
+  if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime())) return false;
+  return (
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  );
+}
+
 /**
  * Pure server-mirrored pricing rule (anti-bocor: STAFF cannot override price or toggle wholesale).
- * Wholesale discount is completely optional per unit:
- * - If wholesale_price is empty/null -> always use retail_price (supports single-price or multi-unit DUS/SLOP only).
- * - If wholesale_min_qty > 0 and qty >= wholesale_min_qty -> automatic wholesale price.
- * - Else if customer is Owner-marked WHOLESALE and wholesale_price > 0 -> automatic wholesale price.
  */
 export function resolveUnitPrice(unitObj, qty = 1, customer = null) {
   if (!unitObj) return { price: 0, isWholesale: false, reason: '' };
@@ -63,6 +69,122 @@ export function resolveUnitPrice(unitObj, qty = 1, customer = null) {
   }
 
   return { price: basePrice, isWholesale: false, reason: '' };
+}
+
+/**
+ * Display named customer (e.g. Dapur Melati) as primary title;
+ * use queue_label (e.g. Ibu Kerudung Biru) as primary only for Pembeli Umum.
+ */
+export function orderDisplayTitle(ord) {
+  if (!ord) return '';
+  if (ord.customer_name && ord.customer_name !== 'Pembeli Umum') {
+    return ord.customer_name;
+  }
+  return ord.queue_label || ord.customer_name || 'Pembeli Umum';
+}
+
+export function orderDisplaySubtitle(ord) {
+  if (!ord) return '';
+  if (ord.customer_name && ord.customer_name !== 'Pembeli Umum') {
+    return ord.queue_label || '';
+  }
+  return ord.queue_label ? 'Pembeli Umum' : '';
+}
+
+export function filterOrdersByPeriod(orders, period = 'today', refDate = new Date()) {
+  const daysBack = period === '30d' ? 29 : period === '7d' ? 6 : 0;
+  const start = new Date(refDate);
+  start.setDate(start.getDate() - daysBack);
+  start.setHours(0, 0, 0, 0);
+  const startMs = start.getTime();
+  return orders.filter((o) => {
+    const t = new Date(o.ordered_at).getTime();
+    return Number.isFinite(t) && t >= startMs;
+  });
+}
+
+export function buildProductSalesReport(products, orders, period = '30d', refDate = new Date()) {
+  const periodOrders = filterOrdersByPeriod(orders, period, refDate).filter(
+    (o) => o.status === 'PAID' || o.status === 'UNPAID'
+  );
+  const agg = new Map();
+
+  for (const ord of periodOrders) {
+    for (const it of ord.items || []) {
+      const conv = Number(it.conversion || 1);
+      const baseQty = roundQty(Number(it.qty || 0) * conv);
+      const revenue = Math.round(Number(it.line_total || 0));
+      const hpp = Math.round(Number(it.qty || 0) * Number(it.unit_hpp || 0));
+      const prev = agg.get(it.product_id) || {
+        qty_sold: 0,
+        revenue: 0,
+        profit: 0,
+        order_count: 0,
+      };
+      agg.set(it.product_id, {
+        qty_sold: roundQty(prev.qty_sold + baseQty),
+        revenue: prev.revenue + revenue,
+        profit: prev.profit + (revenue - hpp),
+        order_count: prev.order_count + 1,
+      });
+    }
+  }
+
+  return products.map((p) => {
+    const m = agg.get(p.id) || { qty_sold: 0, revenue: 0, profit: 0, order_count: 0 };
+    return {
+      ...p,
+      qty_sold: m.qty_sold,
+      revenue: m.revenue,
+      profit: m.profit,
+      order_count: m.order_count,
+      capital_tied: Math.round(Number(p.stock || 0) * Number(p.cost_price || 0)),
+    };
+  });
+}
+
+function csvCell(v) {
+  const str = String(v ?? '');
+  return /[",\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+}
+
+export function buildSalesCsv(reportRows, periodLabel = 'Bulan Ini') {
+  const header = [
+    'Periode',
+    'Kode SKU',
+    'Nama Barang',
+    'Kode Spidol / Alias',
+    'Lokasi Rak',
+    'Status',
+    'Satuan Dasar',
+    'Qty Terjual',
+    'Omzet (Rp)',
+    'Estimasi Profit (Rp)',
+    'Sisa Stok',
+    'HPP Modal (Rp)',
+  ];
+  const lines = [header.map(csvCell).join(',')];
+  for (const r of reportRows) {
+    lines.push(
+      [
+        periodLabel,
+        r.sku,
+        r.name,
+        r.alias || '-',
+        r.rack,
+        r.is_active === false ? 'Diarsipkan' : 'Aktif',
+        r.base_unit,
+        r.qty_sold,
+        r.revenue,
+        r.profit,
+        r.stock,
+        r.cost_price,
+      ]
+        .map(csvCell)
+        .join(',')
+    );
+  }
+  return '\uFEFF' + lines.join('\r\n');
 }
 
 export function formatRp(n) {
@@ -204,13 +326,14 @@ function attachDialogFallbacks() {
 export function createPosApp() {
   return {
     store: DUMMY_STORE,
-    role: 'STAFF', // 'STAFF' | 'OWNER'
+    role: 'STAFF',
     activeTab: 'beranda', // 'beranda' | 'transaksi' | 'laci' | 'barang' | 'laporan'
-    orderFilter: 'PENDING', // 'PENDING' | 'OPEN_BILL' | 'PAID' | 'VOIDED'
+    orderFilter: 'PENDING',
     rackFilter: 'ALL',
+    showArchivedProducts: false,
     colorSchemePref: 'light dark',
     resolvedDark: false,
-    txStep: 1, // 1 = Pilih Barang, 2 = Pilih Pembayaran
+    txStep: 1,
 
     products: [],
     customers: [],
@@ -235,7 +358,7 @@ export function createPosApp() {
     liveMessage: '',
 
     // Payment & Receipt sheets
-    payMethod: 'CASH', // 'CASH' | 'QRIS' | 'UNPAID' | 'PENDING'
+    payMethod: 'CASH',
     cashReceivedInput: '',
     dpAmountInput: '',
     dpMethod: 'CASH',
@@ -244,7 +367,7 @@ export function createPosApp() {
     qrisMeta: { merchantName: DUMMY_STORE.name, nmid: '' },
     activeReceiptOrder: null,
 
-    // Detail modals (Tap any transaction or past shift!)
+    // Detail modals
     activeOrderDetail: null,
     activeShiftDetail: null,
 
@@ -259,7 +382,7 @@ export function createPosApp() {
     installmentMethod: 'CASH',
     installmentError: '',
 
-    // Owner: Add New Product modal (no mandatory photo, supports marker alias & optional wholesale/2nd unit)
+    // Owner: Add New Product modal
     addProductForm: {
       name: '',
       alias: '',
@@ -277,18 +400,25 @@ export function createPosApp() {
       error: '',
     },
 
-    // Owner: Price & Wholesale Rule Editor
-    priceRuleProductId: null,
-    priceRuleProductName: '',
-    priceRuleAlias: '',
-    priceRuleUnits: [],
-    priceRuleError: '',
+    // Owner: Complete Edit Product modal (replaces Atur Harga)
+    editProductForm: {
+      id: null,
+      sku: '',
+      name: '',
+      alias: '',
+      rack: '',
+      cost_price: '',
+      min_stock: '',
+      is_active: true,
+      units: [],
+      error: '',
+    },
 
     // Owner: Stock-in modal
     stockInForm: { product_id: '', qty: '', unit_cost: '', expiry_date: '', error: '' },
 
-    // Shift modals (clean 3-step Laci Kas flow!)
-    openShiftForm: { pic_name: 'Karyawan 1', opening_cash: '200000' },
+    // Shift modals
+    openShiftForm: { pic_name: 'Karyawan 1', opening_cash: '200000', error: '' },
     closeShiftForm: { actual_cash: '', error: '' },
     movementForm: {
       amount: '',
@@ -300,9 +430,12 @@ export function createPosApp() {
       error: '',
     },
 
-    // Reports & Settings
-    selectedChartDayIndex: 6, // 0..6 (6 = Hari Ini)
-    activeReportKey: 'receivables',
+    // Reports (period switcher + search + pagination + CSV)
+    reportPeriod: '30d', // 'today' | '7d' | '30d'
+    selectedChartDayIndex: 6,
+    activeReportKey: 'fast',
+    reportSearchQuery: '',
+    reportVisibleLimit: 20,
     qrisSettingsInput: '',
     qrisSettingsError: '',
     quickCustomerForm: { name: '', phone_wa: '', default_tier: 'RETAIL' },
@@ -390,6 +523,7 @@ export function createPosApp() {
       this.activeTab = 'beranda';
       this.orderFilter = 'PENDING';
       this.rackFilter = 'ALL';
+      this.showArchivedProducts = false;
       this.selectedCustomerId = 1;
       this.queueLabel = '';
       this.cart = [];
@@ -397,6 +531,7 @@ export function createPosApp() {
       this.txStep = 1;
       this.searchQuery = '';
       this.stockSearchQuery = '';
+      this.reportPeriod = '30d';
       this.selectedChartDayIndex = 6;
       this.products = clone(DUMMY_PRODUCTS);
       this.customers = clone(DUMMY_CUSTOMERS);
@@ -406,10 +541,10 @@ export function createPosApp() {
       this.lastClosedSummary = null;
       this.customStaticQris = '';
       this.saveState();
-      if (notify) this.pushToast('Data simulasi di-reset ke kondisi awal.');
+      if (notify) this.pushToast('Data simulasi 1 bulan di-reset ke kondisi awal.');
     },
 
-    // --- Color scheme (Modern Web Guidance dark-mode-toggle) ---
+    // --- Color scheme ---
     syncColorScheme() {
       let stored = null;
       try {
@@ -448,7 +583,7 @@ export function createPosApp() {
       this.saveState();
       this.pushToast(
         nextRole === 'OWNER'
-          ? 'Mode Owner/Adik aktif: Laporan, Histori Laci & HPP terbuka.'
+          ? 'Mode Owner/Adik aktif: Laporan 1 Bulan, Edit Barang & Histori Laci terbuka.'
           : 'Mode Karyawan aktif: HPP & Perkiraan Laci disembunyikan.'
       );
     },
@@ -601,9 +736,18 @@ export function createPosApp() {
       return this.role === 'STAFF' && this.cartTotal > this.store.cashApprovalLimit;
     },
 
+    get shiftLockedForStaffToday() {
+      return (
+        this.role === 'STAFF' &&
+        this.shift?.status === 'CLOSED' &&
+        isSameLocalDay(this.shift.closed_at, new Date())
+      );
+    },
+
     get filteredProducts() {
       const q = this.stockSearchQuery.trim().toLowerCase();
       return this.products.filter((p) => {
+        if (!this.showArchivedProducts && p.is_active === false) return false;
         const rackOk = this.rackFilter === 'ALL' || p.rack === this.rackFilter;
         if (!rackOk) return false;
         if (!q) return true;
@@ -616,8 +760,12 @@ export function createPosApp() {
       });
     },
 
+    get archivedCount() {
+      return this.products.filter((p) => p.is_active === false).length;
+    },
+
     get rackList() {
-      const set = new Set(this.products.map((p) => p.rack).filter(Boolean));
+      const set = new Set(this.products.filter((p) => p.is_active !== false).map((p) => p.rack).filter(Boolean));
       return ['ALL', ...Array.from(set)];
     },
 
@@ -641,34 +789,50 @@ export function createPosApp() {
       return c;
     },
 
+    get reportPeriodLabel() {
+      return this.reportPeriod === 'today'
+        ? 'Hari Ini'
+        : this.reportPeriod === '7d'
+        ? '7 Hari Terakhir'
+        : 'Bulan Ini (30 Hari)';
+    },
+
     get ownerDashboard() {
-      const paid = this.orders.filter((o) => o.status === 'PAID');
-      const unpaid = this.orders.filter((o) => o.status === 'UNPAID');
+      // Today KPIs for Beranda Hero Card
+      const todayOrders = filterOrdersByPeriod(this.orders, 'today');
+      const todayPaid = todayOrders.filter((o) => o.status === 'PAID');
+      const todayRevenuePaid = todayPaid.reduce((s, o) => s + o.grand_total, 0);
+      const todayHppPaid = todayPaid.reduce((s, o) => s + (o.total_hpp || 0), 0);
+
+      // Live active queues/alerts across the store
       const pending = this.orders.filter((o) => o.status === 'PENDING');
       const waiting = this.orders.filter((o) => o.status === 'WAITING_APPROVAL');
-      const voided = this.orders.filter((o) => o.status === 'VOIDED');
-
-      const revenuePaid = paid.reduce((s, o) => s + o.grand_total, 0);
-      const hppPaid = paid.reduce((s, o) => s + (o.total_hpp || 0), 0);
+      const unpaid = this.orders.filter((o) => o.status === 'UNPAID');
       const receivableTotal = unpaid.reduce((s, o) => s + (o.grand_total - o.paid_total), 0);
-      const pendingTotal = pending.reduce((s, o) => s + o.grand_total, 0);
-      const voidTotal = voided.reduce((s, o) => s + o.grand_total, 0);
 
-      const fastList = [...this.products]
-        .filter((p) => p.sales_30d > 0)
-        .sort((a, b) => b.sales_30d - a.sales_30d);
+      // Period-filtered metrics for Kamar Laporan
+      const periodOrders = filterOrdersByPeriod(this.orders, this.reportPeriod);
+      const periodPaid = periodOrders.filter((o) => o.status === 'PAID');
+      const periodRevenue = periodPaid.reduce((s, o) => s + o.grand_total, 0);
+      const periodProfit = periodRevenue - periodPaid.reduce((s, o) => s + (o.total_hpp || 0), 0);
+      const periodVoided = periodOrders.filter((o) => o.status === 'VOIDED');
+      const periodVoidTotal = periodVoided.reduce((s, o) => s + o.grand_total, 0);
 
-      const slowList = [...this.products]
-        .filter((p) => p.stock > 0 && p.sales_30d === 0)
-        .map((p) => ({ ...p, capital_tied: Math.round(p.stock * p.cost_price) }))
+      const salesMatrix = buildProductSalesReport(this.products, this.orders, this.reportPeriod);
+      const fastList = salesMatrix
+        .filter((p) => p.qty_sold > 0)
+        .sort((a, b) => b.revenue - a.revenue || b.qty_sold - a.qty_sold);
+      const slowList = salesMatrix
+        .filter((p) => p.is_active !== false && p.stock > 0 && p.qty_sold === 0)
         .sort((a, b) => b.capital_tied - a.capital_tied);
 
       const lowStockList = [...this.products]
-        .filter((p) => p.stock <= p.min_stock)
+        .filter((p) => p.is_active !== false && p.stock <= p.min_stock)
         .sort((a, b) => a.stock - b.stock);
 
       const expiringList = [];
       for (const p of this.products) {
+        if (p.is_active === false) continue;
         for (const b of p.batches || []) {
           if (b.remaining_qty <= 0) continue;
           const d = daysUntil(b.expiry_date);
@@ -690,15 +854,19 @@ export function createPosApp() {
       expiringList.sort((a, b) => a.days_left - b.days_left);
 
       return {
-        revenuePaid,
-        grossProfit: revenuePaid - hppPaid,
+        revenuePaid: todayRevenuePaid,
+        grossProfit: todayRevenuePaid - todayHppPaid,
+        periodOrderCount: periodPaid.length,
+        periodRevenue,
+        periodProfit,
         pending,
-        pendingTotal,
+        pendingTotal: pending.reduce((s, o) => s + o.grand_total, 0),
         waiting,
         unpaid,
         receivableTotal,
-        voided,
-        voidTotal,
+        voided: periodVoided,
+        voidTotal: periodVoidTotal,
+        salesMatrix,
         fastList,
         slowList,
         slowCapitalTotal: slowList.reduce((s, p) => s + p.capital_tied, 0),
@@ -708,35 +876,55 @@ export function createPosApp() {
       };
     },
 
-    // --- 7-Day Mobile Bar Chart (0 KB chart library!) ---
+    get reportDrilldownFiltered() {
+      const q = this.reportSearchQuery.trim().toLowerCase();
+      const source =
+        this.activeReportKey === 'slow'
+          ? this.ownerDashboard.slowList
+          : this.ownerDashboard.fastList;
+      if (!q) return source;
+      return source.filter(
+        (p) =>
+          p.name.toLowerCase().includes(q) ||
+          p.sku.toLowerCase().includes(q) ||
+          (p.alias || '').toLowerCase().includes(q) ||
+          (p.rack || '').toLowerCase().includes(q)
+      );
+    },
+
+    // --- 7-Day Mobile Bar Chart (Aggregated LIVE from actual orders!) ---
     get weeklyChartData() {
       const today = new Date();
       const shortDays = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
-      const points = DUMMY_PRIOR_6D_TREND.map((item) => {
-        const d = new Date(today);
-        d.setDate(today.getDate() - item.daysAgo);
-        return {
-          dayLabel: shortDays[d.getDay()],
-          dateLabel: d.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'short' }),
-          revenue: item.revenue,
-          profit: item.profit,
-          isToday: false,
-        };
-      });
+      const points = [];
 
-      points.push({
-        dayLabel: 'Hari ini',
-        dateLabel: 'Hari ini (Live)',
-        revenue: this.ownerDashboard.revenuePaid,
-        profit: this.ownerDashboard.grossProfit,
-        isToday: true,
-      });
+      for (let daysAgo = 6; daysAgo >= 0; daysAgo -= 1) {
+        const d = new Date(today);
+        d.setDate(today.getDate() - daysAgo);
+        const dayOrders = this.orders.filter(
+          (o) => o.status === 'PAID' && isSameLocalDay(o.ordered_at, d)
+        );
+        const revenue = dayOrders.reduce((s, o) => s + o.grand_total, 0);
+        const profit = revenue - dayOrders.reduce((s, o) => s + (o.total_hpp || 0), 0);
+
+        points.push({
+          dayLabel: daysAgo === 0 ? 'Hari ini' : shortDays[d.getDay()],
+          dateLabel:
+            daysAgo === 0
+              ? 'Hari ini (Live)'
+              : d.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'short' }),
+          revenue,
+          profit,
+          orderCount: dayOrders.length,
+          isToday: daysAgo === 0,
+        });
+      }
 
       const maxRev = Math.max(1, ...points.map((p) => p.revenue));
       return points.map((p, idx) => ({
         ...p,
         idx,
-        heightPct: Math.max(10, Math.round((p.revenue / maxRev) * 100)),
+        heightPct: p.revenue === 0 ? 6 : Math.max(12, Math.round((p.revenue / maxRev) * 100)),
       }));
     },
 
@@ -745,18 +933,15 @@ export function createPosApp() {
       return list[this.selectedChartDayIndex] || list[list.length - 1];
     },
 
-    // --- 1-Line Payment Composition Bar ---
+    // --- 1-Line Payment Composition Bar (Follows selected reportPeriod!) ---
     get paymentMix() {
       let cash = 0;
       let qris = 0;
       let receivable = 0;
 
-      for (const o of this.orders) {
+      for (const o of filterOrdersByPeriod(this.orders, this.reportPeriod)) {
         if (o.status === 'VOIDED' || o.status === 'PENDING') continue;
-        if (o.status === 'PAID') {
-          if (o.payment_method === 'QRIS') qris += o.grand_total;
-          else cash += o.grand_total;
-        } else if (o.status === 'WAITING_APPROVAL') {
+        if (o.status === 'PAID' || o.status === 'WAITING_APPROVAL') {
           if (o.payment_method === 'QRIS') qris += o.grand_total;
           else cash += o.grand_total;
         } else if (o.status === 'UNPAID') {
@@ -769,14 +954,42 @@ export function createPosApp() {
       }
 
       const total = Math.max(1, cash + qris + receivable);
+      const cashPct = Math.round((cash / total) * 100);
+      const qrisPct = Math.round((qris / total) * 100);
       return {
         cash,
         qris,
         receivable,
         total: cash + qris + receivable,
-        cashPct: Math.round((cash / total) * 100),
-        qrisPct: Math.round((qris / total) * 100),
-        receivablePct: Math.max(0, 100 - Math.round((cash / total) * 100) - Math.round((qris / total) * 100)),
+        cashPct,
+        qrisPct,
+        receivablePct: Math.max(0, 100 - cashPct - qrisPct),
+      };
+    },
+
+    // --- Transparent Shift Breakdown (Separates Cash Drawer vs QRIS Bank!) ---
+    shiftBreakdown(sh) {
+      if (!sh) {
+        return { cashOrders: [], qrisOrders: [], cashInTotal: 0, qrisInTotal: 0, cashOutTotal: 0 };
+      }
+      const refDate = new Date(sh.opened_at);
+      const dayOrders = this.orders.filter(
+        (o) =>
+          o.status !== 'VOIDED' &&
+          o.status !== 'PENDING' &&
+          isSameLocalDay(o.ordered_at, refDate)
+      );
+      const cashOrders = dayOrders.filter((o) => o.payment_method === 'CASH' && o.paid_total > 0);
+      const qrisOrders = dayOrders.filter((o) => o.payment_method === 'QRIS' && o.paid_total > 0);
+      const cashFromOrders = cashOrders.reduce((s, o) => s + Number(o.paid_total || 0), 0);
+      const qrisFromOrders = qrisOrders.reduce((s, o) => s + Number(o.paid_total || 0), 0);
+
+      return {
+        cashOrders,
+        qrisOrders,
+        cashInTotal: cashOrders.length > 0 ? cashFromOrders : Number(sh.cash_in_sales || 0),
+        qrisInTotal: qrisOrders.length > 0 ? qrisFromOrders : Number(sh.qris_in_sales || 0),
+        cashOutTotal: this.shiftCashOutTotal(sh),
       };
     },
 
@@ -788,6 +1001,8 @@ export function createPosApp() {
     formatShortDate,
     formatMinutesAgo,
     daysUntil,
+    orderDisplayTitle,
+    orderDisplaySubtitle,
 
     formatPhysicalCount(items) {
       const kinds = items.length;
@@ -971,7 +1186,7 @@ export function createPosApp() {
       }
     },
 
-    // --- Quick Add Customer (Anti-bocor: only OWNER can assign Langganan Grosir) ---
+    // --- Quick Add Customer ---
     saveQuickCustomer() {
       const name = this.quickCustomerForm.name.trim();
       if (!name) {
@@ -998,7 +1213,7 @@ export function createPosApp() {
       this.pushToast(`Pelanggan "${cust.name}" tersimpan.`);
     },
 
-    // --- Checkout: Pending, Cash, QRIS, Partial DP/Unpaid ---
+    // --- Checkout: Pending, Cash, QRIS (Voice Notif direct + Cek Mutasi option), DP/Unpaid ---
     sendCartToQueue() {
       if (this.cart.length === 0) return;
       this.withSubmitLock(() => {
@@ -1046,9 +1261,10 @@ export function createPosApp() {
       }
     },
 
-    submitCheckout() {
+    submitCheckout(options = {}) {
       if (this.cart.length === 0) return;
       this.checkoutError = '';
+      const forceVerify = Boolean(options.forceVerify);
 
       if (this.payMethod === 'PENDING') {
         this.sendCartToQueue();
@@ -1092,7 +1308,9 @@ export function createPosApp() {
           paidTotal = dpNow;
           paymentMethod = dpNow > 0 ? this.dpMethod : null;
         } else if (this.payMethod === 'QRIS') {
-          finalStatus = this.role === 'STAFF' ? 'WAITING_APPROVAL' : 'PAID';
+          // Default Voice Notif BRImerchant: directly PAID!
+          // If QRIS trouble / Voice Notif silent -> forceVerify sets WAITING_APPROVAL ("Cek Mutasi")
+          finalStatus = forceVerify ? 'WAITING_APPROVAL' : 'PAID';
           paidTotal = finalStatus === 'PAID' ? this.cartTotal : 0;
         } else if (this.payMethod === 'CASH' && this.staffCashExceedsLimit) {
           finalStatus = 'WAITING_APPROVAL';
@@ -1122,7 +1340,7 @@ export function createPosApp() {
         this.openDialog('receiptDialog');
 
         if (finalStatus === 'WAITING_APPROVAL') {
-          this.pushToast('Order tersimpan · Menunggu pengecekan Owner.');
+          this.pushToast('Disimpan ke Cek Mutasi · Barang ditahan sampai Owner konfirmasi.');
         } else if (finalStatus === 'UNPAID') {
           this.pushToast(
             dpNow > 0
@@ -1206,7 +1424,6 @@ export function createPosApp() {
         const conv = unitObj ? unitObj.conversion : it.conversion || 1;
         const baseQty = roundQty(it.qty * conv);
         prod.stock = roundQty(Math.max(0, prod.stock - baseQty));
-        prod.sales_30d = roundQty((prod.sales_30d || 0) + baseQty);
       }
       this.products = [...this.products];
     },
@@ -1223,7 +1440,7 @@ export function createPosApp() {
       this.products = [...this.products];
     },
 
-    // --- Order Detail Modal & Contextual Actions ---
+    // --- Order Detail Modal & Actions ---
     openOrderDetail(order) {
       if (!order) return;
       this.activeOrderDetail = order;
@@ -1298,23 +1515,17 @@ export function createPosApp() {
       }
 
       this.withSubmitLock(() => {
-        if (this.role === 'STAFF' && this.installmentMethod === 'QRIS') {
-          order.status = 'WAITING_APPROVAL';
-          order.payment_method = 'QRIS';
-          this.pushToast('Pelunasan QRIS menunggu pengecekan Owner.');
+        order.paid_total += amt;
+        if (this.installmentMethod === 'CASH' && this.shift?.status === 'OPEN') {
+          this.shift.cash_in_sales = Math.round((this.shift.cash_in_sales || 0) + amt);
+          this.shift.expected_cash = Math.round(Number(this.shift.expected_cash) + amt);
+          this.shift = { ...this.shift };
+        }
+        if (order.paid_total >= order.grand_total) {
+          order.status = 'PAID';
+          this.pushToast(`Piutang ${order.order_number} resmi LUNAS.`);
         } else {
-          order.paid_total += amt;
-          if (this.installmentMethod === 'CASH' && this.shift?.status === 'OPEN') {
-            this.shift.cash_in_sales = Math.round((this.shift.cash_in_sales || 0) + amt);
-            this.shift.expected_cash = Math.round(Number(this.shift.expected_cash) + amt);
-            this.shift = { ...this.shift };
-          }
-          if (order.paid_total >= order.grand_total) {
-            order.status = 'PAID';
-            this.pushToast(`Piutang ${order.order_number} resmi LUNAS.`);
-          } else {
-            this.pushToast(`Cicilan ${this.formatRp(amt)} tercatat.`);
-          }
+          this.pushToast(`Cicilan ${this.formatRp(amt)} tercatat.`);
         }
         this.orders = [...this.orders];
         this.closeDialog('installmentDialog');
@@ -1415,7 +1626,7 @@ export function createPosApp() {
       window.print();
     },
 
-    // --- Owner: Add New Product (Marker-code alias + optional wholesale/2nd unit, NO mandatory photo) ---
+    // --- Owner: Add New Product ---
     openAddProductDialog() {
       if (this.role !== 'OWNER') return;
       this.addProductForm = {
@@ -1518,7 +1729,7 @@ export function createPosApp() {
         min_stock: minStock,
         cost_price: cost,
         track_expiry: false,
-        sales_30d: 0,
+        is_active: true,
         batches: [],
         units,
       };
@@ -1528,35 +1739,52 @@ export function createPosApp() {
       this.pushToast(`Barang "${newProd.name}" berhasil ditambahkan.`);
     },
 
-    // --- Owner: Optional Price, Wholesale & Marker-Alias Editor ---
-    openPriceRuleDialog(product) {
+    // --- Owner: Complete Edit Product (replaces Atur Harga) ---
+    openEditProductDialog(product) {
       if (this.role !== 'OWNER' || !product) return;
-      this.priceRuleProductId = product.id;
-      this.priceRuleProductName = product.name;
-      this.priceRuleAlias = product.alias || '';
-      this.priceRuleError = '';
-      this.priceRuleUnits = product.units.map((u) => ({
-        unit: u.unit,
-        conversion: u.conversion,
-        barcode: u.barcode || null,
-        retail_price: String(u.retail_price ?? ''),
-        wholesale_min_qty: u.wholesale_min_qty ? String(u.wholesale_min_qty) : '',
-        wholesale_price: u.wholesale_price ? String(u.wholesale_price) : '',
-      }));
-      this.openDialog('priceRuleDialog');
+      this.editProductForm = {
+        id: product.id,
+        sku: product.sku,
+        name: product.name,
+        alias: product.alias || '',
+        rack: product.rack || 'RAK A1',
+        cost_price: String(product.cost_price ?? 0),
+        min_stock: String(product.min_stock ?? 0),
+        is_active: product.is_active !== false,
+        units: product.units.map((u) => ({
+          unit: u.unit,
+          conversion: u.conversion,
+          barcode: u.barcode || null,
+          retail_price: String(u.retail_price ?? ''),
+          wholesale_min_qty: u.wholesale_min_qty ? String(u.wholesale_min_qty) : '',
+          wholesale_price: u.wholesale_price ? String(u.wholesale_price) : '',
+        })),
+        error: '',
+      };
+      this.openDialog('editProductDialog');
     },
 
-    savePriceRules() {
+    submitEditProduct() {
       if (this.role !== 'OWNER') return;
-      const prod = this.products.find((p) => p.id === this.priceRuleProductId);
+      const f = this.editProductForm;
+      const prod = this.products.find((p) => p.id === f.id);
       if (!prod) return;
-      this.priceRuleError = '';
+      f.error = '';
+
+      const name = f.name.trim();
+      const rack = (f.rack || 'RAK A1').trim().toUpperCase();
+      const cost = parseRupiahInput(f.cost_price);
+      const minStock = Math.max(0, roundQty(String(f.min_stock || '0').replace(',', '.')));
+      if (!name) {
+        f.error = 'Nama barang wajib diisi.';
+        return;
+      }
 
       const updatedUnits = [];
-      for (const row of this.priceRuleUnits) {
+      for (const row of f.units) {
         const retail = parseRupiahInput(row.retail_price);
         if (retail <= 0) {
-          this.priceRuleError = `Harga normal satuan ${row.unit} wajib diisi > 0.`;
+          f.error = `Harga normal satuan ${row.unit} wajib diisi > 0.`;
           return;
         }
         const wsMinRaw = String(row.wholesale_min_qty || '').trim();
@@ -1568,11 +1796,11 @@ export function createPosApp() {
           wsPrice = parseRupiahInput(wsPriceRaw);
           wsMin = wsMinRaw === '' ? null : roundQty(wsMinRaw.replace(',', '.'));
           if (wsPrice <= 0 || wsPrice >= retail) {
-            this.priceRuleError = `Harga grosir ${row.unit} harus lebih murah dari harga normal (${this.formatRp(retail)}).`;
+            f.error = `Harga grosir ${row.unit} harus lebih murah dari harga normal (${this.formatRp(retail)}).`;
             return;
           }
           if (wsMin !== null && (!Number.isFinite(wsMin) || wsMin < 2)) {
-            this.priceRuleError = `Minimal beli grosir ${row.unit} minimal 2 (atau kosongkan jika khusus langganan).`;
+            f.error = `Minimal beli grosir ${row.unit} minimal 2 (atau kosongkan jika khusus langganan).`;
             return;
           }
         }
@@ -1587,13 +1815,19 @@ export function createPosApp() {
         });
       }
 
-      prod.alias = this.priceRuleAlias.trim();
+      prod.name = name;
+      prod.alias = f.alias.trim();
+      prod.rack = rack;
+      prod.cost_price = cost;
+      prod.min_stock = minStock;
+      prod.is_active = f.is_active;
       prod.units = updatedUnits;
+
       this.products = [...this.products];
       this.repriceCart();
       this.saveState();
-      this.closeDialog('priceRuleDialog');
-      this.pushToast(`Aturan harga "${prod.name}" diperbarui.`);
+      this.closeDialog('editProductDialog');
+      this.pushToast(`Barang "${prod.name}" diperbarui.`);
     },
 
     // --- Stock-In (Owner Only) ---
@@ -1642,9 +1876,17 @@ export function createPosApp() {
       });
     },
 
-    // --- Laci Kas (Clean Modal Flow + Histori Shift Harian) ---
+    // --- Laci Kas (Lock Staff Reopen Same Day + Transparent Breakdown) ---
     openOpenShiftDialog() {
-      this.openShiftForm = { pic_name: 'Karyawan 1', opening_cash: '200000' };
+      if (this.shiftLockedForStaffToday) {
+        this.pushToast('Laci hari ini sudah ditutup — hanya Owner yang dapat membuka ulang.');
+        return;
+      }
+      this.openShiftForm = {
+        pic_name: this.role === 'OWNER' ? 'Owner' : 'Karyawan 1',
+        opening_cash: '200000',
+        error: '',
+      };
       this.openDialog('openShiftDialog');
     },
 
@@ -1728,6 +1970,10 @@ export function createPosApp() {
     },
 
     submitOpenShift() {
+      if (this.shiftLockedForStaffToday) {
+        this.openShiftForm.error = 'Laci hari ini sudah ditutup — hanya Owner yang dapat membuka ulang.';
+        return;
+      }
       const opening = parseRupiahInput(this.openShiftForm.opening_cash);
       this.withSubmitLock(() => {
         this.shift = {
@@ -1760,8 +2006,11 @@ export function createPosApp() {
       this.withSubmitLock(() => {
         const expected = Math.round(this.shift.expected_cash);
         const variance = actual - expected;
+        const bd = this.shiftBreakdown(this.shift);
         const closedShift = {
           ...clone(this.shift),
+          cash_in_sales: bd.cashInTotal,
+          qris_in_sales: bd.qrisInTotal,
           status: 'CLOSED',
           actual_cash: actual,
           variance,
@@ -1787,10 +2036,29 @@ export function createPosApp() {
       });
     },
 
-    // --- Owner Reports & QRIS Settings ---
+    // --- Owner Reports & CSV Download ---
     openReportDrilldown(key) {
       this.activeReportKey = key;
+      this.reportSearchQuery = '';
+      this.reportVisibleLimit = 20;
       this.openDialog('reportDialog');
+    },
+
+    exportMonthlyCsv() {
+      const sorted = [...this.ownerDashboard.salesMatrix].sort(
+        (a, b) => b.revenue - a.revenue || b.qty_sold - a.qty_sold
+      );
+      const csv = buildSalesCsv(sorted, this.reportPeriodLabel);
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `serambi-rekap-${this.reportPeriod}-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      this.pushToast(`CSV rekap ${sorted.length} barang (${this.reportPeriodLabel}) diunduh.`);
     },
 
     openQrisSettings() {
