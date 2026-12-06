@@ -1269,6 +1269,19 @@ export function createPosApp() {
       }
     },
 
+    jumpToLaporanSection(elementId) {
+      this.activeTab = 'laporan';
+      this.$nextTick(() => {
+        requestAnimationFrame(() => {
+          const el = document.getElementById(elementId);
+          if (el) {
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            el.focus?.({ preventScroll: true });
+          }
+        });
+      });
+    },
+
     closeDialog(refName) {
       const dlg = this.$refs[refName];
       if (dlg && dlg.open) dlg.close();

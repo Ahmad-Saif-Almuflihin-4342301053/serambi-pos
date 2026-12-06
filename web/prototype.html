@@ -263,7 +263,7 @@
                             <div class="mt-0.5 text-[11px] whitespace-nowrap text-white/70">Uang di Laci ›</div>
                           </button>
                           <div class="h-7 w-px shrink-0 bg-white/15"></div>
-                          <button type="button" @click="activeTab = 'laporan'" class="min-w-0 text-left transition hover:opacity-80">
+                          <button type="button" @click="jumpToLaporanSection('laporan-piutang')" class="min-w-0 text-left transition hover:opacity-80">
                             <div class="text-base sm:text-lg font-bold tabular-nums whitespace-nowrap" x-text="formatRp(ownerDashboard.receivableTotal)"></div>
                             <div class="mt-0.5 text-[11px] whitespace-nowrap text-white/70">Total Piutang ›</div>
                           </button>
@@ -1100,7 +1100,7 @@
               <div class="space-y-2">
                 <h2 class="text-sm font-bold text-[var(--text-primary)]">Pantauan Toko</h2>
                 <div class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
-                  <button type="button" @click="openReportDrilldown('receivables')" class="flex min-h-[56px] w-full items-center justify-between gap-3 py-3 text-left">
+                  <button id="laporan-piutang" type="button" @click="openReportDrilldown('receivables')" class="flex min-h-[56px] w-full scroll-mt-16 items-center justify-between gap-3 py-3 text-left">
                     <div>
                       <div class="text-sm font-bold text-[var(--text-primary)]">Piutang Belum Lunas</div>
                       <div class="text-xs text-[var(--text-muted)]" x-text="ownerDashboard.unpaid.length + ' nota pelanggan belum lunas'"></div>
