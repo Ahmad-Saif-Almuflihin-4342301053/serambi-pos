@@ -168,8 +168,8 @@ export const DUMMY_PRODUCTS = [
     track_expiry: true,
     is_active: true,
     batches: [
-      { code: 'NG-EX1', expiry_date: addDaysIso(4), remaining_qty: 4 },
-      { code: 'NG-EX2', expiry_date: addDaysIso(45), remaining_qty: 5 },
+      { code: 'NG-EX1', expiry_date: addDaysIso(4), remaining_qty: 4, unit_cost: 26500, notes: 'Freezer atas · jual dulu' },
+      { code: 'NG-EX2', expiry_date: addDaysIso(45), remaining_qty: 5, unit_cost: 27200, notes: 'Freezer bawah' },
     ],
     units: [{ unit: 'PAK', conversion: 1, barcode: '8990001000061', retail_price: 33000, wholesale_min_qty: 5, wholesale_price: 30500 }],
   },
@@ -186,8 +186,8 @@ export const DUMMY_PRODUCTS = [
     track_expiry: true,
     is_active: true,
     batches: [
-      { code: 'SS-OLD', expiry_date: addDaysIso(-3), remaining_qty: 2 },
-      { code: 'SS-NEW', expiry_date: addDaysIso(24), remaining_qty: 4 },
+      { code: 'SS-OLD', expiry_date: addDaysIso(-3), remaining_qty: 2, unit_cost: 44000, notes: 'Perlu ditarik dari freezer' },
+      { code: 'SS-NEW', expiry_date: addDaysIso(24), remaining_qty: 4, unit_cost: 45500, notes: 'Freezer belakang' },
     ],
     units: [{ unit: 'PAK', conversion: 1, barcode: '8990001000071', retail_price: 53000, wholesale_min_qty: null, wholesale_price: null }],
   },
@@ -341,7 +341,10 @@ export const DUMMY_PRODUCTS = [
     cost_price: 11200,
     track_expiry: true,
     is_active: true,
-    batches: [{ code: 'TP-2604', expiry_date: addDaysIso(75), remaining_qty: 46 }],
+    batches: [
+      { code: 'TP-OLD', expiry_date: addDaysIso(25), remaining_qty: 10, unit_cost: 11200, notes: 'Rak depan · stok lama' },
+      { code: 'TP-NEW', expiry_date: addDaysIso(120), remaining_qty: 36, unit_cost: 12100, notes: 'Gudang belakang · stok baru' },
+    ],
     units: [
       { unit: 'KG', conversion: 1, barcode: null, retail_price: 13500, wholesale_min_qty: 5, wholesale_price: 12800 },
       { unit: 'SAK', conversion: 25, barcode: null, retail_price: 310000, wholesale_min_qty: null, wholesale_price: null },
@@ -563,7 +566,76 @@ export const DUMMY_PRODUCTS = [
     batches: [],
     units: [{ unit: 'PAK', conversion: 1, barcode: null, retail_price: 25000, wholesale_min_qty: null, wholesale_price: null }],
   },
+  {
+    id: 31,
+    sku: 'KRM-REPACK-1KG',
+    alias: 'krm, krimer, avi',
+    name: 'Krimer Bubuk Repack 1kg',
+    rack: 'RAK A1',
+    base_unit: 'KG',
+    stock: 22,
+    min_stock: 10,
+    cost_price: 33500,
+    track_expiry: true,
+    is_active: true,
+    batches: [
+      { code: 'KRM-2601', expiry_date: addDaysIso(42), remaining_qty: 22, unit_cost: 33500, notes: 'Plastik repack 1kg · spidol krm/avi' },
+    ],
+    units: [
+      { unit: 'KG', conversion: 1, barcode: null, retail_price: 37700, wholesale_min_qty: null, wholesale_price: null },
+      { unit: 'ZAK', conversion: 25, barcode: null, retail_price: 930000, wholesale_min_qty: null, wholesale_price: null },
+    ],
+  },
 ];
+
+function escapeSvgText(str) {
+  return String(str || '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+}
+
+function makeDummyProductThumb(p) {
+  const paletteByRack = {
+    FREEZER: ['#E0F2FE', '#0369A1', '#0C4A6E'],
+    'RAK L1': ['#ECFDF5', '#047857', '#064E3B'],
+    'ETALASE A1': ['#FEF3C7', '#B45309', '#78350F'],
+    'RAK ROKOK': ['#F3F4F6', '#374151', '#111827'],
+    'RAK B2': ['#F5F3FF', '#6D28D9', '#4C1D95'],
+  };
+  const [bg, accent, ink] = paletteByRack[p.rack] || ['#EAF7E1', '#163300', '#163300'];
+  const marker = (p.alias || p.sku).split(',')[0].trim().slice(0, 12).toUpperCase();
+  const shortTitle = p.name.slice(0, 22);
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 180">` +
+    `<rect width="240" height="180" rx="18" fill="${bg}"/>` +
+    `<rect x="16" y="16" width="88" height="24" rx="12" fill="${accent}" fill-opacity="0.14"/>` +
+    `<text x="60" y="32" text-anchor="middle" font-family="ui-monospace,monospace" font-size="11" font-weight="700" fill="${accent}">${escapeSvgText(p.rack)}</text>` +
+    `<rect x="28" y="58" width="184" height="58" rx="14" fill="#FFFFFF" fill-opacity="0.92" stroke="${accent}" stroke-opacity="0.22" stroke-width="2"/>` +
+    `<text x="120" y="95" text-anchor="middle" font-family="system-ui,sans-serif" font-size="22" font-weight="800" fill="${ink}">${escapeSvgText(marker)}</text>` +
+    `<text x="120" y="144" text-anchor="middle" font-family="system-ui,sans-serif" font-size="12" font-weight="700" fill="${ink}" fill-opacity="0.85">${escapeSvgText(shortTitle)}</text>` +
+    `<text x="120" y="162" text-anchor="middle" font-family="ui-monospace,monospace" font-size="10" fill="${accent}" fill-opacity="0.8">${escapeSvgText(p.sku)}</text>` +
+    `</svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+for (const prod of DUMMY_PRODUCTS) {
+  if (!prod.photo_url) prod.photo_url = makeDummyProductThumb(prod);
+  if (Array.isArray(prod.batches)) {
+    prod.batches = prod.batches.map((b) => ({
+      code: b.code,
+      expiry_date: b.expiry_date,
+      remaining_qty: b.remaining_qty,
+      unit_cost: Number.isFinite(Number(b.unit_cost)) ? Number(b.unit_cost) : prod.cost_price,
+      notes: b.notes || '',
+      received_at: b.received_at || dayAtTimeIso(12, 9, 0),
+    }));
+  }
+}
+
+export const DUMMY_INITIAL_WRITEOFFS = [];
+export const DUMMY_INITIAL_PRICE_ALERTS = [];
 
 function findProd(id) {
   return DUMMY_PRODUCTS.find((p) => p.id === id);

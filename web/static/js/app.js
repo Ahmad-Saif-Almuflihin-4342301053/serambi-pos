@@ -5,6 +5,8 @@ import {
   DUMMY_INITIAL_ORDERS,
   DUMMY_INITIAL_SHIFT,
   DUMMY_SHIFT_HISTORY,
+  DUMMY_INITIAL_WRITEOFFS,
+  DUMMY_INITIAL_PRICE_ALERTS,
 } from './mockData.js';
 import { matchCatalog } from './quickTypeParser.js';
 import {
@@ -14,7 +16,7 @@ import {
   renderQrToCanvas,
 } from './qrisEmvco.js';
 
-const STORAGE_KEY = 'serambi_proto_state_v5';
+const STORAGE_KEY = 'serambi_proto_state_v6';
 const SCHEME_KEY = 'serambi_color_scheme';
 
 // Full standard units verified from real store backup + KG for loose weight
@@ -237,7 +239,9 @@ export function buildProductSalesReport(
       const conv = Number(it.conversion || 1);
       const baseQty = roundQty(Number(it.qty || 0) * conv);
       const revenue = Math.round(Number(it.line_total || 0));
-      const hpp = Math.round(Number(it.qty || 0) * Number(it.unit_hpp || 0));
+      const hpp = Number.isFinite(Number(it.line_hpp))
+        ? Math.round(Number(it.line_hpp))
+        : Math.round(Number(it.qty || 0) * Number(it.unit_hpp || 0));
       const prev = agg.get(it.product_id) || {
         qty_sold: 0,
         revenue: 0,
@@ -255,15 +259,37 @@ export function buildProductSalesReport(
 
   return products.map((p) => {
     const m = agg.get(p.id) || { qty_sold: 0, revenue: 0, profit: 0, order_count: 0 };
+    const capitalTied =
+      p.track_expiry && Array.isArray(p.batches) && p.batches.length > 0
+        ? p.batches.reduce(
+            (s, b) =>
+              s +
+              Math.round(
+                Math.max(0, Number(b.remaining_qty || 0)) *
+                  Number(b.unit_cost > 0 ? b.unit_cost : p.cost_price || 0)
+              ),
+            0
+          )
+        : Math.round(Number(p.stock || 0) * Number(p.cost_price || 0));
     return {
       ...p,
       qty_sold: m.qty_sold,
       revenue: m.revenue,
       profit: m.profit,
       order_count: m.order_count,
-      capital_tied: Math.round(Number(p.stock || 0) * Number(p.cost_price || 0)),
+      capital_tied: capitalTied,
     };
   });
+}
+
+export function formatBatchAllocations(item, baseUnit = '') {
+  if (!item || !Array.isArray(item.batch_allocations) || item.batch_allocations.length === 0) {
+    return '';
+  }
+  const suffix = baseUnit ? ` ${baseUnit}` : '';
+  return item.batch_allocations
+    .map((al) => `${roundQty(al.qty)}${suffix} ${al.code} (@${formatRp(al.unit_cost)})`)
+    .join(' + ');
 }
 
 /**
@@ -276,7 +302,8 @@ export function computeFinancialSummary(
   shifts = [],
   period = 'today',
   refDate = new Date(),
-  customRange = null
+  customRange = null,
+  writeOffs = []
 ) {
   const periodOrders = filterOrdersByPeriod(orders, period, refDate, customRange);
   const { startMs, endMs } = getPeriodBounds(period, refDate, customRange);
@@ -331,8 +358,17 @@ export function computeFinancialSummary(
     }
   }
 
+  let writeOffLossTotal = 0;
+  for (const w of writeOffs || []) {
+    if (!w || w.type !== 'EXPIRED_DAMAGED') continue;
+    const t = new Date(w.created_at).getTime();
+    if (Number.isFinite(t) && t >= startMs && t <= endMs) {
+      writeOffLossTotal += Math.round(Number(w.loss_amount || 0));
+    }
+  }
+
   const grossProfit = recordedRevenue - recordedHpp;
-  const netProfit = grossProfit - cashOutTotal;
+  const netProfit = grossProfit - cashOutTotal - writeOffLossTotal;
   const mixTotal = cash + qris + receivable;
   const denom = Math.max(1, mixTotal);
   const cashPct = mixTotal > 0 ? Math.round((cash / denom) * 100) : 0;
@@ -344,6 +380,7 @@ export function computeFinancialSummary(
     recordedHpp,
     grossProfit,
     cashOutTotal,
+    writeOffLossTotal,
     netProfit,
     waitingCount,
     waitingTotal,
@@ -357,8 +394,200 @@ export function computeFinancialSummary(
   };
 }
 
+export function sortBatchesFefo(batches) {
+  if (!Array.isArray(batches)) return [];
+  return [...batches].sort((a, b) => {
+    const ea = a?.expiry_date || '9999-12-31';
+    const eb = b?.expiry_date || '9999-12-31';
+    return ea.localeCompare(eb);
+  });
+}
+
+export function formatStockBreakdown(stock, units, baseUnit) {
+  const numStock = roundQty(Math.max(0, Number(stock || 0)));
+  const safeBase = baseUnit || 'PCS';
+  if (!Array.isArray(units) || units.length === 0) return `${numStock} ${safeBase}`;
+  let largest = null;
+  for (const u of units) {
+    const conv = Number(u?.conversion || 1);
+    if (conv > 1 && (!largest || conv > Number(largest.conversion))) {
+      largest = u;
+    }
+  }
+  if (!largest || numStock < Number(largest.conversion)) {
+    return `${numStock} ${safeBase}`;
+  }
+  const conv = Number(largest.conversion);
+  const major = Math.floor(numStock / conv);
+  const rem = roundQty(numStock - major * conv);
+  return rem > 0 ? `${major} ${largest.unit} + ${rem} ${safeBase}` : `${major} ${largest.unit}`;
+}
+
+export function formatUnitPriceBreakdown(u, baseUnit) {
+  if (!u) return '-';
+  const conv = Number(u.conversion || 1);
+  if (conv > 1) {
+    const perBase = Math.round(Number(u.retail_price || 0) / conv);
+    return `${u.unit} (${conv}) ${formatRp(u.retail_price)} · ${formatRp(perBase)}/${baseUnit || 'PCS'}`;
+  }
+  return `${u.unit} ${formatRp(u.retail_price)}`;
+}
+
+export function computeStockInConversion(qty, unitPrice, conversion = 1) {
+  const conv = Math.max(0.0001, Number(conversion || 1));
+  const safeQty = Math.max(0, Number(qty || 0));
+  const safePrice = Math.max(0, Number(unitPrice || 0));
+  return {
+    baseQty: roundQty(safeQty * conv),
+    unitCostPerBase: Math.round(safePrice / conv),
+  };
+}
+
+export function parseAndValidateBatches(batchRows, fallbackCost = 0) {
+  if (!Array.isArray(batchRows) || batchRows.length === 0) {
+    return { error: 'Minimal isi 1 batch tanggal kadaluarsa.', batches: [], totalStock: 0 };
+  }
+  const batches = [];
+  for (let i = 0; i < batchRows.length; i += 1) {
+    const r = batchRows[i];
+    const expiryDate = String(r.expiry_date || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(expiryDate)) {
+      return { error: `Tanggal kadaluarsa batch ke-${i + 1} wajib diisi.`, batches: [], totalStock: 0 };
+    }
+    const qty = roundQty(String(r.remaining_qty ?? '0').replace(',', '.'));
+    if (!Number.isFinite(qty) || qty < 0) {
+      return { error: `Jumlah stok batch ke-${i + 1} tidak valid.`, batches: [], totalStock: 0 };
+    }
+    const parsedCost = parseRupiahInput(r.unit_cost);
+    const unitCost = parsedCost > 0 ? parsedCost : Math.max(0, Number(fallbackCost || 0));
+    const code =
+      String(r.code || '').trim() ||
+      `B-${expiryDate.replaceAll('-', '').slice(2)}-${i + 1}`;
+    batches.push({
+      code,
+      expiry_date: expiryDate,
+      remaining_qty: qty,
+      unit_cost: unitCost,
+      notes: String(r.notes || '').trim(),
+      received_at: r.received_at || new Date().toISOString(),
+    });
+  }
+  const sorted = sortBatchesFefo(batches);
+  const totalStock = roundQty(sorted.reduce((s, b) => s + b.remaining_qty, 0));
+  return { error: '', batches: sorted, totalStock };
+}
+
+export function deductFromBatchesFefo(product, baseQty, refDate = new Date()) {
+  const qtyNeeded = roundQty(Math.max(0, Number(baseQty || 0)));
+  const fallbackCost = Math.max(0, Number(product?.cost_price || 0));
+
+  if (!product || !product.track_expiry || !Array.isArray(product.batches) || product.batches.length === 0) {
+    if (product) {
+      product.stock = roundQty(Math.max(0, Number(product.stock || 0) - qtyNeeded));
+    }
+    return {
+      allocations: [],
+      totalHpp: Math.round(qtyNeeded * fallbackCost),
+      depletedWithCostChange: null,
+    };
+  }
+
+  const today = new Date(refDate);
+  today.setHours(0, 0, 0, 0);
+  const todayMs = today.getTime();
+
+  const sellable = sortBatchesFefo(product.batches).filter((b) => {
+    if (Number(b.remaining_qty || 0) <= 0) return false;
+    if (!b.expiry_date) return true;
+    const t = new Date(`${b.expiry_date}T00:00:00`).getTime();
+    return Number.isNaN(t) || t >= todayMs;
+  });
+
+  let remaining = qtyNeeded;
+  let totalHpp = 0;
+  const allocations = [];
+  let lastDepletedCost = null;
+
+  for (const b of sellable) {
+    if (remaining <= 0) break;
+    const avail = roundQty(Number(b.remaining_qty || 0));
+    const take = roundQty(Math.min(remaining, avail));
+    if (take <= 0) continue;
+
+    const batchCost =
+      Number.isFinite(Number(b.unit_cost)) && Number(b.unit_cost) > 0
+        ? Number(b.unit_cost)
+        : fallbackCost;
+    b.remaining_qty = roundQty(avail - take);
+    remaining = roundQty(remaining - take);
+    totalHpp += take * batchCost;
+    allocations.push({ code: b.code, qty: take, unit_cost: batchCost });
+
+    if (b.remaining_qty <= 0) {
+      lastDepletedCost = batchCost;
+    }
+  }
+
+  if (remaining > 0) {
+    totalHpp += remaining * fallbackCost;
+  }
+
+  product.stock = roundQty(
+    product.batches.reduce((s, b) => s + Math.max(0, Number(b.remaining_qty || 0)), 0)
+  );
+
+  let depletedWithCostChange = null;
+  if (lastDepletedCost !== null) {
+    const nextSellable = sellable.find((b) => Number(b.remaining_qty || 0) > 0);
+    if (nextSellable) {
+      const nextCost =
+        Number.isFinite(Number(nextSellable.unit_cost)) && Number(nextSellable.unit_cost) > 0
+          ? Number(nextSellable.unit_cost)
+          : fallbackCost;
+      if (nextCost !== lastDepletedCost) {
+        depletedWithCostChange = { oldCost: lastDepletedCost, newCost: nextCost };
+        product.cost_price = nextCost;
+      }
+    }
+  }
+
+  return {
+    allocations,
+    totalHpp: Math.round(totalHpp),
+    depletedWithCostChange,
+  };
+}
+
+export function restoreToBatches(product, allocations, fallbackBaseQty = 0) {
+  if (!product) return;
+  if (Array.isArray(allocations) && allocations.length > 0 && Array.isArray(product.batches)) {
+    for (const al of allocations) {
+      const qty = roundQty(Number(al.qty || 0));
+      if (qty <= 0) continue;
+      const existing = product.batches.find((b) => b.code === al.code);
+      if (existing) {
+        existing.remaining_qty = roundQty(Number(existing.remaining_qty || 0) + qty);
+      } else {
+        product.batches.push({
+          code: al.code,
+          expiry_date: '',
+          remaining_qty: qty,
+          unit_cost: Number(al.unit_cost || product.cost_price || 0),
+          notes: 'Dikembalikan dari Void',
+          received_at: new Date().toISOString(),
+        });
+      }
+    }
+    product.stock = roundQty(
+      product.batches.reduce((s, b) => s + Math.max(0, Number(b.remaining_qty || 0)), 0)
+    );
+    return;
+  }
+  product.stock = roundQty(Number(product.stock || 0) + Number(fallbackBaseQty || 0));
+}
+
 export function productNearestExpiryDays(p, refDate = new Date()) {
-  if (!p || !Array.isArray(p.batches) || p.batches.length === 0) return null;
+  if (!p || p.track_expiry === false || !Array.isArray(p.batches) || p.batches.length === 0) return null;
   const today = new Date(refDate);
   today.setHours(0, 0, 0, 0);
   const todayMs = today.getTime();
@@ -621,6 +850,7 @@ export function createPosApp() {
     orderFilter: 'PENDING',
     stockStatusFilter: 'ALL', // 'ALL' | 'EXPIRING' | 'LOW_STOCK'
     rackFilter: 'ALL',
+    catalogViewMode: 'list', // 'list' | 'grid'
     showArchivedProducts: false,
     colorSchemePref: 'light dark',
     resolvedDark: false,
@@ -631,6 +861,8 @@ export function createPosApp() {
     orders: [],
     shift: null,
     shiftHistory: [],
+    stockWriteOffs: [],
+    priceAlerts: [],
     lastClosedSummary: null,
     customStaticQris: '',
 
@@ -642,9 +874,23 @@ export function createPosApp() {
     searchQuery: '',
     stockSearchQuery: '',
     searchShake: false,
+    isListeningVoice: false,
+    voiceTarget: '',
 
     // Transient UI & modal states
     isSubmitting: false,
+    directThermalPrint: true,
+    printerPaperMm: 80, // 80 (48 kolom) | 58 (32 kolom)
+    isPrintingThermal: false,
+    thermalPrinterStatus: {
+      checked: false,
+      bridgeOnline: false,
+      ready: false,
+      code: '',
+      device: '/dev/rfcomm0',
+      message: '',
+      hint: '',
+    },
     toasts: [],
     liveMessage: '',
 
@@ -662,6 +908,7 @@ export function createPosApp() {
     activeOrderDetail: null,
     activeShiftDetail: null,
     activeProductDetail: null,
+    activeLightboxProduct: null,
 
     // Void modal
     voidTargetOrder: null,
@@ -674,7 +921,7 @@ export function createPosApp() {
     installmentMethod: 'CASH',
     installmentError: '',
 
-    // Owner: Add New Product modal (dynamic multi-unit)
+    // Owner: Add New Product modal (dynamic multi-unit + expiry batches + optional WebP photo)
     addProductForm: {
       name: '',
       alias: '',
@@ -682,11 +929,15 @@ export function createPosApp() {
       cost_price: '',
       stock: '10',
       min_stock: '5',
+      track_expiry: false,
+      photo_url: '',
+      photo_compressing: false,
+      batches: [],
       units: [],
       error: '',
     },
 
-    // Owner: Complete Edit Product modal (dynamic multi-unit)
+    // Owner: Complete Edit Product modal (dynamic multi-unit + expiry batches + optional WebP photo)
     editProductForm: {
       id: null,
       sku: '',
@@ -698,12 +949,39 @@ export function createPosApp() {
       cost_price: '',
       min_stock: '',
       is_active: true,
+      track_expiry: false,
+      photo_url: '',
+      photo_compressing: false,
+      batches: [],
       units: [],
       error: '',
     },
 
-    // Owner: Stock-in modal
-    stockInForm: { product_id: '', qty: '', unit_cost: '', expiry_date: '', error: '' },
+    // Owner: Stock-in modal (with multi-unit conversion!)
+    stockInForm: {
+      product_id: '',
+      unit_name: '',
+      qty: '',
+      unit_buy_price: '',
+      expiry_date: '',
+      notes: '',
+      error: '',
+    },
+
+    // Owner: Batch Write-Off / Return Supplier modal
+    writeOffForm: {
+      product_id: null,
+      product_name: '',
+      base_unit: '',
+      batch_code: '',
+      expiry_date: '',
+      max_qty: 0,
+      unit_cost: 0,
+      qty: '',
+      type: 'EXPIRED_DAMAGED',
+      reason: '',
+      error: '',
+    },
 
     // Shift modals
     openShiftForm: { pic_name: 'Karyawan 1', opening_cash: '200000', error: '' },
@@ -752,6 +1030,11 @@ export function createPosApp() {
       this.$watch('products', () => this.saveState());
       this.$watch('shift', () => this.saveState());
       this.$watch('shiftHistory', () => this.saveState());
+      this.$watch('stockWriteOffs', () => this.saveState());
+      this.$watch('priceAlerts', () => this.saveState());
+      this.$watch('catalogViewMode', () => this.saveState());
+      this.$watch('directThermalPrint', () => this.saveState());
+      this.$watch('printerPaperMm', () => this.saveState());
     },
 
     loadState() {
@@ -761,6 +1044,9 @@ export function createPosApp() {
           const s = JSON.parse(raw);
           this.role = s.role === 'OWNER' ? 'OWNER' : 'STAFF';
           this.activeTab = s.activeTab || 'beranda';
+          this.catalogViewMode = s.catalogViewMode === 'grid' ? 'grid' : 'list';
+          this.directThermalPrint = s.directThermalPrint !== false;
+          this.printerPaperMm = Number(s.printerPaperMm) === 58 ? 58 : 80;
           this.selectedCustomerId = s.selectedCustomerId || 1;
           this.queueLabel = s.queueLabel || '';
           this.cart = Array.isArray(s.cart) ? s.cart : [];
@@ -771,6 +1057,12 @@ export function createPosApp() {
           this.shiftHistory = Array.isArray(s.shiftHistory)
             ? s.shiftHistory
             : clone(DUMMY_SHIFT_HISTORY);
+          this.stockWriteOffs = Array.isArray(s.stockWriteOffs)
+            ? s.stockWriteOffs
+            : clone(DUMMY_INITIAL_WRITEOFFS);
+          this.priceAlerts = Array.isArray(s.priceAlerts)
+            ? s.priceAlerts
+            : clone(DUMMY_INITIAL_PRICE_ALERTS);
           this.lastClosedSummary = s.lastClosedSummary || null;
           this.customStaticQris = s.customStaticQris || '';
           this.editingOrderId = s.editingOrderId || null;
@@ -790,6 +1082,9 @@ export function createPosApp() {
           JSON.stringify({
             role: this.role,
             activeTab: this.activeTab,
+            catalogViewMode: this.catalogViewMode,
+            directThermalPrint: this.directThermalPrint,
+            printerPaperMm: this.printerPaperMm,
             selectedCustomerId: this.selectedCustomerId,
             queueLabel: this.queueLabel,
             cart: this.cart,
@@ -798,6 +1093,8 @@ export function createPosApp() {
             orders: this.orders,
             shift: this.shift,
             shiftHistory: this.shiftHistory,
+            stockWriteOffs: this.stockWriteOffs,
+            priceAlerts: this.priceAlerts,
             lastClosedSummary: this.lastClosedSummary,
             customStaticQris: this.customStaticQris,
             editingOrderId: this.editingOrderId,
@@ -818,6 +1115,7 @@ export function createPosApp() {
       this.orderFilter = 'PENDING';
       this.stockStatusFilter = 'ALL';
       this.rackFilter = 'ALL';
+      this.catalogViewMode = 'list';
       this.showArchivedProducts = false;
       this.selectedCustomerId = 1;
       this.queueLabel = '';
@@ -835,6 +1133,8 @@ export function createPosApp() {
       this.orders = clone(DUMMY_INITIAL_ORDERS);
       this.shift = clone(DUMMY_INITIAL_SHIFT);
       this.shiftHistory = clone(DUMMY_SHIFT_HISTORY);
+      this.stockWriteOffs = clone(DUMMY_INITIAL_WRITEOFFS);
+      this.priceAlerts = clone(DUMMY_INITIAL_PRICE_ALERTS);
       this.lastClosedSummary = null;
       this.customStaticQris = '';
       this.saveState();
@@ -963,6 +1263,22 @@ export function createPosApp() {
       this.$nextTick(() => {
         const dlg = this.$refs[refName];
         if (dlg && !dlg.open) dlg.showModal();
+      });
+      if (refName === 'profileDialog' || refName === 'receiptDialog') {
+        this.checkThermalPrinterStatus();
+      }
+    },
+
+    jumpToLaporanSection(elementId) {
+      this.activeTab = 'laporan';
+      this.$nextTick(() => {
+        requestAnimationFrame(() => {
+          const el = document.getElementById(elementId);
+          if (el) {
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            el.focus?.({ preventScroll: true });
+          }
+        });
       });
     },
 
@@ -1165,8 +1481,20 @@ export function createPosApp() {
 
       // Period-filtered financial summary (100% mathematically locked: Omzet === Tunai + QRIS + Piutang!)
       const customRange = this.customReportRange;
-      const fin = computeFinancialSummary(this.orders, allShifts, this.reportPeriod, new Date(), customRange);
+      const fin = computeFinancialSummary(
+        this.orders,
+        allShifts,
+        this.reportPeriod,
+        new Date(),
+        customRange,
+        this.stockWriteOffs
+      );
       const periodOrders = filterOrdersByPeriod(this.orders, this.reportPeriod, new Date(), customRange);
+      const { startMs, endMs } = getPeriodBounds(this.reportPeriod, new Date(), customRange);
+      const periodWriteOffs = (this.stockWriteOffs || []).filter((w) => {
+        const t = new Date(w.created_at).getTime();
+        return Number.isFinite(t) && t >= startMs && t <= endMs;
+      });
       const periodVoided = periodOrders.filter((o) => o.status === 'VOIDED');
       const periodVoidTotal = periodVoided.reduce((s, o) => s + o.grand_total, 0);
 
@@ -1190,7 +1518,7 @@ export function createPosApp() {
 
       const expiringList = [];
       for (const p of this.products) {
-        if (p.is_active === false) continue;
+        if (p.is_active === false || !p.track_expiry) continue;
         for (const b of p.batches || []) {
           if (b.remaining_qty <= 0) continue;
           const d = daysUntil(b.expiry_date);
@@ -1219,6 +1547,8 @@ export function createPosApp() {
         periodHpp: fin.recordedHpp,
         periodGrossProfit: fin.grossProfit,
         periodCashOut: fin.cashOutTotal,
+        periodWriteOffLoss: fin.writeOffLossTotal,
+        periodWriteOffs,
         periodNetProfit: fin.netProfit,
         periodWaitingCount: fin.waitingCount,
         periodWaitingTotal: fin.waitingTotal,
@@ -1386,10 +1716,127 @@ export function createPosApp() {
       return productNearestExpiryDays(p);
     },
 
+    formatStockBreakdown(p) {
+      if (!p) return '0';
+      return formatStockBreakdown(p.stock, p.units, p.base_unit);
+    },
+
+    formatUnitPriceBreakdown(u, baseUnit) {
+      return formatUnitPriceBreakdown(u, baseUnit);
+    },
+
+    formatOrderItemBatchBreakdown(item) {
+      const prod = this.products.find((p) => p.id === item?.product_id);
+      return formatBatchAllocations(item, prod?.base_unit || '');
+    },
+
+    orderProfitMarginPct(order) {
+      const grand = Number(order?.grand_total || 0);
+      if (grand <= 0) return '0%';
+      const profit = grand - Number(order?.total_hpp || 0);
+      return `${((profit / grand) * 100).toFixed(1).replace('.', ',')}%`;
+    },
+
+    sortedProductBatches(p) {
+      return sortBatchesFefo(p?.batches || []);
+    },
+
+    batchStatusMeta(batch, allBatches = []) {
+      const d = daysUntil(batch?.expiry_date);
+      if (d !== null && d < 0) {
+        return { tag: `Expired ${Math.abs(d)}h`, tone: 'unpaid', daysLeft: d };
+      }
+      const sellable = sortBatchesFefo(allBatches).filter((x) => {
+        if (Number(x?.remaining_qty || 0) <= 0) return false;
+        const dx = daysUntil(x?.expiry_date);
+        return dx === null || dx >= 0;
+      });
+      const isOldest = sellable.length > 0 && sellable[0].code === batch?.code && sellable[0].expiry_date === batch?.expiry_date;
+      if (isOldest) {
+        return {
+          tag: d !== null && d <= 30 ? `Stok Lama · H-${d}` : 'Stok Lama · Jual Dulu',
+          tone: d !== null && d <= 30 ? 'pending' : 'paid',
+          daysLeft: d,
+        };
+      }
+      if (Number(batch?.remaining_qty || 0) <= 0) {
+        return { tag: 'Habis', tone: 'muted', daysLeft: d };
+      }
+      return {
+        tag: d !== null && d <= 30 ? `Stok Baru · H-${d}` : 'Stok Baru',
+        tone: d !== null && d <= 30 ? 'pending' : 'muted',
+        daysLeft: d,
+      };
+    },
+
+    productHasPriceAlert(productId) {
+      return this.role === 'OWNER' && this.priceAlerts.some((a) => a.product_id === productId);
+    },
+
+    dismissPriceAlert(productId) {
+      this.priceAlerts = this.priceAlerts.filter((a) => a.product_id !== productId);
+    },
+
+    openProductByAlert(alert) {
+      const prod = this.products.find((p) => p.id === alert?.product_id);
+      if (!prod) {
+        this.dismissPriceAlert(alert?.product_id);
+        return;
+      }
+      this.openEditProductDialog(prod);
+    },
+
+    toggleCatalogView() {
+      this.catalogViewMode = this.catalogViewMode === 'grid' ? 'list' : 'grid';
+    },
+
+    openPhotoLightbox(p) {
+      if (!p || !p.photo_url) return;
+      this.activeLightboxProduct = p;
+      this.openDialog('photoLightboxDialog');
+    },
+
+    startVoiceSearch(target = 'cashier') {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) {
+        this.pushToast('Browser ini belum mendukung pencarian suara — silakan ketik kode spidol.');
+        return;
+      }
+      if (this.isListeningVoice) return;
+      try {
+        const rec = new SR();
+        rec.lang = 'id-ID';
+        rec.interimResults = false;
+        rec.maxAlternatives = 1;
+        this.isListeningVoice = true;
+        this.voiceTarget = target;
+        rec.onresult = (evt) => {
+          const text = String(evt.results?.[0]?.[0]?.transcript || '').trim();
+          if (text) {
+            if (target === 'stock') this.stockSearchQuery = text;
+            else this.searchQuery = text;
+            this.pushToast(`Suara terbaca: "${text}"`);
+          }
+        };
+        rec.onerror = () => {
+          this.pushToast('Suara tidak tertangkap — coba ulangi atau ketik kode spidol.');
+        };
+        rec.onend = () => {
+          this.isListeningVoice = false;
+          this.voiceTarget = '';
+        };
+        rec.start();
+      } catch {
+        this.isListeningVoice = false;
+        this.voiceTarget = '';
+        this.pushToast('Pencarian suara tidak tersedia di perangkat ini.');
+      }
+    },
+
     compactProductPriceSummary(p) {
       if (!p || !Array.isArray(p.units) || p.units.length === 0) return '-';
       const first = p.units[0];
-      const baseStr = `${first.unit} ${formatRp(first.retail_price)}`;
+      const baseStr = formatUnitPriceBreakdown(first, p.base_unit);
       const extraCount = p.units.length - 1;
       const hasWs = p.units.some((u) => Number(u.wholesale_price || 0) > 0);
       const tags = [];
@@ -1722,13 +2169,19 @@ export function createPosApp() {
           paidTotal = 0;
         }
 
+        const cashReceived = this.payMethod === 'CASH' ? Math.round(this.cashReceivedNum) : 0;
+        const changeAmount =
+          this.payMethod === 'CASH' ? Math.max(0, Math.round(this.cashReceivedNum - this.cartTotal)) : 0;
+
         const order = this.persistOrderRecord({
           status: finalStatus,
           payment_method: paymentMethod,
           paid_total: paidTotal,
+          cash_received: cashReceived,
+          change_amount: changeAmount,
         });
 
-        this.deductProductStocks(order.items);
+        this.deductProductStocks(order);
         if (finalStatus === 'PAID' && this.payMethod === 'CASH' && this.shift?.status === 'OPEN') {
           this.shift.cash_in_sales = Math.round((this.shift.cash_in_sales || 0) + this.cartTotal);
           this.shift.expected_cash = Math.round(Number(this.shift.expected_cash) + this.cartTotal);
@@ -1758,7 +2211,7 @@ export function createPosApp() {
       });
     },
 
-    persistOrderRecord({ status, payment_method, paid_total }) {
+    persistOrderRecord({ status, payment_method, paid_total, cash_received = 0, change_amount = 0 }) {
       const cust = this.activeCustomer;
       const items = this.cart.map((c) => ({
         product_id: c.product_id,
@@ -1786,6 +2239,8 @@ export function createPosApp() {
             payment_method,
             grand_total: this.cartTotal,
             paid_total,
+            cash_received,
+            change_amount,
             total_hpp: this.cartTotalHpp,
             ordered_at: nowIso,
             items,
@@ -1809,6 +2264,8 @@ export function createPosApp() {
         payment_method,
         grand_total: this.cartTotal,
         paid_total,
+        cash_received,
+        change_amount,
         total_hpp: this.cartTotalHpp,
         created_by: this.role === 'OWNER' ? 'Owner' : 'Karyawan 1',
         ordered_at: nowIso,
@@ -1821,14 +2278,46 @@ export function createPosApp() {
       return newOrder;
     },
 
-    deductProductStocks(items) {
+    deductProductStocks(orderOrItems) {
+      const isOrderObj = !Array.isArray(orderOrItems) && orderOrItems && Array.isArray(orderOrItems.items);
+      const items = isOrderObj ? orderOrItems.items : orderOrItems || [];
+      let recalculatedOrderHpp = 0;
+
       for (const it of items) {
         const prod = this.products.find((p) => p.id === it.product_id);
-        if (!prod) continue;
+        if (!prod) {
+          recalculatedOrderHpp += Math.round(Number(it.qty || 0) * Number(it.unit_hpp || 0));
+          continue;
+        }
         const unitObj = prod.units.find((u) => u.unit === it.unit);
         const conv = unitObj ? unitObj.conversion : it.conversion || 1;
         const baseQty = roundQty(it.qty * conv);
-        prod.stock = roundQty(Math.max(0, prod.stock - baseQty));
+        const res = deductFromBatchesFefo(prod, baseQty);
+        it.batch_allocations = res.allocations;
+        it.line_hpp = res.totalHpp;
+        it.unit_hpp = Math.round(res.totalHpp / Math.max(0.0001, Number(it.qty || 1)));
+        recalculatedOrderHpp += res.totalHpp;
+
+        if (res.depletedWithCostChange) {
+          const { oldCost, newCost } = res.depletedWithCostChange;
+          const remainingAlerts = this.priceAlerts.filter((a) => a.product_id !== prod.id);
+          this.priceAlerts = [
+            {
+              id: `pa-${Date.now()}-${prod.id}`,
+              product_id: prod.id,
+              product_name: prod.name,
+              old_cost: oldCost,
+              new_cost: newCost,
+              created_at: new Date().toISOString(),
+            },
+            ...remainingAlerts,
+          ];
+        }
+      }
+
+      if (isOrderObj) {
+        orderOrItems.total_hpp = Math.round(recalculatedOrderHpp);
+        this.orders = [...this.orders];
       }
       this.products = [...this.products];
     },
@@ -1840,7 +2329,7 @@ export function createPosApp() {
         const unitObj = prod.units.find((u) => u.unit === it.unit);
         const conv = unitObj ? unitObj.conversion : it.conversion || 1;
         const baseQty = roundQty(it.qty * conv);
-        prod.stock = roundQty(prod.stock + baseQty);
+        restoreToBatches(prod, it.batch_allocations, baseQty);
       }
       this.products = [...this.products];
     },
@@ -2014,6 +2503,12 @@ export function createPosApp() {
       if (order.status === 'UNPAID') {
         lines.push(`Dibayar: ${this.formatRp(order.paid_total)}`);
         lines.push(`*Sisa Tagihan: ${this.formatRp(order.grand_total - order.paid_total)}*`);
+      } else if (Number(order.cash_received || 0) > 0) {
+        const change = Number.isFinite(Number(order.change_amount))
+          ? Number(order.change_amount)
+          : Math.max(0, Number(order.cash_received) - Number(order.grand_total || 0));
+        lines.push(`Tunai: ${this.formatRp(order.cash_received)}`);
+        lines.push(`*Kembalian: ${this.formatRp(change)}*`);
       }
       lines.push('');
       lines.push('Terima kasih sudah berbelanja.');
@@ -2027,8 +2522,149 @@ export function createPosApp() {
       return phone ? `https://wa.me/${phone}?text=${text}` : `https://wa.me/?text=${text}`;
     },
 
-    printThermal() {
-      window.print();
+    toggleDirectThermalPrint() {
+      this.directThermalPrint = !this.directThermalPrint;
+      this.pushToast(
+        this.directThermalPrint
+          ? 'Cetak langsung Bluetooth ESC/POS aktif.'
+          : 'Cetak dialihkan ke dialog print browser.'
+      );
+    },
+
+    async checkThermalPrinterStatus() {
+      if (typeof window === 'undefined' || window.location.protocol === 'file:') {
+        this.thermalPrinterStatus = {
+          checked: true,
+          bridgeOnline: false,
+          ready: false,
+          code: 'FILE_PROTOCOL',
+          device: '/dev/rfcomm0',
+          message: 'Mode file lokal (cetak lewat dialog browser).',
+          hint: '',
+        };
+        return;
+      }
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 2500);
+      try {
+        const res = await fetch('/api/print/status', { signal: ctrl.signal, cache: 'no-store' });
+        if (!res.ok) {
+          this.thermalPrinterStatus = {
+            checked: true,
+            bridgeOnline: false,
+            ready: false,
+            code: 'NO_BRIDGE',
+            device: '/dev/rfcomm0',
+            message: 'Server statis biasa (fallback dialog print browser).',
+            hint: 'Jalankan: python3 scripts/serve_pos.py',
+          };
+          return;
+        }
+        const data = await res.json();
+        this.thermalPrinterStatus = {
+          checked: true,
+          bridgeOnline: true,
+          ready: Boolean(data.ready),
+          code: data.code || '',
+          device: data.device || '/dev/rfcomm0',
+          message: data.message || '',
+          hint: data.hint || '',
+        };
+      } catch {
+        this.thermalPrinterStatus = {
+          checked: true,
+          bridgeOnline: false,
+          ready: false,
+          code: 'OFFLINE',
+          device: '/dev/rfcomm0',
+          message: 'Bridge printer lokal tidak aktif (pakai dialog print browser).',
+          hint: 'Jalankan: python3 scripts/serve_pos.py',
+        };
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+
+    async sendThermalPrintPayload(payload, { allowBrowserFallback = true } = {}) {
+      if (this.isPrintingThermal) return false;
+      this.isPrintingThermal = true;
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 8000);
+
+      try {
+        const res = await fetch('/api/print/thermal', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: ctrl.signal,
+        });
+
+        if (res.status === 404 || res.status === 405 || res.status === 501) {
+          if (allowBrowserFallback) {
+            window.print();
+            return true;
+          }
+          this.pushToast('Bridge printer belum berjalan. Jalankan: python3 scripts/serve_pos.py');
+          return false;
+        }
+
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) {
+          this.pushToast(data.message || 'Struk tercetak di printer 58mm.');
+          return true;
+        }
+
+        await this.checkThermalPrinterStatus();
+        const detail = data.hint ? `${data.message} (${data.hint})` : data.message || 'Gagal mencetak ke printer 58mm.';
+        this.pushToast(detail);
+        return false;
+      } catch (err) {
+        if (err?.name === 'AbortError') {
+          this.pushToast('Printer 58mm tidak merespons (timeout 8 detik). Cek daya & koneksi Bluetooth.');
+          return false;
+        }
+        if (allowBrowserFallback) {
+          window.print();
+          return true;
+        }
+        this.pushToast('Bridge printer lokal tidak terjangkau.');
+        return false;
+      } finally {
+        clearTimeout(timer);
+        this.isPrintingThermal = false;
+      }
+    },
+
+    get printerColumns() {
+      return Number(this.printerPaperMm) === 58 ? 32 : 48;
+    },
+
+    setPrinterPaperMm(mm) {
+      this.printerPaperMm = Number(mm) === 58 ? 58 : 80;
+      this.pushToast(
+        this.printerPaperMm === 80
+          ? 'Lebar kertas printer diatur ke 80mm (48 kolom).'
+          : 'Lebar kertas printer diatur ke 58mm (32 kolom).'
+      );
+    },
+
+    async printThermal() {
+      if (!this.directThermalPrint || !this.activeReceiptOrder) {
+        window.print();
+        return;
+      }
+      await this.sendThermalPrintPayload(
+        { store: this.store, order: this.activeReceiptOrder, columns: this.printerColumns },
+        { allowBrowserFallback: true }
+      );
+    },
+
+    async testPrintThermal() {
+      await this.sendThermalPrintPayload(
+        { test: true, store_name: this.store.name, columns: this.printerColumns },
+        { allowBrowserFallback: false }
+      );
+      await this.checkThermalPrinterStatus();
     },
 
     // --- Product Row Popup & Shared Dynamic Multi-Unit Helpers ---
@@ -2059,6 +2695,74 @@ export function createPosApp() {
       form.units.splice(idx, 1);
     },
 
+    // --- Product Photo (WebP Client-Side Compression) & Batch Row Helpers ---
+    async handleProductPhotoChange(event, form) {
+      const file = event?.target?.files?.[0];
+      if (!file || !form) return;
+      form.photo_compressing = true;
+      form.error = '';
+      try {
+        const res = await compressImageToWebp(file, 320, 0.78);
+        form.photo_url = res.dataUrl;
+        this.pushToast(`Foto terkompresi WebP (${res.sizeKb} KB).`);
+      } catch (err) {
+        form.error = err?.message || 'Gagal memproses foto produk.';
+      } finally {
+        form.photo_compressing = false;
+        if (event?.target) event.target.value = '';
+      }
+    },
+
+    removeProductPhoto(form) {
+      if (!form) return;
+      form.photo_url = '';
+    },
+
+    onToggleTrackExpiry(form) {
+      if (!form) return;
+      form.track_expiry = !form.track_expiry;
+      if (form.track_expiry && (!Array.isArray(form.batches) || form.batches.length === 0)) {
+        form.batches = [
+          {
+            code: '',
+            expiry_date: '',
+            remaining_qty: String(form.stock || '0'),
+            unit_cost: String(form.cost_price || '0'),
+            notes: '',
+            received_at: new Date().toISOString(),
+          },
+        ];
+      }
+    },
+
+    addBatchRowTo(form) {
+      if (!form) return;
+      if (!Array.isArray(form.batches)) form.batches = [];
+      form.batches.push({
+        code: '',
+        expiry_date: '',
+        remaining_qty: '0',
+        unit_cost: String(form.cost_price || '0'),
+        notes: '',
+        received_at: new Date().toISOString(),
+      });
+    },
+
+    removeBatchRowFrom(form, idx) {
+      if (!form || !Array.isArray(form.batches) || form.batches.length <= 1) return;
+      form.batches.splice(idx, 1);
+    },
+
+    formBatchesTotalStock(form) {
+      if (!form || !Array.isArray(form.batches)) return 0;
+      return roundQty(
+        form.batches.reduce(
+          (s, b) => s + Math.max(0, roundQty(String(b.remaining_qty || '0').replace(',', '.'))),
+          0
+        )
+      );
+    },
+
     // --- Owner: Add New Product ---
     openAddProductDialog() {
       if (this.role !== 'OWNER') return;
@@ -2069,6 +2773,10 @@ export function createPosApp() {
         cost_price: '',
         stock: '10',
         min_stock: '5',
+        track_expiry: false,
+        photo_url: '',
+        photo_compressing: false,
+        batches: [],
         units: [
           {
             unit: 'PAK',
@@ -2091,7 +2799,7 @@ export function createPosApp() {
 
       const name = f.name.trim();
       const cost = parseRupiahInput(f.cost_price);
-      const stock = Math.max(0, roundQty(String(f.stock || '0').replace(',', '.')));
+      let stock = Math.max(0, roundQty(String(f.stock || '0').replace(',', '.')));
       const minStock = Math.max(0, roundQty(String(f.min_stock || '0').replace(',', '.')));
 
       if (!name) {
@@ -2103,6 +2811,17 @@ export function createPosApp() {
       if (parsedUnits.error) {
         f.error = parsedUnits.error;
         return;
+      }
+
+      let batches = [];
+      if (f.track_expiry) {
+        const parsedBatches = parseAndValidateBatches(f.batches, cost);
+        if (parsedBatches.error) {
+          f.error = parsedBatches.error;
+          return;
+        }
+        batches = parsedBatches.batches;
+        stock = parsedBatches.totalStock;
       }
 
       const nextId = Math.max(0, ...this.products.map((p) => p.id)) + 1;
@@ -2122,9 +2841,10 @@ export function createPosApp() {
         stock,
         min_stock: minStock,
         cost_price: cost,
-        track_expiry: false,
+        track_expiry: Boolean(f.track_expiry),
+        photo_url: f.photo_url || '',
         is_active: true,
-        batches: [],
+        batches,
         units: parsedUnits.units,
       };
 
@@ -2133,7 +2853,7 @@ export function createPosApp() {
       this.pushToast(`Barang "${newProd.name}" berhasil ditambahkan.`);
     },
 
-    // --- Owner: Complete Edit Product (Editable units, conversions, add/remove unit) ---
+    // --- Owner: Complete Edit Product (Editable units, expiry batches, photo) ---
     openEditProductDialog(product) {
       if (this.role !== 'OWNER' || !product) return;
       this.editProductForm = {
@@ -2147,6 +2867,17 @@ export function createPosApp() {
         cost_price: String(product.cost_price ?? 0),
         min_stock: String(product.min_stock ?? 0),
         is_active: product.is_active !== false,
+        track_expiry: Boolean(product.track_expiry),
+        photo_url: product.photo_url || '',
+        photo_compressing: false,
+        batches: sortBatchesFefo(product.batches || []).map((b) => ({
+          code: b.code || '',
+          expiry_date: b.expiry_date || '',
+          remaining_qty: String(b.remaining_qty ?? 0),
+          unit_cost: String(b.unit_cost ?? product.cost_price ?? 0),
+          notes: b.notes || '',
+          received_at: b.received_at || new Date().toISOString(),
+        })),
         units: product.units.map((u) => ({
           unit: u.unit,
           conversion: String(u.conversion ?? 1),
@@ -2182,15 +2913,29 @@ export function createPosApp() {
         return;
       }
 
+      if (f.track_expiry) {
+        const parsedBatches = parseAndValidateBatches(f.batches, cost);
+        if (parsedBatches.error) {
+          f.error = parsedBatches.error;
+          return;
+        }
+        prod.batches = parsedBatches.batches;
+        prod.stock = parsedBatches.totalStock;
+      }
+      // Note: If track_expiry toggled OFF, old prod.batches are kept intact (non-destructive)
+
       prod.name = name;
       prod.alias = f.alias.trim();
       prod.rack = rack;
       prod.cost_price = cost;
       prod.min_stock = minStock;
       prod.is_active = f.is_active;
+      prod.track_expiry = Boolean(f.track_expiry);
+      prod.photo_url = f.photo_url || '';
       prod.base_unit = parsedUnits.baseUnit;
       prod.units = parsedUnits.units;
 
+      this.dismissPriceAlert(prod.id);
       this.products = [...this.products];
       this.repriceCart();
       this.saveState();
@@ -2198,15 +2943,19 @@ export function createPosApp() {
       this.pushToast(`Barang "${prod.name}" diperbarui.`);
     },
 
-    // --- Stock-In (Owner Only) ---
+    // --- Stock-In (Owner Only, with Multi-Unit Auto-Conversion!) ---
     openStockInDialog(product = null) {
       if (this.role !== 'OWNER') return;
       const target = product || this.products[0];
+      const defaultUnit = target?.units?.[0]?.unit || target?.base_unit || 'PCS';
+      const defaultConv = target?.units?.[0]?.conversion || 1;
       this.stockInForm = {
         product_id: target.id,
+        unit_name: defaultUnit,
         qty: '',
-        unit_cost: String(target.cost_price),
+        unit_buy_price: String(Math.round((target.cost_price || 0) * defaultConv)),
         expiry_date: '',
+        notes: '',
         error: '',
       };
       this.openDialog('stockInDialog');
@@ -2216,31 +2965,185 @@ export function createPosApp() {
       return this.products.find((p) => p.id === Number(this.stockInForm.product_id)) || null;
     },
 
+    get stockInSelectedUnit() {
+      const prod = this.stockInSelectedProduct;
+      if (!prod || !Array.isArray(prod.units) || prod.units.length === 0) return null;
+      return prod.units.find((u) => u.unit === this.stockInForm.unit_name) || prod.units[0];
+    },
+
+    get stockInConversionPreview() {
+      const prod = this.stockInSelectedProduct;
+      const unitObj = this.stockInSelectedUnit;
+      const qty = roundQty(String(this.stockInForm.qty || '0').replace(',', '.'));
+      const buyPrice = parseRupiahInput(this.stockInForm.unit_buy_price);
+      const conv = unitObj ? Number(unitObj.conversion || 1) : 1;
+      const res = computeStockInConversion(qty, buyPrice, conv);
+      return {
+        ...res,
+        conversion: conv,
+        unitName: unitObj?.unit || prod?.base_unit || 'PCS',
+        baseUnit: prod?.base_unit || 'PCS',
+      };
+    },
+
+    onStockInProductChange() {
+      const prod = this.stockInSelectedProduct;
+      if (!prod) return;
+      const firstUnit = prod.units?.[0];
+      this.stockInForm.unit_name = firstUnit ? firstUnit.unit : prod.base_unit;
+      const conv = firstUnit ? Number(firstUnit.conversion || 1) : 1;
+      this.stockInForm.unit_buy_price = String(Math.round((prod.cost_price || 0) * conv));
+      this.stockInForm.expiry_date = '';
+      this.stockInForm.notes = '';
+      this.stockInForm.error = '';
+    },
+
+    onStockInUnitChange() {
+      const prod = this.stockInSelectedProduct;
+      const unitObj = this.stockInSelectedUnit;
+      if (!prod || !unitObj) return;
+      this.stockInForm.unit_buy_price = String(
+        Math.round((prod.cost_price || 0) * Number(unitObj.conversion || 1))
+      );
+    },
+
     submitStockIn() {
       const prod = this.stockInSelectedProduct;
-      const qty = roundQty(String(this.stockInForm.qty || '0').replace(',', '.'));
+      const qtyInput = roundQty(String(this.stockInForm.qty || '0').replace(',', '.'));
       this.stockInForm.error = '';
-      if (!prod || qty <= 0) {
+      if (!prod || qtyInput <= 0) {
         this.stockInForm.error = 'Pilih barang & isi jumlah masuk > 0.';
         return;
       }
+      if (prod.track_expiry && !/^\d{4}-\d{2}-\d{2}$/.test(String(this.stockInForm.expiry_date || ''))) {
+        this.stockInForm.error = 'Barang berkadaluarsa wajib diisi tanggal EXP-nya.';
+        return;
+      }
+      const preview = this.stockInConversionPreview;
       this.withSubmitLock(() => {
-        prod.stock = roundQty(prod.stock + qty);
-        const newCost = parseRupiahInput(this.stockInForm.unit_cost);
-        if (newCost > 0) prod.cost_price = newCost;
-        if (prod.track_expiry && this.stockInForm.expiry_date) {
-          prod.batches = [
+        const addedBaseQty = preview.baseQty;
+        const unitCostPerBase = preview.unitCostPerBase > 0 ? preview.unitCostPerBase : prod.cost_price;
+
+        if (prod.track_expiry) {
+          prod.batches = sortBatchesFefo([
             ...(prod.batches || []),
             {
               code: `IN-${Date.now().toString().slice(-4)}`,
               expiry_date: this.stockInForm.expiry_date,
-              remaining_qty: qty,
+              remaining_qty: addedBaseQty,
+              unit_cost: unitCostPerBase,
+              notes: String(this.stockInForm.notes || '').trim() || 'Stok baru masuk',
+              received_at: new Date().toISOString(),
             },
-          ];
+          ]);
+          prod.stock = roundQty(
+            prod.batches.reduce((s, b) => s + Math.max(0, Number(b.remaining_qty || 0)), 0)
+          );
+        } else {
+          prod.stock = roundQty(prod.stock + addedBaseQty);
+          if (unitCostPerBase > 0) prod.cost_price = unitCostPerBase;
         }
+        // Only update default cost_price immediately if no older batch remains
+        if (prod.track_expiry) {
+          const hasOlderRemaining = prod.batches.some(
+            (b) => b.remaining_qty > 0 && b.expiry_date < this.stockInForm.expiry_date
+          );
+          if (!hasOlderRemaining && unitCostPerBase > 0) {
+            prod.cost_price = unitCostPerBase;
+          }
+        }
+
         this.products = [...this.products];
         this.closeDialog('stockInDialog');
-        this.pushToast(`+${qty} ${prod.base_unit} ${prod.name} tersimpan.`);
+        this.pushToast(
+          `+${addedBaseQty} ${prod.base_unit} ${prod.name} tersimpan (HPP ${this.formatRp(unitCostPerBase)}/${prod.base_unit}).`
+        );
+      });
+    },
+
+    // --- Owner: Tarik Batch (Rusak / Expired vs Retur Supplier) ---
+    openWriteOffDialog(product, batch) {
+      if (this.role !== 'OWNER' || !product || !batch) return;
+      const maxQty = roundQty(Math.max(0, Number(batch.remaining_qty || 0)));
+      if (maxQty <= 0) return;
+      const d = daysUntil(batch.expiry_date);
+      this.writeOffForm = {
+        product_id: product.id,
+        product_name: product.name,
+        base_unit: product.base_unit,
+        batch_code: batch.code,
+        expiry_date: batch.expiry_date || '',
+        max_qty: maxQty,
+        unit_cost: Number(batch.unit_cost || product.cost_price || 0),
+        qty: String(maxQty),
+        type: 'EXPIRED_DAMAGED',
+        reason: d !== null && d < 0 ? 'Lewat tanggal kadaluarsa' : 'Kemasan rusak / tidak layak jual',
+        error: '',
+      };
+      this.openDialog('writeOffDialog');
+    },
+
+    submitWriteOff() {
+      if (this.role !== 'OWNER') return;
+      const f = this.writeOffForm;
+      f.error = '';
+      const qty = roundQty(String(f.qty || '0').replace(',', '.'));
+      if (!Number.isFinite(qty) || qty <= 0 || qty > f.max_qty) {
+        f.error = `Jumlah tarik harus antara 1 sampai ${f.max_qty} ${f.base_unit}.`;
+        return;
+      }
+      const prod = this.products.find((p) => p.id === f.product_id);
+      if (!prod) return;
+      const batch = (prod.batches || []).find((b) => b.code === f.batch_code);
+      if (!batch) return;
+
+      this.withSubmitLock(() => {
+        batch.remaining_qty = roundQty(Math.max(0, Number(batch.remaining_qty || 0) - qty));
+        prod.stock = roundQty(
+          prod.batches.reduce((s, b) => s + Math.max(0, Number(b.remaining_qty || 0)), 0)
+        );
+        const unitCost = Number(batch.unit_cost || f.unit_cost || prod.cost_price || 0);
+        const isDamage = f.type === 'EXPIRED_DAMAGED';
+        const lossAmount = isDamage ? Math.round(qty * unitCost) : 0;
+
+        this.stockWriteOffs = [
+          {
+            id: `wo-${Date.now()}`,
+            product_id: prod.id,
+            product_name: prod.name,
+            batch_code: batch.code,
+            type: f.type,
+            qty,
+            base_unit: prod.base_unit,
+            unit_cost: unitCost,
+            loss_amount: lossAmount,
+            reason: f.reason.trim() || (isDamage ? 'Rusak / Expired' : 'Retur Supplier'),
+            created_at: new Date().toISOString(),
+            actor: 'Owner',
+          },
+          ...this.stockWriteOffs,
+        ];
+
+        // Sync editProductForm live if currently open for this product
+        if (this.editProductForm?.id === prod.id) {
+          this.editProductForm.stock = prod.stock;
+          this.editProductForm.batches = sortBatchesFefo(prod.batches).map((b) => ({
+            code: b.code,
+            expiry_date: b.expiry_date || '',
+            remaining_qty: String(b.remaining_qty ?? 0),
+            unit_cost: String(b.unit_cost ?? prod.cost_price ?? 0),
+            notes: b.notes || '',
+            received_at: b.received_at || new Date().toISOString(),
+          }));
+        }
+
+        this.products = [...this.products];
+        this.closeDialog('writeOffDialog');
+        this.pushToast(
+          isDamage
+            ? `${qty} ${prod.base_unit} ${prod.name} ditarik (kerugian ${this.formatRp(lossAmount)} tercatat di Laporan).`
+            : `${qty} ${prod.base_unit} ${prod.name} dicatat Retur Supplier (stok dikurangi tanpa rugi).`
+        );
       });
     },
 
