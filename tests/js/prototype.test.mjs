@@ -589,4 +589,27 @@ test('Wise Laporan state: unified hero stats, chart bar toggle, top 5 preview, a
   app.jumpToLaporanSection('laporan-piutang');
   assert.equal(app.activeTab, 'laporan');
   assert.equal(app.reportSubTab, 'keuangan');
+
+  // Multi-month custom range (> 45 days) groups by calendar month instead of "Mg 1..5"
+  app.reportPeriod = 'custom';
+  app.reportStartDate = '2026-07-30';
+  app.reportEndDate = '2026-12-06';
+  const multiMonth = app.reportTrendData;
+  assert.deepEqual(
+    multiMonth.map((b) => b.label),
+    ['Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des']
+  );
+  assert.equal(multiMonth[0].revenue, 0);
+  assert.equal(multiMonth[0].heightPct, 4);
+  assert.ok(multiMonth[4].revenue > 0 && multiMonth[5].revenue > 0);
+
+  // Full-year custom range caps cleanly at <= 6 grouped month bars
+  app.reportStartDate = '2026-01-01';
+  app.reportEndDate = '2026-12-31';
+  const fullYear = app.reportTrendData;
+  assert.equal(fullYear.length, 6);
+  assert.deepEqual(
+    fullYear.map((b) => b.label),
+    ['Jan–Feb', 'Mar–Apr', 'Mei–Jun', 'Jul–Agu', 'Sep–Okt', 'Nov–Des']
+  );
 });

@@ -1609,20 +1609,22 @@ export function createPosApp() {
       );
       const totalDays = Math.max(1, Math.round((endMs - startMs) / 86_400_000));
       const shortDays = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+      const shortMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
       const bars = [];
 
-      if (this.reportPeriod === 'today') {
+      if (this.reportPeriod === 'today' || totalDays === 1) {
         const d = new Date(startMs);
         const rev = validOrders.reduce((s, o) => s + o.grand_total, 0);
         const prof = rev - validOrders.reduce((s, o) => s + (o.total_hpp || 0), 0);
+        const isToday = isSameLocalDay(d, new Date());
         bars.push({
-          label: 'Hari ini',
-          rangeLabel: 'Hari ini (' + formatShortDate(d.toISOString()) + ')',
+          label: isToday ? 'Hari ini' : `${d.getDate()} ${shortMonths[d.getMonth()]}`,
+          rangeLabel: (isToday ? 'Hari ini (' : '') + formatShortDate(d.toISOString()) + (isToday ? ')' : ''),
           revenue: rev,
           profit: prof,
           orderCount: validOrders.length,
         });
-      } else if (totalDays <= 14) {
+      } else if (totalDays <= 7) {
         const count = totalDays;
         for (let i = 0; i < count; i += 1) {
           const d = new Date(startMs + i * 86_400_000);
@@ -1637,9 +1639,9 @@ export function createPosApp() {
             orderCount: dayOrders.length,
           });
         }
-      } else {
-        // Weekly buckets (4–5 bars) for 30-day or long custom ranges!
-        const bucketCount = Math.min(5, Math.ceil(totalDays / 7));
+      } else if (totalDays <= 45) {
+        // Weekly buckets (2–5 bars) for 8–45 day ranges
+        const bucketCount = Math.min(5, Math.max(2, Math.ceil(totalDays / 7)));
         const span = Math.ceil(totalDays / bucketCount);
         for (let b = 0; b < bucketCount; b += 1) {
           const bStart = startMs + b * span * 86_400_000;
@@ -1660,13 +1662,59 @@ export function createPosApp() {
             orderCount: bucketOrders.length,
           });
         }
+      } else {
+        // Calendar-month buckets for multi-month custom ranges (> 45 days)
+        const s0 = new Date(startMs);
+        const e0 = new Date(endMs);
+        const monthSlices = [];
+        let curY = s0.getFullYear();
+        let curM = s0.getMonth();
+        const endY = e0.getFullYear();
+        const endM = e0.getMonth();
+        while (curY < endY || (curY === endY && curM <= endM)) {
+          const mStart = Math.max(startMs, new Date(curY, curM, 1, 0, 0, 0, 0).getTime());
+          const mEnd = Math.min(endMs, new Date(curY, curM + 1, 0, 23, 59, 59, 999).getTime());
+          monthSlices.push({ year: curY, month: curM, start: mStart, end: mEnd });
+          curM += 1;
+          if (curM > 11) {
+            curM = 0;
+            curY += 1;
+          }
+        }
+
+        const multiYear = s0.getFullYear() !== e0.getFullYear();
+        const groupSize = monthSlices.length > 6 ? Math.ceil(monthSlices.length / 6) : 1;
+        for (let i = 0; i < monthSlices.length; i += groupSize) {
+          const group = monthSlices.slice(i, i + groupSize);
+          const first = group[0];
+          const last = group[group.length - 1];
+          const bucketOrders = validOrders.filter((o) => {
+            const t = new Date(o.ordered_at).getTime();
+            return t >= first.start && t <= last.end;
+          });
+          const rev = bucketOrders.reduce((s, o) => s + o.grand_total, 0);
+          const prof = rev - bucketOrders.reduce((s, o) => s + (o.total_hpp || 0), 0);
+          const sDate = new Date(first.start);
+          const eDate = new Date(last.end);
+          const label =
+            group.length === 1
+              ? (multiYear ? `${shortMonths[first.month]} '${String(first.year).slice(-2)}` : shortMonths[first.month])
+              : `${shortMonths[first.month]}–${shortMonths[last.month]}`;
+          bars.push({
+            label,
+            rangeLabel: `${sDate.getDate()} ${shortMonths[sDate.getMonth()]} – ${eDate.getDate()} ${shortMonths[eDate.getMonth()]} ${eDate.getFullYear()}`,
+            revenue: rev,
+            profit: prof,
+            orderCount: bucketOrders.length,
+          });
+        }
       }
 
       const maxRev = Math.max(1, ...bars.map((b) => b.revenue));
       return bars.map((b, idx) => ({
         ...b,
         idx,
-        heightPct: b.revenue === 0 ? 6 : Math.max(14, Math.round((b.revenue / maxRev) * 100)),
+        heightPct: b.revenue === 0 ? 4 : Math.max(14, Math.round((b.revenue / maxRev) * 100)),
       }));
     },
 
