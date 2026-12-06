@@ -341,7 +341,7 @@ export const TUTORIAL_MISSIONS = Object.freeze([
         mode: 'info',
         selector: '[data-tour="cart-batch-picker"]',
         title: 'Pilih Stok Lama atau Stok Baru',
-        body: 'Di sini kasir bisa ketuk Stok Lama atau Stok Baru sesuai barang fisik yang diambil — HPP & laba otomatis dihitung akurat!',
+        body: 'Ketuk Stok Lama atau Stok Baru sesuai barang fisik yang diambil. Harga jual hanya berubah jika Owner mengisi Harga Jual Batch saat + Stok; jika kosong, harga jual tetap normal sambil HPP & laba dicatat akurat per batch.',
       },
     ],
   },
@@ -382,7 +382,7 @@ export const TUTORIAL_MISSIONS = Object.freeze([
         mode: 'info',
         selector: '[data-tour="stockin-form-body"]',
         title: 'Otomatis Hitung HPP & Batch Baru',
-        body: 'Jika HPP kulak naik, sistem otomatis memberi pengingat "Cek Harga Jual" di Beranda agar margin toko tidak tergerus.',
+        body: 'Isi Harga Jual Batch Baru (opsional) jika batch baru punya harga jual beda, atau biarkan kosong agar ikut harga normal. Jika HPP naik, pengingat "Cek Harga Jual" muncul di Beranda.',
       },
     ],
   },
@@ -960,6 +960,8 @@ export function parseAndValidateBatches(batchRows, fallbackCost = 0, requireExpi
     }
     const parsedCost = parseRupiahInput(r.unit_cost);
     const unitCost = parsedCost > 0 ? parsedCost : Math.max(0, Number(fallbackCost || 0));
+    const parsedSell = parseRupiahInput(r.sell_price);
+    const sellPrice = parsedSell > 0 ? parsedSell : 0;
     const code =
       String(r.code || '').trim() ||
       `B-${expiryDate.replaceAll('-', '').slice(2)}-${i + 1}`;
@@ -968,6 +970,7 @@ export function parseAndValidateBatches(batchRows, fallbackCost = 0, requireExpi
       expiry_date: expiryDate,
       remaining_qty: qty,
       unit_cost: unitCost,
+      sell_price: sellPrice,
       notes: String(r.notes || '').trim(),
       received_at: r.received_at || new Date().toISOString(),
     });
@@ -2031,8 +2034,8 @@ function createTourController(app) {
         const p0 = app.products[0];
         if (p0 && (!Array.isArray(p0.batches) || p0.batches.length < 2)) {
           p0.batches = [
-            { code: `OLD-${p0.id}`, expiry_date: '', remaining_qty: Math.max(100, p0.stock || 500), unit_cost: Number(p0.cost_price || 330), notes: 'Stok lama', received_at: '2026-01-01T00:00:00.000Z' },
-            { code: `NEW-${p0.id}`, expiry_date: '', remaining_qty: 1000, unit_cost: Number(p0.cost_price || 330) + 20, notes: 'Stok baru masuk', received_at: new Date().toISOString() },
+            { code: `OLD-${p0.id}`, expiry_date: '', remaining_qty: Math.max(100, p0.stock || 500), unit_cost: Number(p0.cost_price || 330), sell_price: 0, notes: 'Stok lama', received_at: '2026-01-01T00:00:00.000Z' },
+            { code: `NEW-${p0.id}`, expiry_date: '', remaining_qty: 1000, unit_cost: Number(p0.cost_price || 330) + 20, sell_price: 500, notes: 'Stok baru masuk', received_at: new Date().toISOString() },
           ];
           p0.stock = p0.batches.reduce((s, b) => s + b.remaining_qty, 0);
         }
@@ -2225,6 +2228,7 @@ export function createPosApp() {
       unit_name: '',
       qty: '',
       unit_buy_price: '',
+      sell_price: '',
       expiry_date: '',
       notes: '',
       error: '',
@@ -3503,9 +3507,14 @@ export function createPosApp() {
       if (!prod || !unitObj) return;
       const pricing = this.unitPricingMeta(unitObj, item.qty);
       const batch = (prod.batches || []).find((b) => b.code === item.selected_batch_code);
-      const baseDelta = batch ? Number(batch.unit_cost || 0) - Number(prod.cost_price || 0) : 0;
-      item.unit_price = Math.max(0, Math.round(pricing.price + baseDelta * item.conversion));
-      item.price_reason = pricing.reason;
+      const customBatchSell = batch ? Number(batch.sell_price || 0) : 0;
+      if (customBatchSell > 0) {
+        item.unit_price = Math.round(customBatchSell * item.conversion);
+        item.price_reason = 'Harga Batch';
+      } else {
+        item.unit_price = pricing.price;
+        item.price_reason = pricing.reason;
+      }
       item.unit_hpp = Math.round((batch ? Number(batch.unit_cost || 0) : Number(prod.cost_price || 0)) * item.conversion);
     },
 
@@ -3517,13 +3526,7 @@ export function createPosApp() {
         this.cart = this.cart.filter((_, i) => i !== index);
       } else {
         item.qty = next;
-        const prod = this.products.find((p) => p.id === item.product_id);
-        const unitObj = prod?.units.find((u) => u.unit === item.unit);
-        if (unitObj) {
-          const pricing = this.unitPricingMeta(unitObj, next);
-          item.unit_price = pricing.price;
-          item.price_reason = pricing.reason;
-        }
+        this.recomputeCartItemPrice(item);
         this.cart = [...this.cart];
       }
     },
@@ -4381,6 +4384,7 @@ export function createPosApp() {
           expiry_date: b.expiry_date || '',
           remaining_qty: String(b.remaining_qty ?? 0),
           unit_cost: String(b.unit_cost ?? product.cost_price ?? 0),
+          sell_price: b.sell_price ? String(b.sell_price) : '',
           notes: b.notes || '',
           received_at: b.received_at || new Date().toISOString(),
         })),
@@ -4460,6 +4464,7 @@ export function createPosApp() {
         unit_name: defaultUnit,
         qty: '',
         unit_buy_price: String(Math.round((target.cost_price || 0) * defaultConv)),
+        sell_price: '',
         expiry_date: '',
         notes: '',
         error: '',
@@ -4499,6 +4504,7 @@ export function createPosApp() {
       this.stockInForm.unit_name = firstUnit ? firstUnit.unit : prod.base_unit;
       const conv = firstUnit ? Number(firstUnit.conversion || 1) : 1;
       this.stockInForm.unit_buy_price = String(Math.round((prod.cost_price || 0) * conv));
+      this.stockInForm.sell_price = '';
       this.stockInForm.expiry_date = '';
       this.stockInForm.notes = '';
       this.stockInForm.error = '';
@@ -4529,6 +4535,8 @@ export function createPosApp() {
       this.withSubmitLock(() => {
         const addedBaseQty = preview.baseQty;
         const unitCostPerBase = preview.unitCostPerBase > 0 ? preview.unitCostPerBase : prod.cost_price;
+        const customSellPrice = parseRupiahInput(this.stockInForm.sell_price);
+        const batchSellPrice = customSellPrice > 0 ? customSellPrice : 0;
 
         if (prod.track_expiry) {
           prod.batches = sortBatchesFefo([
@@ -4538,6 +4546,7 @@ export function createPosApp() {
               expiry_date: this.stockInForm.expiry_date,
               remaining_qty: addedBaseQty,
               unit_cost: unitCostPerBase,
+              sell_price: batchSellPrice,
               notes: String(this.stockInForm.notes || '').trim() || 'Stok baru masuk',
               received_at: new Date().toISOString(),
             },
@@ -4553,6 +4562,7 @@ export function createPosApp() {
               expiry_date: '',
               remaining_qty: roundQty(prod.stock),
               unit_cost: Number(prod.cost_price || 0),
+              sell_price: 0,
               notes: 'Stok lama',
               received_at: '2026-01-01T00:00:00.000Z',
             });
@@ -4562,6 +4572,7 @@ export function createPosApp() {
             expiry_date: '',
             remaining_qty: addedBaseQty,
             unit_cost: unitCostPerBase,
+            sell_price: batchSellPrice,
             notes: String(this.stockInForm.notes || '').trim() || 'Stok baru masuk',
             received_at: new Date().toISOString(),
           });

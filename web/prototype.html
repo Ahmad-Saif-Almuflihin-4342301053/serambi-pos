@@ -2861,7 +2861,7 @@
                         </template>
                       </div>
                     </div>
-                    <div :class="editProductForm.track_expiry ? 'grid-cols-3' : 'grid-cols-2'" class="grid gap-2">
+                    <div :class="editProductForm.track_expiry ? 'grid-cols-2' : 'grid-cols-3'" class="grid gap-2">
                       <template x-if="editProductForm.track_expiry">
                         <div>
                           <label :for="'ep-b-exp-' + bIdx" class="block text-[11px] text-[var(--text-muted)]">Tgl EXP *</label>
@@ -2875,6 +2875,10 @@
                       <div>
                         <label :for="'ep-b-cost-' + bIdx" class="block text-[11px] text-[var(--text-muted)]">HPP Batch</label>
                         <input :id="'ep-b-cost-' + bIdx" x-model="b.unit_cost" type="text" inputmode="numeric" class="mt-1 min-h-[38px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs tabular-nums">
+                      </div>
+                      <div>
+                        <label :for="'ep-b-sell-' + bIdx" class="block text-[11px] text-[var(--text-muted)]">Harga Jual</label>
+                        <input :id="'ep-b-sell-' + bIdx" x-model="b.sell_price" type="text" inputmode="numeric" placeholder="Normal" class="mt-1 min-h-[38px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs tabular-nums">
                       </div>
                     </div>
                     <input x-model="b.notes" type="text" placeholder="Catatan lokasi (opsional, mis. Rak depan / Gudang)" class="min-h-[36px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3 text-xs">
@@ -2992,6 +2996,10 @@
         <div class="flex items-center justify-between rounded-2xl bg-[var(--canvas-subtle)] px-3.5 py-2.5 text-xs">
           <span class="text-[var(--text-muted)]">Hasil Konversi</span>
           <strong class="tabular-nums text-[#163300] dark:text-[#9FE870]" x-text="'+' + stockInConversionPreview.baseQty + ' ' + stockInConversionPreview.baseUnit + ' · HPP ' + formatRp(stockInConversionPreview.unitCostPerBase) + '/' + stockInConversionPreview.baseUnit"></strong>
+        </div>
+        <div>
+          <label for="si-sell" class="block text-xs font-medium text-[var(--text-muted)]" x-text="'Harga Jual Batch Baru / ' + stockInConversionPreview.baseUnit + ' (opsional)'"></label>
+          <input id="si-sell" x-model="stockInForm.sell_price" type="text" inputmode="numeric" placeholder="Kosong = ikut harga jual normal" class="mt-1 min-h-[44px] w-full rounded-2xl bg-[var(--canvas-subtle)] px-3 text-xs font-bold tabular-nums">
         </div>
         <template x-if="stockInSelectedProduct?.track_expiry">
           <div class="grid grid-cols-2 gap-2.5">

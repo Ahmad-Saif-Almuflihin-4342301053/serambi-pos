@@ -731,3 +731,51 @@ test('deductFromBatchesFefo supports preferredBatchCode for both expiring and no
   assert.equal(nonExpProd.batches[0].remaining_qty, 10);
   assert.equal(nonExpProd.stock, 25);
 });
+
+test('Hybrid custom batch selling price: no auto HPP-delta mutation, respects optional batch.sell_price', () => {
+  // parseAndValidateBatches preserves optional sell_price (0 when empty)
+  const parsed = parseAndValidateBatches(
+    [
+      { code: 'OLD-1', expiry_date: '', remaining_qty: '100', unit_cost: '260', sell_price: '' },
+      { code: 'NEW-1', expiry_date: '', remaining_qty: '200', unit_cost: '460', sell_price: '500' },
+    ],
+    260,
+    false
+  );
+  assert.equal(parsed.error, '');
+  assert.equal(parsed.batches[0].sell_price, 0);
+  assert.equal(parsed.batches[1].sell_price, 500);
+
+  const app = createPosApp();
+  const prod = structuredClone(DUMMY_PRODUCTS[0]); // Cup Puding 120ml (PCS normal = 400, SLOP conv 50 = 18500)
+  app.products = [prod];
+  prod.batches = [
+    { code: 'OLD-1', expiry_date: '', remaining_qty: 100, unit_cost: 260, sell_price: 0, received_at: '2026-01-01T00:00:00.000Z' },
+    { code: 'NEW-NO-SELL', expiry_date: '', remaining_qty: 100, unit_cost: 460, sell_price: 0, received_at: '2026-02-01T00:00:00.000Z' },
+    { code: 'NEW-CUSTOM', expiry_date: '', remaining_qty: 100, unit_cost: 460, sell_price: 500, received_at: '2026-03-01T00:00:00.000Z' },
+  ];
+  const pcsUnit = prod.units.find((u) => u.unit === 'PCS');
+  const item = {
+    product_id: prod.id,
+    unit: 'PCS',
+    conversion: 1,
+    qty: 1,
+    unit_price: pcsUnit.retail_price,
+    unit_hpp: prod.cost_price,
+    price_reason: 'Normal',
+    selected_batch_code: 'OLD-1',
+  };
+
+  // Switching to batch with higher HPP but NO custom sell_price keeps normal retail price (no awkward auto-delta)
+  item.selected_batch_code = 'NEW-NO-SELL';
+  app.recomputeCartItemPrice(item);
+  assert.equal(item.unit_price, pcsUnit.retail_price);
+  assert.equal(item.unit_hpp, 460);
+
+  // Switching to batch WITH custom sell_price=500 updates selling price cleanly to 500
+  item.selected_batch_code = 'NEW-CUSTOM';
+  app.recomputeCartItemPrice(item);
+  assert.equal(item.unit_price, 500);
+  assert.equal(item.price_reason, 'Harga Batch');
+  assert.equal(item.unit_hpp, 460);
+});
