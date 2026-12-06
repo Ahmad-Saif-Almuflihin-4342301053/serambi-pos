@@ -996,11 +996,13 @@ export function createPosApp() {
       error: '',
     },
 
-    // Reports (1-Range ala BRImo + search + pagination + 1-door CSV)
+    // Reports (Wise Insights 2 sub-tabs + 1-Range + 1-door CSV)
+    reportSubTab: 'keuangan', // 'keuangan' | 'produk'
+    showProfitBreakdown: false,
     reportPeriod: '30d', // 'today' | '7d' | '30d' | 'custom'
     reportStartDate: '',
     reportEndDate: '',
-    selectedChartBarIndex: 0,
+    selectedChartBarIndex: null,
     activeReportKey: 'fast',
     reportSearchQuery: '',
     reportVisibleLimit: 20,
@@ -1124,10 +1126,12 @@ export function createPosApp() {
       this.txStep = 1;
       this.searchQuery = '';
       this.stockSearchQuery = '';
+      this.reportSubTab = 'keuangan';
+      this.showProfitBreakdown = false;
       this.reportPeriod = '30d';
       this.reportStartDate = toLocalDateKey(weekStart);
       this.reportEndDate = todayKey;
-      this.selectedChartBarIndex = 0;
+      this.selectedChartBarIndex = null;
       this.products = clone(DUMMY_PRODUCTS);
       this.customers = clone(DUMMY_CUSTOMERS);
       this.orders = clone(DUMMY_INITIAL_ORDERS);
@@ -1271,6 +1275,7 @@ export function createPosApp() {
 
     jumpToLaporanSection(elementId) {
       this.activeTab = 'laporan';
+      this.reportSubTab = 'keuangan';
       this.$nextTick(() => {
         requestAnimationFrame(() => {
           const el = document.getElementById(elementId);
@@ -1666,9 +1671,51 @@ export function createPosApp() {
     },
 
     get selectedChartBar() {
+      if (this.selectedChartBarIndex === null || this.selectedChartBarIndex === undefined) {
+        return null;
+      }
       const list = this.reportTrendData;
-      const safeIdx = Math.min(Math.max(0, this.selectedChartBarIndex), Math.max(0, list.length - 1));
-      return list[safeIdx] || { label: '-', rangeLabel: '-', revenue: 0, profit: 0, orderCount: 0 };
+      return list[this.selectedChartBarIndex] || null;
+    },
+
+    get reportHeroStats() {
+      const { startMs, endMs } = getPeriodBounds(this.reportPeriod, new Date(), this.customReportRange);
+      const daysInPeriod = Math.max(1, Math.round((endMs - startMs) / 86_400_000));
+      const rev = Number(this.ownerDashboard.periodRevenue || 0);
+      const net = Number(this.ownerDashboard.periodNetProfit || 0);
+      const dailyAvg = Math.round(rev / daysInPeriod);
+      const netMarginPct =
+        rev > 0 ? ((net / rev) * 100).toFixed(1).replace('.', ',') : '0,0';
+
+      const bars = this.reportTrendData;
+      const maxBarRev = Math.max(1, ...bars.map((b) => b.revenue));
+      const avgBarRevenue =
+        bars.length > 0
+          ? Math.round(bars.reduce((s, b) => s + b.revenue, 0) / bars.length)
+          : 0;
+      const avgBarHeightPct =
+        avgBarRevenue > 0 ? Math.min(92, Math.max(12, Math.round((avgBarRevenue / maxBarRev) * 100))) : 0;
+
+      return {
+        daysInPeriod,
+        dailyAvg,
+        netMarginPct,
+        avgBarRevenue,
+        avgBarHeightPct,
+      };
+    },
+
+    get topProductsPreview() {
+      const top = this.ownerDashboard.fastList.slice(0, 5);
+      const maxRev = Math.max(1, ...top.map((p) => Number(p.revenue || 0)));
+      return top.map((p) => ({
+        ...p,
+        sharePct: Math.max(8, Math.round((Number(p.revenue || 0) / maxRev) * 100)),
+      }));
+    },
+
+    toggleChartBar(idx) {
+      this.selectedChartBarIndex = this.selectedChartBarIndex === idx ? null : idx;
     },
 
     selectReportPeriod(nextPeriod) {
@@ -1679,10 +1726,7 @@ export function createPosApp() {
         this.reportStartDate = toLocalDateKey(s);
         this.reportEndDate = toLocalDateKey(new Date());
       }
-      this.$nextTick(() => {
-        const list = this.reportTrendData;
-        this.selectedChartBarIndex = Math.max(0, list.length - 1);
-      });
+      this.selectedChartBarIndex = null;
     },
 
     // --- Transparent Shift Breakdown (Separates Cash Drawer vs Confirmed QRIS Bank!) ---
