@@ -318,12 +318,39 @@ export const TUTORIAL_MISSIONS = Object.freeze([
       },
     ],
   },
+  {
+    id: 'kasir-pelanggan-sppg',
+    group: 'Operasional Kasir & Stok',
+    title: 'Transaksi Pelanggan Khusus (SPPG)',
+    subtitle: 'Pilih pelanggan SPPG/langganan — harga keranjang otomatis berubah',
+    requiresOwner: false,
+    steps: [
+      {
+        mode: 'click',
+        selector: '[data-tour="new-tx"]',
+        title: 'Buka Layar Kasir',
+        body: 'Ketuk + Transaksi untuk mencoba harga otomatis pelanggan khusus seperti SPPG atau langganan grosir.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="quick-add-first"]',
+        title: 'Masukkan Barang ke Keranjang',
+        body: 'Ketuk barang pertama (Cup Puding 120ml) untuk melihat harga normalnya terlebih dulu.',
+      },
+      {
+        mode: 'info',
+        selector: '[data-tour="tx-customer-select"]',
+        title: 'Pilih Pelanggan SPPG / Langganan',
+        body: 'Coba pilih "SPPG Dapur Sehat · Naik +10%" di dropdown ini — harga seluruh item di keranjang otomatis naik sesuai aturan Owner (tanpa edit manual!). Kembali pilih "Pembeli Umum" maka harga langsung normal lagi.',
+      },
+    ],
+  },
   // === GRUP 3: MANAJEMEN OWNER ===
   {
     id: 'owner-tambah-stok',
     group: 'Manajemen Owner',
-    title: 'Tambah Barang & Restok HPP Terbaru',
-    subtitle: 'Konversi kardus ke PCS & timpa HPP/harga jual terbaru',
+    title: 'Tambah Barang, Konversi Dus & Diskon Nota',
+    subtitle: 'Satuan terkecil, auto-harga SLOP/DUS, konversi dus & diskon strata',
     requiresOwner: true,
     steps: [
       {
@@ -335,26 +362,38 @@ export const TUTORIAL_MISSIONS = Object.freeze([
       {
         mode: 'click',
         selector: '[data-tour="btn-add-product"]',
-        title: 'Lihat Form Tambah Barang',
-        body: 'Ketuk + Barang untuk melihat cara isi nama, kode spidol, foto WebP, multi-satuan (mis. DUS isi 40 PCS), & harga grosir.',
+        title: 'Buka Form Tambah Barang',
+        body: 'Ketuk + Barang untuk melihat cara mengisi produk baru dengan multi-satuan.',
+      },
+      {
+        mode: 'info',
+        selector: '[data-tour="add-product-units"]',
+        title: 'Satuan Terkecil & Auto-Harga Satuan Besar',
+        body: 'Isi satuan terkecil yang biasa dijual dulu (isi = 1, mis. PCS, PAK untuk plastik, atau KG untuk gula). Untuk satuan besar (SLOP/DUS), Harga Normal boleh dikosongkan (otomatis = satuan kecil × isi), isi manual hanya jika mau kasih Harga Grosir.',
       },
       {
         mode: 'click',
         selector: '[data-tour="close-add-product"]',
         title: 'Tutup Form Tambah Barang',
-        body: 'Ketuk Tutup untuk lanjut melihat fitur Stok Masuk.',
+        body: 'Ketuk Tutup untuk lanjut mempraktikkan fitur Stok Masuk (+ Stok).',
       },
       {
         mode: 'click',
         selector: '[data-tour="btn-stock-in"]',
-        title: 'Buka Stok Masuk (Konversi Kardus)',
-        body: 'Ketuk + Stok saat kulakan datang. Contoh: beli 1 DUS (isi 40 PCS) Rp 30.000 → sistem otomatis hitung +40 PCS dengan HPP Rp 750/PCS.',
+        title: 'Buka Stok Masuk Cepat (+ Stok)',
+        body: 'Ketuk + Stok saat barang kulakan datang dari supplier.',
       },
       {
         mode: 'info',
-        selector: '[data-tour="stockin-form-body"]',
-        title: 'HPP & Harga Terbaru Menimpa Harga Lama',
-        body: 'HPP baru langsung menimpa HPP lama untuk semua barang (termasuk yang berkadaluarsa). Isi Harga Jual Terbaru jika harga jual ikut naik, atau biarkan kosong untuk tetap pakai harga sekarang.',
+        selector: '[data-tour="stockin-conversion-box"]',
+        title: 'Konversi Kardus & Diskon Strata Nota',
+        body: 'Beli 1 DUS (isi 40 PCS) Rp 30.000 → otomatis jadi +40 PCS · HPP Rp 750/PCS. Dapat diskon beli banyak (mis. 15 sak lebih murah)? Masukkan harga bersih setelah diskon di nota — selisih diskonnya otomatis masuk jadi tambahan Laba Bersih di Laporan!',
+      },
+      {
+        mode: 'info',
+        selector: '[data-tour="stockin-sell-price"]',
+        title: 'HPP & Harga Jual Terbaru Menimpa Harga Lama',
+        body: 'HPP baru langsung menimpa HPP lama (termasuk barang berkadaluarsa). Jika harga jual ikut naik, isi Harga Jual Terbaru — harga normal SLOP/DUS otomatis ikut naik! Jika harga jual tetap (mis. saat dapat diskon nota), cukup biarkan kosong.',
       },
     ],
   },
@@ -386,8 +425,14 @@ export const TUTORIAL_MISSIONS = Object.freeze([
       {
         mode: 'info',
         selector: '[data-tour="edit-product-units"]',
-        title: 'Ubah Harga Jual per Satuan',
-        body: 'Di sini Owner bisa mengubah harga jual normal atau grosir untuk tiap satuan (PCS, SLOP, DUS). Setelah selesai, ketuk Simpan Perubahan Barang di bagian bawah.',
+        title: 'Edit Satuan, Auto-Harga & Harga Grosir',
+        body: 'Ubah harga satuan dasar (PCS/PAK/KG), kosongkan Harga Normal satuan besar jika ingin otomatis (satuan kecil × isi), atau isi Min. Beli & Harga Grosir.',
+      },
+      {
+        mode: 'info',
+        selector: '[data-tour="edit-product-save"]',
+        title: 'Simpan Perubahan Barang',
+        body: 'Setelah selesai mengoreksi HPP atau harga jual, ketuk Simpan Perubahan Barang agar langsung berlaku di kasir dan laporan.',
       },
     ],
   },
@@ -395,7 +440,7 @@ export const TUTORIAL_MISSIONS = Object.freeze([
     id: 'owner-harga-pelanggan',
     group: 'Manajemen Owner',
     title: 'Pelanggan & Harga Khusus SPPG',
-    subtitle: 'Atur markup % atau harga khusus per barang dari Sidebar',
+    subtitle: 'Atur pola harga (+% / diskon) & harga per barang dari Sidebar',
     requiresOwner: true,
     steps: [
       {
@@ -409,13 +454,31 @@ export const TUTORIAL_MISSIONS = Object.freeze([
         mode: 'click',
         selector: '[data-tour="sidebar-customers-btn"]',
         title: 'Buka Pelanggan & Harga Khusus',
-        body: 'Menu ini ada di Sidebar agar layar Kasir tetap bersih. Ketuk untuk mengatur harga khusus pelanggan seperti SPPG.',
+        body: 'Menu ini ada di Sidebar agar layar Kasir tetap bersih. Ketuk untuk membuka halaman penuh Pelanggan & Harga.',
       },
       {
         mode: 'info',
-        selector: '[data-tour="customers-page-editor"]',
-        title: 'Atur Pola Harga & Harga per Barang',
-        body: 'Pilih pelanggan (mis. SPPG Dapur Sehat), pilih pola harga (Normal / Grosir / Naikkan +% / Diskon -%), atau pasang harga khusus per barang sambil melihat patokan Harga Normal & HPP-nya.',
+        selector: '[data-tour="customers-page-list"]',
+        title: 'Pilih Pelanggan atau Tambah Baru',
+        body: 'Pilih pelanggan dari daftar (mis. SPPG Dapur Sehat) atau ketuk + Pelanggan di kanan atas untuk menambah instansi/langganan baru.',
+      },
+      {
+        mode: 'info',
+        selector: '[data-tour="customers-pricing-mode"]',
+        title: 'Pilih 1 dari 4 Pola Harga Jelas',
+        body: 'Pilih Normal, Harga Grosir, Naikkan (+%) untuk up harga seperti SPPG, atau Diskon (−%). Cukup ketik angkanya (mis. 10) — contoh harga langsung muncul otomatis.',
+      },
+      {
+        mode: 'info',
+        selector: '[data-tour="customers-specific-price"]',
+        title: 'Harga Khusus per Barang + Patokan Harga Asli',
+        body: 'Untuk barang tertentu, pilih barang & satuan — sistem langsung menampilkan Harga Normal & HPP aslinya plus estimasi laba (dan peringatan merah jika di bawah HPP).',
+      },
+      {
+        mode: 'info',
+        selector: '[data-tour="customers-save-btn"]',
+        title: 'Simpan & Otomatis Berlaku di Kasir',
+        body: 'Ketuk Simpan Perubahan Pelanggan. Saat Kasir (termasuk Karyawan) memilih pelanggan ini di layar Transaksi, semua harga langsung otomatis berubah tanpa mengubah harga normal katalog!',
       },
     ],
   },
@@ -2100,10 +2163,11 @@ function createTourController(app) {
       app.role = 'STAFF';
     }
     app.activeTab = 'beranda';
-    if (found.id === 'kasir-pencarian' || found.id === 'pembayaran-struk') {
+    if (found.id === 'kasir-pencarian' || found.id === 'pembayaran-struk' || found.id === 'kasir-pelanggan-sppg') {
       app.cart = [];
       app.searchQuery = '';
       app.txStep = 1;
+      app.selectedCustomerId = 1;
     } else if (found.id === 'barang-pencarian' || found.id === 'owner-tambah-stok' || found.id === 'owner-revisi-hpp' || found.id === 'owner-writeoff-arsip') {
       app.stockSearchQuery = '';
       app.stockStatusFilter = 'ALL';
