@@ -2528,6 +2528,9 @@
             <span class="text-xs font-bold text-[var(--text-primary)]">Satuan &amp; Harga Jual</span>
             <span class="text-[11px] text-[var(--text-muted)]">Pilih saran atau ketik bebas</span>
           </div>
+          <p class="text-[11px] leading-relaxed text-[var(--text-muted)]">
+            Isi satuan terkecil yang biasa dijual dulu (isi = 1, mis. PCS, PAK, atau KG). Satuan besar (SLOP/DUS) harga normalnya otomatis = satuan kecil × isi.
+          </p>
 
           <div class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
             <template x-for="(u, idx) in addProductForm.units" :key="idx">
@@ -2548,8 +2551,8 @@
                     <input :id="'ap-u-conv-' + idx" x-model="u.conversion" type="text" inputmode="decimal" placeholder="1" class="mt-1 min-h-[40px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs tabular-nums">
                   </div>
                   <div>
-                    <label :for="'ap-u-ret-' + idx" class="block text-[11px] text-[var(--text-muted)]">Harga Normal *</label>
-                    <input :id="'ap-u-ret-' + idx" x-model="u.retail_price" type="text" inputmode="numeric" placeholder="15000" class="mt-1 min-h-[40px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs font-bold tabular-nums">
+                    <label :for="'ap-u-ret-' + idx" class="block text-[11px] text-[var(--text-muted)]" x-text="Number(u.conversion) > 1 ? 'Harga Normal (Otomatis)' : 'Harga Normal *'"></label>
+                    <input :id="'ap-u-ret-' + idx" x-model="u.retail_price" type="text" inputmode="numeric" :placeholder="Number(u.conversion) > 1 ? 'Auto = Satuan Dasar × Isi' : '15000'" class="mt-1 min-h-[40px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs font-bold tabular-nums">
                   </div>
                 </div>
                 <div class="grid grid-cols-2 gap-2">
