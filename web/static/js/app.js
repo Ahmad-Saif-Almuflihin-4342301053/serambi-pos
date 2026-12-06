@@ -916,15 +916,15 @@ export function computeStockInConversion(qty, unitPrice, conversion = 1) {
   };
 }
 
-export function parseAndValidateBatches(batchRows, fallbackCost = 0) {
+export function parseAndValidateBatches(batchRows, fallbackCost = 0, requireExpiry = true) {
   if (!Array.isArray(batchRows) || batchRows.length === 0) {
-    return { error: 'Minimal isi 1 batch tanggal kadaluarsa.', batches: [], totalStock: 0 };
+    return { error: 'Minimal isi 1 batch stok.', batches: [], totalStock: 0 };
   }
   const batches = [];
   for (let i = 0; i < batchRows.length; i += 1) {
     const r = batchRows[i];
     const expiryDate = String(r.expiry_date || '').trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(expiryDate)) {
+    if (requireExpiry && !/^\d{4}-\d{2}-\d{2}$/.test(expiryDate)) {
       return { error: `Tanggal kadaluarsa batch ke-${i + 1} wajib diisi.`, batches: [], totalStock: 0 };
     }
     const qty = roundQty(String(r.remaining_qty ?? '0').replace(',', '.'));
@@ -4371,8 +4371,8 @@ export function createPosApp() {
         return;
       }
 
-      if (f.track_expiry) {
-        const parsedBatches = parseAndValidateBatches(f.batches, cost);
+      if (f.track_expiry || (Array.isArray(f.batches) && f.batches.length > 0)) {
+        const parsedBatches = parseAndValidateBatches(f.batches, cost, f.track_expiry);
         if (parsedBatches.error) {
           f.error = parsedBatches.error;
           return;
