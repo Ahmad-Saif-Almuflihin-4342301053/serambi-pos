@@ -2048,7 +2048,7 @@
                     <div class="mt-1 flex gap-1.5">
                       <select id="kasir-customer" :value="selectedCustomerId" @change="onCustomerSelect($event.target.value)" class="min-h-[42px] min-w-0 flex-1 rounded-xl bg-[var(--canvas-subtle)] px-3 text-xs font-semibold">
                         <template x-for="c in customers" :key="c.id">
-                          <option :value="c.id" x-text="c.name"></option>
+                          <option :value="c.id" x-text="c.id === 1 ? c.name : (customerPricingBadge(c) === 'Normal' ? c.name : c.name + ' · ' + customerPricingBadge(c))"></option>
                         </template>
                       </select>
                       <button type="button" @click="openDialog('customerDialog')" class="min-h-[42px] shrink-0 rounded-xl bg-[var(--wise-mint)] px-3 text-xs font-bold text-[#163300] dark:text-[#9FE870]">+ Baru</button>

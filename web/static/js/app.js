@@ -2400,6 +2400,7 @@ export function createPosApp() {
       this.$watch('cart', () => this.saveState());
       this.$watch('orders', () => this.saveState());
       this.$watch('products', () => this.saveState());
+      this.$watch('customers', () => this.saveState());
       this.$watch('shift', () => this.saveState());
       this.$watch('shiftHistory', () => this.saveState());
       this.$watch('stockWriteOffs', () => this.saveState());
@@ -2424,6 +2425,12 @@ export function createPosApp() {
           this.cart = Array.isArray(s.cart) ? s.cart : [];
           this.products = Array.isArray(s.products) ? s.products : clone(DUMMY_PRODUCTS);
           this.customers = Array.isArray(s.customers) ? s.customers : clone(DUMMY_CUSTOMERS);
+          // Non-destructive seed: ensure demo SPPG customer is available even on older saved states
+          const seedSppg = DUMMY_CUSTOMERS.find((c) => c.code === 'SPPG-DAPUR');
+          if (seedSppg && !this.customers.some((c) => c.code === 'SPPG-DAPUR')) {
+            const nextId = Math.max(0, ...this.customers.map((c) => Number(c.id || 0))) + 1;
+            this.customers.push({ ...clone(seedSppg), id: nextId });
+          }
           this.orders = Array.isArray(s.orders) ? s.orders : clone(DUMMY_INITIAL_ORDERS);
           this.shift = s.shift || clone(DUMMY_INITIAL_SHIFT);
           this.shiftHistory = Array.isArray(s.shiftHistory)
