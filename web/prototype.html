@@ -2953,6 +2953,30 @@
             <span>TOTAL</span>
             <span x-text="formatRp(activeReceiptOrder.grand_total)"></span>
           </div>
+          <template x-if="activeReceiptOrder.status === 'UNPAID'">
+            <div>
+              <div style="display:flex;justify-content:space-between;">
+                <span>DP / Dibayar</span>
+                <span x-text="formatRp(activeReceiptOrder.paid_total)"></span>
+              </div>
+              <div style="display:flex;justify-content:space-between;font-weight:bold;">
+                <span>Sisa Tagihan</span>
+                <span x-text="formatRp(activeReceiptOrder.grand_total - activeReceiptOrder.paid_total)"></span>
+              </div>
+            </div>
+          </template>
+          <template x-if="activeReceiptOrder.status !== 'UNPAID' && Number(activeReceiptOrder.cash_received || 0) > 0">
+            <div>
+              <div style="display:flex;justify-content:space-between;">
+                <span>Tunai</span>
+                <span x-text="formatRp(activeReceiptOrder.cash_received)"></span>
+              </div>
+              <div style="display:flex;justify-content:space-between;font-weight:bold;">
+                <span>Kembalian</span>
+                <span x-text="formatRp(activeReceiptOrder.change_amount ?? Math.max(0, activeReceiptOrder.cash_received - activeReceiptOrder.grand_total))"></span>
+              </div>
+            </div>
+          </template>
           <div style="margin-top:6px;text-align:center;">Terima kasih</div>
         </div>
       </template>

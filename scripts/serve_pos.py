@@ -195,6 +195,16 @@ def build_escpos_receipt(payload: dict[str, Any], width: int = DEFAULT_WIDTH) ->
         out += BOLD_ON
         out += f"{pad_lr('Sisa Tagihan', format_rp(rem), width)}\n".encode("ascii")
         out += BOLD_OFF
+    else:
+        cash_received = float(order.get("cash_received") or 0)
+        if cash_received > 0:
+            grand = float(order.get("grand_total") or 0)
+            raw_change = order.get("change_amount")
+            change = max(0, round(float(raw_change))) if raw_change is not None else max(0, round(cash_received - grand))
+            out += f"{pad_lr('Tunai', format_rp(cash_received), width)}\n".encode("ascii")
+            out += BOLD_ON
+            out += f"{pad_lr('Kembalian', format_rp(change), width)}\n".encode("ascii")
+            out += BOLD_OFF
 
     out += sep + ALIGN_CENTER
     out += b"Terima kasih sudah berbelanja\n"

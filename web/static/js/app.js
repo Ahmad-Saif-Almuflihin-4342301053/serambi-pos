@@ -2116,10 +2116,16 @@ export function createPosApp() {
           paidTotal = 0;
         }
 
+        const cashReceived = this.payMethod === 'CASH' ? Math.round(this.cashReceivedNum) : 0;
+        const changeAmount =
+          this.payMethod === 'CASH' ? Math.max(0, Math.round(this.cashReceivedNum - this.cartTotal)) : 0;
+
         const order = this.persistOrderRecord({
           status: finalStatus,
           payment_method: paymentMethod,
           paid_total: paidTotal,
+          cash_received: cashReceived,
+          change_amount: changeAmount,
         });
 
         this.deductProductStocks(order);
@@ -2152,7 +2158,7 @@ export function createPosApp() {
       });
     },
 
-    persistOrderRecord({ status, payment_method, paid_total }) {
+    persistOrderRecord({ status, payment_method, paid_total, cash_received = 0, change_amount = 0 }) {
       const cust = this.activeCustomer;
       const items = this.cart.map((c) => ({
         product_id: c.product_id,
@@ -2180,6 +2186,8 @@ export function createPosApp() {
             payment_method,
             grand_total: this.cartTotal,
             paid_total,
+            cash_received,
+            change_amount,
             total_hpp: this.cartTotalHpp,
             ordered_at: nowIso,
             items,
@@ -2203,6 +2211,8 @@ export function createPosApp() {
         payment_method,
         grand_total: this.cartTotal,
         paid_total,
+        cash_received,
+        change_amount,
         total_hpp: this.cartTotalHpp,
         created_by: this.role === 'OWNER' ? 'Owner' : 'Karyawan 1',
         ordered_at: nowIso,
@@ -2440,6 +2450,12 @@ export function createPosApp() {
       if (order.status === 'UNPAID') {
         lines.push(`Dibayar: ${this.formatRp(order.paid_total)}`);
         lines.push(`*Sisa Tagihan: ${this.formatRp(order.grand_total - order.paid_total)}*`);
+      } else if (Number(order.cash_received || 0) > 0) {
+        const change = Number.isFinite(Number(order.change_amount))
+          ? Number(order.change_amount)
+          : Math.max(0, Number(order.cash_received) - Number(order.grand_total || 0));
+        lines.push(`Tunai: ${this.formatRp(order.cash_received)}`);
+        lines.push(`*Kembalian: ${this.formatRp(change)}*`);
       }
       lines.push('');
       lines.push('Terima kasih sudah berbelanja.');

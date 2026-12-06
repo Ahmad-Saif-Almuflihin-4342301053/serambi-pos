@@ -59,6 +59,29 @@ class ThermalBridgeTests(unittest.TestCase):
         for line in stripped.decode("ascii").splitlines():
             self.assertLessEqual(len(line), 32, f"Line exceeded 32 chars: {line!r}")
 
+    def test_escpos_cash_overpayment_prints_tunai_and_kembalian(self):
+        payload = {
+            "store": {"name": "TOKO SERAMBI BERKAH"},
+            "order": {
+                "order_number": "SRB-DEMO-1001",
+                "customer_name": "Pembeli Umum",
+                "status": "PAID",
+                "payment_method": "CASH",
+                "grand_total": 153600,
+                "paid_total": 153600,
+                "cash_received": 200000,
+                "change_amount": 46400,
+                "items": [
+                    {"name": "Tepung Segitiga", "qty": 12, "unit": "KG", "unit_price": 12800, "line_total": 153600}
+                ],
+            },
+        }
+        raw = serve_pos.build_escpos_receipt(payload, width=32)
+        self.assertIn(b"Tunai", raw)
+        self.assertIn(b"Rp 200.000", raw)
+        self.assertIn(b"Kembalian", raw)
+        self.assertIn(b"Rp 46.400", raw)
+
     def test_escpos_test_slip_and_unicode_sanitization(self):
         raw = serve_pos.build_escpos_receipt({"test": True, "store_name": "TOKO · UJI — 58MM"})
         self.assertTrue(raw.startswith(serve_pos.ESC_INIT))
