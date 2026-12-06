@@ -950,11 +950,16 @@ export function parseAndValidateBatches(batchRows, fallbackCost = 0) {
   return { error: '', batches: sorted, totalStock };
 }
 
-export function deductFromBatchesFefo(product, baseQty, refDate = new Date()) {
+export function deductFromBatchesFefo(
+  product,
+  baseQty,
+  refDate = new Date(),
+  preferredBatchCode = null
+) {
   const qtyNeeded = roundQty(Math.max(0, Number(baseQty || 0)));
   const fallbackCost = Math.max(0, Number(product?.cost_price || 0));
 
-  if (!product || !product.track_expiry || !Array.isArray(product.batches) || product.batches.length === 0) {
+  if (!product || !Array.isArray(product.batches) || product.batches.length === 0) {
     if (product) {
       product.stock = roundQty(Math.max(0, Number(product.stock || 0) - qtyNeeded));
     }
@@ -969,12 +974,20 @@ export function deductFromBatchesFefo(product, baseQty, refDate = new Date()) {
   today.setHours(0, 0, 0, 0);
   const todayMs = today.getTime();
 
-  const sellable = sortBatchesFefo(product.batches).filter((b) => {
+  const sortedSellable = sortBatchesFefo(product.batches).filter((b) => {
     if (Number(b.remaining_qty || 0) <= 0) return false;
     if (!b.expiry_date) return true;
     const t = new Date(`${b.expiry_date}T00:00:00`).getTime();
     return Number.isNaN(t) || t >= todayMs;
   });
+
+  const sellable =
+    preferredBatchCode && sortedSellable.some((b) => b.code === preferredBatchCode)
+      ? [
+          ...sortedSellable.filter((b) => b.code === preferredBatchCode),
+          ...sortedSellable.filter((b) => b.code !== preferredBatchCode),
+        ]
+      : sortedSellable;
 
   let remaining = qtyNeeded;
   let totalHpp = 0;
@@ -3382,10 +3395,12 @@ export function createPosApp() {
       } else {
         const nextQty = roundQty(qty);
         const pricing = this.unitPricingMeta(selectedUnit, nextQty);
+        const batches = this.sellableBatchesFor(product.id);
         this.cart = [
           ...this.cart,
           {
             product_id: product.id,
+            selected_batch_code: batches[0]?.code || null,
             sku: product.sku,
             name: product.name,
             rack: product.rack,
@@ -3422,6 +3437,27 @@ export function createPosApp() {
       item.unit_price = pricing.price;
       item.price_reason = pricing.reason;
       item.unit_hpp = Math.round((prod?.cost_price || 0) * unitObj.conversion);
+      this.cart = [...this.cart];
+    },
+
+    sellableBatchesFor(productId) {
+      const prod = this.products.find((p) => p.id === productId);
+      if (!prod || !Array.isArray(prod.batches) || prod.batches.length === 0) return [];
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const todayMs = today.getTime();
+      return sortBatchesFefo(prod.batches).filter((b) => {
+        if (Number(b.remaining_qty || 0) <= 0) return false;
+        if (!b.expiry_date) return true;
+        const t = new Date(`${b.expiry_date}T00:00:00`).getTime();
+        return Number.isNaN(t) || t >= todayMs;
+      });
+    },
+
+    selectCartBatch(index, batchCode) {
+      const item = this.cart[index];
+      if (!item) return;
+      item.selected_batch_code = batchCode;
       this.cart = [...this.cart];
     },
 
@@ -3714,7 +3750,7 @@ export function createPosApp() {
         const unitObj = prod.units.find((u) => u.unit === it.unit);
         const conv = unitObj ? unitObj.conversion : it.conversion || 1;
         const baseQty = roundQty(it.qty * conv);
-        const res = deductFromBatchesFefo(prod, baseQty);
+        const res = deductFromBatchesFefo(prod, baseQty, new Date(), it.selected_batch_code || null);
         it.batch_allocations = res.allocations;
         it.line_hpp = res.totalHpp;
         it.unit_hpp = Math.round(res.totalHpp / Math.max(0.0001, Number(it.qty || 1)));
@@ -4462,8 +4498,29 @@ export function createPosApp() {
             prod.batches.reduce((s, b) => s + Math.max(0, Number(b.remaining_qty || 0)), 0)
           );
         } else {
-          prod.stock = roundQty(prod.stock + addedBaseQty);
-          if (unitCostPerBase > 0) prod.cost_price = unitCostPerBase;
+          const existingBatches = Array.isArray(prod.batches) ? [...prod.batches] : [];
+          if (existingBatches.length === 0 && Number(prod.stock || 0) > 0) {
+            existingBatches.push({
+              code: `OLD-${prod.id}`,
+              expiry_date: '',
+              remaining_qty: roundQty(prod.stock),
+              unit_cost: Number(prod.cost_price || 0),
+              notes: 'Stok lama',
+              received_at: '2026-01-01T00:00:00.000Z',
+            });
+          }
+          existingBatches.push({
+            code: `IN-${Date.now().toString().slice(-4)}`,
+            expiry_date: '',
+            remaining_qty: addedBaseQty,
+            unit_cost: unitCostPerBase,
+            notes: String(this.stockInForm.notes || '').trim() || 'Stok baru masuk',
+            received_at: new Date().toISOString(),
+          });
+          prod.batches = sortBatchesFefo(existingBatches);
+          prod.stock = roundQty(
+            prod.batches.reduce((s, b) => s + Math.max(0, Number(b.remaining_qty || 0)), 0)
+          );
         }
         // Only update default cost_price immediately if no older batch remains
         if (prod.track_expiry) {
