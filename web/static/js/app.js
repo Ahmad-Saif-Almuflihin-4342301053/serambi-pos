@@ -996,11 +996,13 @@ export function createPosApp() {
       error: '',
     },
 
-    // Reports (1-Range ala BRImo + search + pagination + 1-door CSV)
+    // Reports (Wise Insights 2 sub-tabs + 1-Range + 1-door CSV)
+    reportSubTab: 'keuangan', // 'keuangan' | 'produk'
+    showProfitBreakdown: false,
     reportPeriod: '30d', // 'today' | '7d' | '30d' | 'custom'
     reportStartDate: '',
     reportEndDate: '',
-    selectedChartBarIndex: 0,
+    selectedChartBarIndex: null,
     activeReportKey: 'fast',
     reportSearchQuery: '',
     reportVisibleLimit: 20,
@@ -1124,10 +1126,12 @@ export function createPosApp() {
       this.txStep = 1;
       this.searchQuery = '';
       this.stockSearchQuery = '';
+      this.reportSubTab = 'keuangan';
+      this.showProfitBreakdown = false;
       this.reportPeriod = '30d';
       this.reportStartDate = toLocalDateKey(weekStart);
       this.reportEndDate = todayKey;
-      this.selectedChartBarIndex = 0;
+      this.selectedChartBarIndex = null;
       this.products = clone(DUMMY_PRODUCTS);
       this.customers = clone(DUMMY_CUSTOMERS);
       this.orders = clone(DUMMY_INITIAL_ORDERS);
@@ -1271,6 +1275,7 @@ export function createPosApp() {
 
     jumpToLaporanSection(elementId) {
       this.activeTab = 'laporan';
+      this.reportSubTab = 'keuangan';
       this.$nextTick(() => {
         requestAnimationFrame(() => {
           const el = document.getElementById(elementId);
@@ -1604,20 +1609,22 @@ export function createPosApp() {
       );
       const totalDays = Math.max(1, Math.round((endMs - startMs) / 86_400_000));
       const shortDays = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+      const shortMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
       const bars = [];
 
-      if (this.reportPeriod === 'today') {
+      if (this.reportPeriod === 'today' || totalDays === 1) {
         const d = new Date(startMs);
         const rev = validOrders.reduce((s, o) => s + o.grand_total, 0);
         const prof = rev - validOrders.reduce((s, o) => s + (o.total_hpp || 0), 0);
+        const isToday = isSameLocalDay(d, new Date());
         bars.push({
-          label: 'Hari ini',
-          rangeLabel: 'Hari ini (' + formatShortDate(d.toISOString()) + ')',
+          label: isToday ? 'Hari ini' : `${d.getDate()} ${shortMonths[d.getMonth()]}`,
+          rangeLabel: (isToday ? 'Hari ini (' : '') + formatShortDate(d.toISOString()) + (isToday ? ')' : ''),
           revenue: rev,
           profit: prof,
           orderCount: validOrders.length,
         });
-      } else if (totalDays <= 14) {
+      } else if (totalDays <= 7) {
         const count = totalDays;
         for (let i = 0; i < count; i += 1) {
           const d = new Date(startMs + i * 86_400_000);
@@ -1632,9 +1639,9 @@ export function createPosApp() {
             orderCount: dayOrders.length,
           });
         }
-      } else {
-        // Weekly buckets (4–5 bars) for 30-day or long custom ranges!
-        const bucketCount = Math.min(5, Math.ceil(totalDays / 7));
+      } else if (totalDays <= 45) {
+        // Weekly buckets (2–5 bars) for 8–45 day ranges
+        const bucketCount = Math.min(5, Math.max(2, Math.ceil(totalDays / 7)));
         const span = Math.ceil(totalDays / bucketCount);
         for (let b = 0; b < bucketCount; b += 1) {
           const bStart = startMs + b * span * 86_400_000;
@@ -1655,20 +1662,108 @@ export function createPosApp() {
             orderCount: bucketOrders.length,
           });
         }
+      } else {
+        // Calendar-month buckets for multi-month custom ranges (> 45 days)
+        const s0 = new Date(startMs);
+        const e0 = new Date(endMs);
+        const monthSlices = [];
+        let curY = s0.getFullYear();
+        let curM = s0.getMonth();
+        const endY = e0.getFullYear();
+        const endM = e0.getMonth();
+        while (curY < endY || (curY === endY && curM <= endM)) {
+          const mStart = Math.max(startMs, new Date(curY, curM, 1, 0, 0, 0, 0).getTime());
+          const mEnd = Math.min(endMs, new Date(curY, curM + 1, 0, 23, 59, 59, 999).getTime());
+          monthSlices.push({ year: curY, month: curM, start: mStart, end: mEnd });
+          curM += 1;
+          if (curM > 11) {
+            curM = 0;
+            curY += 1;
+          }
+        }
+
+        const multiYear = s0.getFullYear() !== e0.getFullYear();
+        const groupSize = monthSlices.length > 6 ? Math.ceil(monthSlices.length / 6) : 1;
+        for (let i = 0; i < monthSlices.length; i += groupSize) {
+          const group = monthSlices.slice(i, i + groupSize);
+          const first = group[0];
+          const last = group[group.length - 1];
+          const bucketOrders = validOrders.filter((o) => {
+            const t = new Date(o.ordered_at).getTime();
+            return t >= first.start && t <= last.end;
+          });
+          const rev = bucketOrders.reduce((s, o) => s + o.grand_total, 0);
+          const prof = rev - bucketOrders.reduce((s, o) => s + (o.total_hpp || 0), 0);
+          const sDate = new Date(first.start);
+          const eDate = new Date(last.end);
+          const label =
+            group.length === 1
+              ? (multiYear ? `${shortMonths[first.month]} '${String(first.year).slice(-2)}` : shortMonths[first.month])
+              : `${shortMonths[first.month]}–${shortMonths[last.month]}`;
+          bars.push({
+            label,
+            rangeLabel: `${sDate.getDate()} ${shortMonths[sDate.getMonth()]} – ${eDate.getDate()} ${shortMonths[eDate.getMonth()]} ${eDate.getFullYear()}`,
+            revenue: rev,
+            profit: prof,
+            orderCount: bucketOrders.length,
+          });
+        }
       }
 
       const maxRev = Math.max(1, ...bars.map((b) => b.revenue));
       return bars.map((b, idx) => ({
         ...b,
         idx,
-        heightPct: b.revenue === 0 ? 6 : Math.max(14, Math.round((b.revenue / maxRev) * 100)),
+        heightPct: b.revenue === 0 ? 4 : Math.max(14, Math.round((b.revenue / maxRev) * 100)),
       }));
     },
 
     get selectedChartBar() {
+      if (this.selectedChartBarIndex === null || this.selectedChartBarIndex === undefined) {
+        return null;
+      }
       const list = this.reportTrendData;
-      const safeIdx = Math.min(Math.max(0, this.selectedChartBarIndex), Math.max(0, list.length - 1));
-      return list[safeIdx] || { label: '-', rangeLabel: '-', revenue: 0, profit: 0, orderCount: 0 };
+      return list[this.selectedChartBarIndex] || null;
+    },
+
+    get reportHeroStats() {
+      const { startMs, endMs } = getPeriodBounds(this.reportPeriod, new Date(), this.customReportRange);
+      const daysInPeriod = Math.max(1, Math.round((endMs - startMs) / 86_400_000));
+      const rev = Number(this.ownerDashboard.periodRevenue || 0);
+      const net = Number(this.ownerDashboard.periodNetProfit || 0);
+      const dailyAvg = Math.round(rev / daysInPeriod);
+      const netMarginPct =
+        rev > 0 ? ((net / rev) * 100).toFixed(1).replace('.', ',') : '0,0';
+
+      const bars = this.reportTrendData;
+      const maxBarRev = Math.max(1, ...bars.map((b) => b.revenue));
+      const avgBarRevenue =
+        bars.length > 0
+          ? Math.round(bars.reduce((s, b) => s + b.revenue, 0) / bars.length)
+          : 0;
+      const avgBarHeightPct =
+        avgBarRevenue > 0 ? Math.min(92, Math.max(12, Math.round((avgBarRevenue / maxBarRev) * 100))) : 0;
+
+      return {
+        daysInPeriod,
+        dailyAvg,
+        netMarginPct,
+        avgBarRevenue,
+        avgBarHeightPct,
+      };
+    },
+
+    get topProductsPreview() {
+      const top = this.ownerDashboard.fastList.slice(0, 5);
+      const maxRev = Math.max(1, ...top.map((p) => Number(p.revenue || 0)));
+      return top.map((p) => ({
+        ...p,
+        sharePct: Math.max(8, Math.round((Number(p.revenue || 0) / maxRev) * 100)),
+      }));
+    },
+
+    toggleChartBar(idx) {
+      this.selectedChartBarIndex = this.selectedChartBarIndex === idx ? null : idx;
     },
 
     selectReportPeriod(nextPeriod) {
@@ -1679,10 +1774,7 @@ export function createPosApp() {
         this.reportStartDate = toLocalDateKey(s);
         this.reportEndDate = toLocalDateKey(new Date());
       }
-      this.$nextTick(() => {
-        const list = this.reportTrendData;
-        this.selectedChartBarIndex = Math.max(0, list.length - 1);
-      });
+      this.selectedChartBarIndex = null;
     },
 
     // --- Transparent Shift Breakdown (Separates Cash Drawer vs Confirmed QRIS Bank!) ---

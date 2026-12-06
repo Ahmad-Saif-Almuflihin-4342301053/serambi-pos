@@ -37,6 +37,7 @@ import {
   restoreToBatches,
   parseAndValidateUnits,
   STORE_UNITS,
+  createPosApp,
 } from '../../web/static/js/app.js';
 
 test('quickTypeParser handles leading qty + unit + query', () => {
@@ -544,5 +545,71 @@ test('formatStockBreakdown, formatUnitPriceBreakdown, computeStockInConversion, 
       'PCS'
     ),
     '80 PCS KP-2601 (@Rp 1.150) + 40 PCS KP-2605 (@Rp 1.300)'
+  );
+});
+
+test('Wise Laporan state: unified hero stats, chart bar toggle, top 5 preview, and piutang sub-tab jump', () => {
+  const app = createPosApp();
+  app.products = structuredClone(DUMMY_PRODUCTS);
+  app.customers = structuredClone(DUMMY_CUSTOMERS);
+  app.orders = structuredClone(DUMMY_INITIAL_ORDERS);
+  app.shiftHistory = structuredClone(DUMMY_SHIFT_HISTORY);
+  app.writeOffs = [];
+
+  assert.equal(app.reportSubTab, 'keuangan');
+  assert.equal(app.showProfitBreakdown, false);
+  assert.equal(app.selectedChartBar, null);
+
+  const hero = app.reportHeroStats;
+  assert.equal(hero.daysInPeriod, 30);
+  assert.ok(hero.dailyAvg > 0);
+  assert.match(hero.netMarginPct, /^-?\d+,\d$/);
+  assert.ok(hero.avgBarRevenue > 0);
+  assert.ok(hero.avgBarHeightPct >= 12 && hero.avgBarHeightPct <= 92);
+
+  app.toggleChartBar(0);
+  assert.equal(app.selectedChartBarIndex, 0);
+  assert.ok(app.selectedChartBar !== null);
+  app.toggleChartBar(0);
+  assert.equal(app.selectedChartBar, null);
+
+  app.toggleChartBar(1);
+  app.selectReportPeriod('7d');
+  assert.equal(app.selectedChartBarIndex, null);
+  assert.equal(app.reportHeroStats.daysInPeriod, 7);
+
+  app.selectReportPeriod('30d');
+  const top5 = app.topProductsPreview;
+  assert.equal(top5.length, 5);
+  assert.equal(top5[0].sharePct, 100);
+  assert.ok(top5.every((p) => p.sharePct >= 8 && p.sharePct <= 100));
+
+  app.reportSubTab = 'produk';
+  app.$nextTick = () => {};
+  app.jumpToLaporanSection('laporan-piutang');
+  assert.equal(app.activeTab, 'laporan');
+  assert.equal(app.reportSubTab, 'keuangan');
+
+  // Multi-month custom range (> 45 days) groups by calendar month instead of "Mg 1..5"
+  app.reportPeriod = 'custom';
+  app.reportStartDate = '2026-07-30';
+  app.reportEndDate = '2026-12-06';
+  const multiMonth = app.reportTrendData;
+  assert.deepEqual(
+    multiMonth.map((b) => b.label),
+    ['Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des']
+  );
+  assert.equal(multiMonth[0].revenue, 0);
+  assert.equal(multiMonth[0].heightPct, 4);
+  assert.ok(multiMonth[4].revenue > 0 && multiMonth[5].revenue > 0);
+
+  // Full-year custom range caps cleanly at <= 6 grouped month bars
+  app.reportStartDate = '2026-01-01';
+  app.reportEndDate = '2026-12-31';
+  const fullYear = app.reportTrendData;
+  assert.equal(fullYear.length, 6);
+  assert.deepEqual(
+    fullYear.map((b) => b.label),
+    ['Jan–Feb', 'Mar–Apr', 'Mei–Jun', 'Jul–Agu', 'Sep–Okt', 'Nov–Des']
   );
 });

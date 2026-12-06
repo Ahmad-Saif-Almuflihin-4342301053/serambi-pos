@@ -933,235 +933,402 @@
           </template>
 
           <!-- ===================================================== -->
-          <!-- KAMAR 5: LAPORAN OWNER (1-Range Ala BRImo & Export)   -->
+          <!-- KAMAR 5: LAPORAN OWNER (Wise Insights: 2 Sub-Tab!)    -->
           <!-- ===================================================== -->
           <template x-if="role === 'OWNER' && activeTab === 'laporan'">
-            <section aria-labelledby="h-laporan" class="space-y-6">
+            <section aria-labelledby="h-laporan" class="space-y-5">
+              <!-- Top Header -->
               <div class="flex items-end justify-between gap-2 pt-0.5">
                 <h1 id="h-laporan" class="text-[26px] font-extrabold tracking-tight text-[var(--text-primary)]">Laporan</h1>
                 <button type="button" @click="openDialog('exportDialog')" class="min-h-[38px] rounded-full bg-[var(--wise-mint)] px-4 text-xs font-bold text-[#163300] dark:text-[#9FE870] active:scale-[0.98]">Export CSV</button>
               </div>
 
-              <!-- Period Filter Pills + Optional Custom Date Range -->
+              <!-- Sub-Tab Switch (Keuangan | Produk & Stok) + Period Filter -->
               <div class="space-y-3">
-                <div class="grid grid-cols-4 rounded-full bg-[var(--canvas-subtle)] p-1 text-[11px] sm:text-xs font-semibold" role="group" aria-label="Pilih periode laporan">
-                  <button type="button" @click="selectReportPeriod('today')" :class="reportPeriod === 'today' ? 'bg-[#163300] text-white' : 'text-[var(--text-muted)]'" class="min-h-[36px] rounded-full whitespace-nowrap px-1">Hari Ini</button>
-                  <button type="button" @click="selectReportPeriod('7d')" :class="reportPeriod === '7d' ? 'bg-[#163300] text-white' : 'text-[var(--text-muted)]'" class="min-h-[36px] rounded-full whitespace-nowrap px-1">7 Hari</button>
-                  <button type="button" @click="selectReportPeriod('30d')" :class="reportPeriod === '30d' ? 'bg-[#163300] text-white' : 'text-[var(--text-muted)]'" class="min-h-[36px] rounded-full whitespace-nowrap px-1">Bulan Ini</button>
-                  <button type="button" @click="selectReportPeriod('custom')" :class="reportPeriod === 'custom' ? 'bg-[#163300] text-white' : 'text-[var(--text-muted)]'" class="min-h-[36px] rounded-full whitespace-nowrap px-1">Tanggal</button>
+                <div class="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+                  <div class="grid grid-cols-2 rounded-full bg-[var(--canvas-subtle)] p-1 text-xs font-bold lg:w-[280px]" role="tablist" aria-label="Pilih fokus laporan">
+                    <button
+                      type="button"
+                      role="tab"
+                      :aria-selected="reportSubTab === 'keuangan'"
+                      @click="reportSubTab = 'keuangan'"
+                      :class="reportSubTab === 'keuangan' ? 'bg-[var(--canvas-surface)] text-[var(--text-primary)] shadow-xs' : 'text-[var(--text-muted)]'"
+                      class="min-h-[36px] rounded-full transition">
+                      Keuangan
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      :aria-selected="reportSubTab === 'produk'"
+                      @click="reportSubTab = 'produk'"
+                      :class="reportSubTab === 'produk' ? 'bg-[var(--canvas-surface)] text-[var(--text-primary)] shadow-xs' : 'text-[var(--text-muted)]'"
+                      class="min-h-[36px] rounded-full transition">
+                      Produk &amp; Stok
+                    </button>
+                  </div>
+
+                  <div class="grid grid-cols-4 rounded-full bg-[var(--canvas-subtle)] p-1 text-[11px] sm:text-xs font-semibold lg:w-[360px]" role="group" aria-label="Pilih periode laporan">
+                    <button type="button" @click="selectReportPeriod('today')" :class="reportPeriod === 'today' ? 'bg-[#163300] text-white' : 'text-[var(--text-muted)]'" class="min-h-[36px] rounded-full whitespace-nowrap px-1">Hari Ini</button>
+                    <button type="button" @click="selectReportPeriod('7d')" :class="reportPeriod === '7d' ? 'bg-[#163300] text-white' : 'text-[var(--text-muted)]'" class="min-h-[36px] rounded-full whitespace-nowrap px-1">7 Hari</button>
+                    <button type="button" @click="selectReportPeriod('30d')" :class="reportPeriod === '30d' ? 'bg-[#163300] text-white' : 'text-[var(--text-muted)]'" class="min-h-[36px] rounded-full whitespace-nowrap px-1">Bulan Ini</button>
+                    <button type="button" @click="selectReportPeriod('custom')" :class="reportPeriod === 'custom' ? 'bg-[#163300] text-white' : 'text-[var(--text-muted)]'" class="min-h-[36px] rounded-full whitespace-nowrap px-1">Tanggal</button>
+                  </div>
                 </div>
 
                 <template x-if="reportPeriod === 'custom'">
-                  <div class="grid grid-cols-2 gap-2.5 pt-0.5">
+                  <div class="grid grid-cols-2 gap-2.5 lg:max-w-[360px] lg:ml-auto">
                     <div>
                       <label for="rep-start" class="block text-[11px] font-medium text-[var(--text-muted)]">Dari Tanggal</label>
-                      <input id="rep-start" x-model="reportStartDate" type="date" class="mt-1 min-h-[40px] w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--canvas-surface)] px-3 text-xs font-semibold text-[var(--text-primary)]">
+                      <input id="rep-start" x-model="reportStartDate" @change="selectedChartBarIndex = null" type="date" class="mt-1 min-h-[40px] w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--canvas-surface)] px-3 text-xs font-semibold text-[var(--text-primary)]">
                     </div>
                     <div>
                       <label for="rep-end" class="block text-[11px] font-medium text-[var(--text-muted)]">Sampai Tanggal</label>
-                      <input id="rep-end" x-model="reportEndDate" type="date" class="mt-1 min-h-[40px] w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--canvas-surface)] px-3 text-xs font-semibold text-[var(--text-primary)]">
+                      <input id="rep-end" x-model="reportEndDate" @change="selectedChartBarIndex = null" type="date" class="mt-1 min-h-[40px] w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--canvas-surface)] px-3 text-xs font-semibold text-[var(--text-primary)]">
                     </div>
                   </div>
-                </template>
-
-                <!-- Honest Waterfall Summary (100% Reconciled) -->
-                <div class="space-y-3 border-y border-[var(--border-subtle)] py-3.5">
-                  <div class="flex items-baseline justify-between gap-2">
-                    <div class="min-w-0">
-                      <div class="text-xs text-[var(--text-muted)]" x-text="'Omzet Tercatat · ' + reportPeriodLabel + ' (' + ownerDashboard.periodOrderCount + ' nota)'"></div>
-                      <div class="mt-0.5 text-xl font-extrabold tabular-nums text-[var(--text-primary)]" x-text="formatRp(ownerDashboard.periodRevenue)"></div>
-                    </div>
-                    <div class="shrink-0 text-right">
-                      <div class="text-xs text-[var(--text-muted)]">Estimasi Laba Bersih</div>
-                      <div :class="ownerDashboard.periodNetProfit >= 0 ? 'text-[var(--status-paid)]' : 'text-[var(--status-unpaid)]'" class="mt-0.5 text-base font-extrabold tabular-nums" x-text="formatRp(ownerDashboard.periodNetProfit)"></div>
-                    </div>
-                  </div>
-
-                  <div class="space-y-1.5 border-t border-[var(--border-subtle)] pt-2.5 text-xs">
-                    <div class="flex items-center justify-between">
-                      <span class="text-[var(--text-muted)]">− HPP Modal Barang</span>
-                      <span class="font-semibold tabular-nums text-[var(--text-body)]" x-text="'−' + formatRp(ownerDashboard.periodHpp)"></span>
-                    </div>
-                    <div class="flex items-center justify-between">
-                      <span class="text-[var(--text-muted)]">= Laba Kotor Barang</span>
-                      <strong class="tabular-nums text-[var(--text-primary)]" x-text="formatRp(ownerDashboard.periodGrossProfit)"></strong>
-                    </div>
-                    <div class="flex items-center justify-between">
-                      <span class="text-[var(--text-muted)]">− Kas Keluar Operasional (Laci)</span>
-                      <span class="font-semibold tabular-nums text-[var(--status-unpaid)]" x-text="'−' + formatRp(ownerDashboard.periodCashOut)"></span>
-                    </div>
-                    <template x-if="ownerDashboard.periodWriteOffLoss > 0 || ownerDashboard.periodWriteOffs.length > 0">
-                      <button type="button" @click="openReportDrilldown('writeOffs')" class="flex w-full items-center justify-between text-left transition hover:opacity-80">
-                        <span class="text-[var(--text-muted)]">− Kerugian Barang Rusak/Expired ›</span>
-                        <span class="font-semibold tabular-nums text-[var(--status-unpaid)]" x-text="'−' + formatRp(ownerDashboard.periodWriteOffLoss)"></span>
-                      </button>
-                    </template>
-                    <div class="flex items-center justify-between font-bold">
-                      <span class="text-[var(--text-primary)]">= Estimasi Laba Bersih</span>
-                      <strong :class="ownerDashboard.periodNetProfit >= 0 ? 'text-[var(--status-paid)]' : 'text-[var(--status-unpaid)]'" class="tabular-nums" x-text="formatRp(ownerDashboard.periodNetProfit)"></strong>
-                    </div>
-                  </div>
-                </div>
-
-                <!-- Isolated Waiting Verification Note (Strictly Outside Omzet!) -->
-                <template x-if="ownerDashboard.periodWaitingCount > 0">
-                  <button
-                    type="button"
-                    @click="activeTab = 'transaksi'; orderFilter = 'WAITING_APPROVAL'"
-                    class="flex w-full items-center justify-between gap-2 border-y border-[var(--border-subtle)] py-2.5 pl-3 text-left text-xs transition hover:opacity-80"
-                    style="border-left: 3px solid var(--status-verify);">
-                    <div class="min-w-0">
-                      <div class="font-bold text-[var(--text-primary)]">Menunggu Cek Mutasi (di luar Omzet)</div>
-                      <div class="text-[var(--text-muted)]" x-text="ownerDashboard.periodWaitingCount + ' nota QRIS belum dikonfirmasi'"></div>
-                    </div>
-                    <div class="flex shrink-0 items-center gap-1.5">
-                      <strong class="tabular-nums text-[var(--status-verify)]" x-text="formatRp(ownerDashboard.periodWaitingTotal)"></strong>
-                      <span class="text-[var(--text-muted)]" aria-hidden="true">›</span>
-                    </div>
-                  </button>
                 </template>
               </div>
 
-              <!-- 1. CHART TREN DINAMIS (Mengikuti Periode Filter!) -->
-              <div class="rounded-[22px] border border-[var(--border-subtle)] bg-[var(--canvas-surface)] p-5 space-y-4">
-                <div class="flex items-baseline justify-between gap-2">
-                  <div>
-                    <div class="text-xs font-medium text-[var(--text-muted)]" x-text="selectedChartBar.rangeLabel + ' · ' + selectedChartBar.orderCount + ' nota'"></div>
-                    <div class="mt-0.5 text-2xl font-extrabold tabular-nums text-[var(--text-primary)]" x-text="formatRp(selectedChartBar.revenue)"></div>
-                  </div>
-                  <div class="text-right">
-                    <div class="text-[11px] text-[var(--text-muted)]">Laba Kotor</div>
-                    <div class="text-sm font-extrabold tabular-nums text-[var(--status-paid)]" x-text="formatRp(selectedChartBar.profit)"></div>
-                  </div>
-                </div>
+              <!-- =================================================== -->
+              <!-- SUB-TAB 1: KEUANGAN (Wise Insights 2-Kolom Desktop) -->
+              <!-- =================================================== -->
+              <template x-if="reportSubTab === 'keuangan'">
+                <div class="space-y-6 lg:grid lg:grid-cols-12 lg:items-start lg:gap-8 lg:space-y-0">
+                  <!-- KOLOM KIRI (7/12): 1 Hero Tunggal + Grafik Batang Ramping + Akordeon Laba -->
+                  <div class="space-y-5 lg:col-span-7">
+                    <div class="rounded-[24px] border border-[var(--border-subtle)] bg-[var(--canvas-surface)] p-5 space-y-5">
+                      <!-- Unified Single Hero Header -->
+                      <div class="space-y-1">
+                        <div class="flex items-center justify-between gap-2">
+                          <span class="text-xs font-medium text-[var(--text-muted)]" x-text="selectedChartBar ? selectedChartBar.rangeLabel + ' · ' + selectedChartBar.orderCount + ' nota' : 'Total Omzet · ' + reportPeriodLabel"></span>
+                          <template x-if="selectedChartBar">
+                            <button type="button" @click="selectedChartBarIndex = null" class="min-h-[26px] rounded-full bg-[var(--canvas-subtle)] px-2.5 text-[11px] font-bold text-[var(--text-primary)]">
+                              ✕ Total periode
+                            </button>
+                          </template>
+                        </div>
+                        <div class="text-3xl sm:text-[34px] leading-tight font-extrabold tracking-tight tabular-nums text-[var(--text-primary)]" x-text="selectedChartBar ? formatRp(selectedChartBar.revenue) : formatRp(ownerDashboard.periodRevenue)"></div>
+                        <div class="text-xs text-[var(--text-muted)]" x-text="selectedChartBar ? 'Laba kotor periode terpilih: ' + formatRp(selectedChartBar.profit) : 'Rata-rata ' + formatCompactRp(reportHeroStats.dailyAvg) + '/hr · ' + ownerDashboard.periodOrderCount + ' nota · Margin ' + reportHeroStats.netMarginPct + '%'"></div>
+                      </div>
 
-                <!-- Interactive Dynamic Bar Chart -->
-                <div
-                  class="grid items-end gap-2 pt-2"
-                  :style="'height: 136px; grid-template-columns: repeat(' + Math.max(reportTrendData.length, 1) + ', minmax(0, 1fr));'"
-                  role="group"
-                  aria-label="Grafik tren omzet periode terpilih">
-                  <template x-for="d in reportTrendData" :key="d.idx">
-                    <button
-                      type="button"
-                      @click="selectedChartBarIndex = d.idx"
-                      :aria-pressed="selectedChartBarIndex === d.idx"
-                      class="flex h-full min-w-0 flex-col items-center justify-end gap-1.5">
-                      <span
-                        class="truncate text-[10px] font-bold tabular-nums"
-                        :class="selectedChartBarIndex === d.idx ? 'text-[#163300] dark:text-[#9FE870]' : 'text-[var(--text-subtle)]'"
-                        x-text="formatCompactRp(d.revenue)">
-                      </span>
-                      <div class="flex w-full flex-1 items-end">
-                        <div
-                          class="w-full rounded-t-lg transition-all duration-200"
-                          :class="selectedChartBarIndex === d.idx ? 'bg-[#163300] dark:bg-[#9FE870]' : 'bg-[var(--wise-mint)]'"
-                          :style="'height: ' + d.heightPct + '%'">
+                      <!-- Slim Bar Chart + Dashed Average Line -->
+                      <div class="space-y-1.5">
+                        <template x-if="reportTrendData.length > 1 && reportHeroStats.avgBarRevenue > 0">
+                          <div class="flex items-center justify-end gap-1.5 text-[10px] font-semibold tabular-nums text-[var(--text-subtle)]">
+                            <span class="inline-block w-3.5 border-t border-dashed border-[var(--border-strong)]" aria-hidden="true"></span>
+                            <span x-text="'Garis rata-rata: ' + formatCompactRp(reportHeroStats.avgBarRevenue)"></span>
+                          </div>
+                        </template>
+
+                        <div class="relative">
+                          <template x-if="reportTrendData.length > 1 && reportHeroStats.avgBarRevenue > 0">
+                            <div class="pointer-events-none absolute inset-x-0 top-5 bottom-5" aria-hidden="true">
+                              <div
+                                class="absolute inset-x-0 border-t border-dashed border-[var(--border-strong)]"
+                                :style="'bottom: ' + reportHeroStats.avgBarHeightPct + '%'">
+                              </div>
+                            </div>
+                          </template>
+
+                          <div
+                            class="relative grid items-end gap-2"
+                            :style="'height: 156px; grid-template-columns: repeat(' + Math.max(reportTrendData.length, 1) + ', minmax(0, 1fr));'"
+                            role="group"
+                            aria-label="Grafik tren omzet periode terpilih">
+                            <template x-for="d in reportTrendData" :key="d.idx">
+                              <button
+                                type="button"
+                                @click="toggleChartBar(d.idx)"
+                                :aria-pressed="selectedChartBarIndex === d.idx"
+                                class="group flex h-full min-w-0 flex-col items-center justify-end">
+                                <span
+                                  class="h-5 truncate text-[10px] leading-5 font-bold tabular-nums"
+                                  :class="selectedChartBarIndex === d.idx ? 'text-[#163300] dark:text-[#9FE870]' : 'text-[var(--text-subtle)]'"
+                                  x-text="formatCompactRp(d.revenue)">
+                                </span>
+                                <div class="flex w-full flex-1 items-end justify-center px-0.5 py-0.5">
+                                  <div
+                                    class="mx-auto w-full max-w-[36px] rounded-t-xl transition-all duration-200"
+                                    :class="d.revenue === 0 ? (selectedChartBarIndex === d.idx ? 'bg-[var(--border-strong)]' : 'bg-[var(--canvas-subtle)]') : (selectedChartBarIndex === null ? 'bg-[#163300]/80 dark:bg-[#9FE870]/85 group-hover:bg-[#163300] dark:group-hover:bg-[#9FE870]' : (selectedChartBarIndex === d.idx ? 'bg-[#163300] dark:bg-[#9FE870]' : 'bg-[var(--wise-mint)]'))"
+                                    :style="'height: ' + d.heightPct + '%'">
+                                  </div>
+                                </div>
+                                <span
+                                  class="h-5 truncate text-[10px] leading-5 font-semibold"
+                                  :class="selectedChartBarIndex === d.idx ? 'text-[var(--text-primary)] font-bold' : 'text-[var(--text-muted)]'"
+                                  x-text="d.label">
+                                </span>
+                              </button>
+                            </template>
+                          </div>
                         </div>
                       </div>
-                      <span
-                        class="truncate text-[10px] font-semibold"
-                        :class="selectedChartBarIndex === d.idx ? 'text-[var(--text-primary)] font-bold' : 'text-[var(--text-muted)]'"
-                        x-text="d.label">
-                      </span>
+
+                      <!-- Single Collapsible Net Profit Row (Zero Duplicate Text!) -->
+                      <div class="border-t border-[var(--border-subtle)] pt-3.5">
+                        <button
+                          type="button"
+                          @click="showProfitBreakdown = !showProfitBreakdown"
+                          :aria-expanded="showProfitBreakdown"
+                          class="flex w-full items-center justify-between gap-2 text-left transition hover:opacity-85">
+                          <div>
+                            <div class="text-xs font-bold text-[var(--text-primary)]">Estimasi Laba Bersih</div>
+                            <div class="text-[11px] text-[var(--text-muted)]" x-text="showProfitBreakdown ? 'Sembunyikan rincian rumus' : 'Lihat rincian HPP &amp; biaya'"></div>
+                          </div>
+                          <div class="flex shrink-0 items-center gap-2 whitespace-nowrap">
+                            <strong :class="ownerDashboard.periodNetProfit >= 0 ? 'text-[var(--status-paid)]' : 'text-[var(--status-unpaid)]'" class="text-base font-extrabold tabular-nums" x-text="formatRp(ownerDashboard.periodNetProfit)"></strong>
+                            <span class="text-xs text-[var(--text-muted)]" x-text="showProfitBreakdown ? '▴' : '▾'" aria-hidden="true"></span>
+                          </div>
+                        </button>
+
+                        <template x-if="showProfitBreakdown">
+                          <div class="mt-3 space-y-1.5 border-t border-[var(--border-subtle)] pt-3 text-xs">
+                            <div class="flex items-center justify-between">
+                              <span class="text-[var(--text-muted)]">Omzet Tercatat</span>
+                              <span class="font-semibold tabular-nums text-[var(--text-primary)]" x-text="formatRp(ownerDashboard.periodRevenue)"></span>
+                            </div>
+                            <div class="flex items-center justify-between">
+                              <span class="text-[var(--text-muted)]">− HPP Modal Barang</span>
+                              <span class="font-semibold tabular-nums text-[var(--text-body)]" x-text="'−' + formatRp(ownerDashboard.periodHpp)"></span>
+                            </div>
+                            <div class="flex items-center justify-between">
+                              <span class="text-[var(--text-muted)]">= Laba Kotor Barang</span>
+                              <strong class="tabular-nums text-[var(--text-primary)]" x-text="formatRp(ownerDashboard.periodGrossProfit)"></strong>
+                            </div>
+                            <div class="flex items-center justify-between">
+                              <span class="text-[var(--text-muted)]">− Kas Keluar Operasional (Laci)</span>
+                              <span class="font-semibold tabular-nums text-[var(--status-unpaid)]" x-text="'−' + formatRp(ownerDashboard.periodCashOut)"></span>
+                            </div>
+                            <template x-if="ownerDashboard.periodWriteOffLoss > 0 || ownerDashboard.periodWriteOffs.length > 0">
+                              <button type="button" @click="openReportDrilldown('writeOffs')" class="flex w-full items-center justify-between text-left transition hover:opacity-80">
+                                <span class="text-[var(--text-muted)]">− Kerugian Barang Rusak/Expired ›</span>
+                                <span class="font-semibold tabular-nums text-[var(--status-unpaid)]" x-text="'−' + formatRp(ownerDashboard.periodWriteOffLoss)"></span>
+                              </button>
+                            </template>
+                          </div>
+                        </template>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- KOLOM KANAN (5/12): Komposisi Bayar ala Wise + Tindak Lanjut Keuangan -->
+                  <div class="space-y-6 lg:col-span-5">
+                    <!-- Komposisi Pembayaran (Ikon Bulat + % + Mini Bar 4px) -->
+                    <div class="space-y-3">
+                      <div class="flex items-center justify-between gap-2">
+                        <h2 class="text-sm font-bold text-[var(--text-primary)]">Komposisi Bayar</h2>
+                        <span class="shrink-0 whitespace-nowrap text-xs font-semibold tabular-nums text-[var(--text-muted)]" x-text="formatRp(ownerDashboard.paymentMix.total)"></span>
+                      </div>
+
+                      <div class="space-y-3.5 border-y border-[var(--border-subtle)] py-3.5">
+                        <!-- Tunai -->
+                        <div class="flex items-center gap-3">
+                          <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--wise-mint)] text-[#163300] dark:text-[#9FE870]">
+                            <svg class="h-4 w-4" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2"/></svg>
+                          </div>
+                          <div class="min-w-0 flex-1 space-y-1.5">
+                            <div class="flex items-baseline justify-between gap-2 text-xs">
+                              <span class="font-semibold text-[var(--text-primary)]">Tunai Laci <span class="font-normal text-[var(--text-muted)]" x-text="'· ' + ownerDashboard.paymentMix.cashPct + '%'"></span></span>
+                              <strong class="shrink-0 whitespace-nowrap tabular-nums text-[var(--text-primary)]" x-text="formatRp(ownerDashboard.paymentMix.cash)"></strong>
+                            </div>
+                            <div class="h-1.5 w-full overflow-hidden rounded-full bg-[var(--canvas-subtle)]">
+                              <div class="h-full rounded-full bg-[#163300] dark:bg-[#9FE870]" :style="'width:' + ownerDashboard.paymentMix.cashPct + '%'"></div>
+                            </div>
+                          </div>
+                        </div>
+
+                        <!-- QRIS -->
+                        <div class="flex items-center gap-3">
+                          <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#0369A1]/12 text-[#0369A1] dark:text-[#38BDF8]">
+                            <svg class="h-4 w-4" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM18 18h3v3h-3z"/></svg>
+                          </div>
+                          <div class="min-w-0 flex-1 space-y-1.5">
+                            <div class="flex items-baseline justify-between gap-2 text-xs">
+                              <span class="font-semibold text-[var(--text-primary)]">QRIS Rekening <span class="font-normal text-[var(--text-muted)]" x-text="'· ' + ownerDashboard.paymentMix.qrisPct + '%'"></span></span>
+                              <strong class="shrink-0 whitespace-nowrap tabular-nums text-[var(--text-primary)]" x-text="formatRp(ownerDashboard.paymentMix.qris)"></strong>
+                            </div>
+                            <div class="h-1.5 w-full overflow-hidden rounded-full bg-[var(--canvas-subtle)]">
+                              <div class="h-full rounded-full bg-[#0369A1]" :style="'width:' + ownerDashboard.paymentMix.qrisPct + '%'"></div>
+                            </div>
+                          </div>
+                        </div>
+
+                        <!-- Piutang -->
+                        <div class="flex items-center gap-3">
+                          <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#BE123C]/12 text-[#BE123C] dark:text-[#FB7185]">
+                            <svg class="h-4 w-4" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                          </div>
+                          <div class="min-w-0 flex-1 space-y-1.5">
+                            <div class="flex items-baseline justify-between gap-2 text-xs">
+                              <span class="font-semibold text-[var(--text-primary)]">Piutang <span class="font-normal text-[var(--text-muted)]" x-text="'· ' + ownerDashboard.paymentMix.receivablePct + '%'"></span></span>
+                              <strong class="shrink-0 whitespace-nowrap tabular-nums text-[var(--text-primary)]" x-text="formatRp(ownerDashboard.paymentMix.receivable)"></strong>
+                            </div>
+                            <div class="h-1.5 w-full overflow-hidden rounded-full bg-[var(--canvas-subtle)]">
+                              <div class="h-full rounded-full bg-[#BE123C]" :style="'width:' + ownerDashboard.paymentMix.receivablePct + '%'"></div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <!-- Isolated Waiting Verification Note (Strictly Outside Omzet!) -->
+                      <template x-if="ownerDashboard.periodWaitingCount > 0">
+                        <button
+                          type="button"
+                          @click="activeTab = 'transaksi'; orderFilter = 'WAITING_APPROVAL'"
+                          class="flex w-full items-center justify-between gap-2 border-y border-[var(--border-subtle)] py-2.5 pl-3 text-left text-xs transition hover:opacity-80"
+                          style="border-left: 3px solid var(--status-verify);">
+                          <div class="min-w-0">
+                            <div class="font-bold text-[var(--text-primary)]">Menunggu Cek Mutasi (di luar Omzet)</div>
+                            <div class="text-[var(--text-muted)]" x-text="ownerDashboard.periodWaitingCount + ' nota QRIS belum dikonfirmasi'"></div>
+                          </div>
+                          <div class="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+                            <strong class="tabular-nums text-[var(--status-verify)]" x-text="formatRp(ownerDashboard.periodWaitingTotal)"></strong>
+                            <span class="text-[var(--text-muted)]" aria-hidden="true">›</span>
+                          </div>
+                        </button>
+                      </template>
+                    </div>
+
+                    <!-- Tindak Lanjut Keuangan (Fokus Piutang & Audit Void, Tidak Melompong!) -->
+                    <div class="space-y-2">
+                      <h2 class="text-sm font-bold text-[var(--text-primary)]">Tindak Lanjut Keuangan</h2>
+                      <div class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
+                        <button id="laporan-piutang" type="button" @click="openReportDrilldown('receivables')" class="flex min-h-[58px] w-full scroll-mt-16 items-center justify-between gap-3 py-3 text-left transition hover:opacity-80">
+                          <div class="min-w-0">
+                            <div class="text-sm font-bold text-[var(--text-primary)]">Piutang Belum Lunas</div>
+                            <div class="text-xs text-[var(--text-muted)]" x-text="ownerDashboard.unpaid.length + ' nota pelanggan belum lunas'"></div>
+                          </div>
+                          <div class="flex shrink-0 items-center gap-2 whitespace-nowrap">
+                            <strong class="tabular-nums text-[var(--status-unpaid)]" x-text="formatRp(ownerDashboard.receivableTotal)"></strong>
+                            <span class="text-[var(--text-muted)]" aria-hidden="true">›</span>
+                          </div>
+                        </button>
+
+                        <button type="button" @click="openReportDrilldown('voids')" class="flex min-h-[58px] w-full items-center justify-between gap-3 py-3 text-left transition hover:opacity-80">
+                          <div class="min-w-0">
+                            <div class="text-sm font-bold text-[var(--text-primary)]">Transaksi Dibatalkan (Void)</div>
+                            <div class="text-xs text-[var(--text-muted)]" x-text="ownerDashboard.voided.length + ' transaksi batal · ' + reportPeriodLabel"></div>
+                          </div>
+                          <div class="flex shrink-0 items-center gap-2 whitespace-nowrap">
+                            <strong class="tabular-nums text-[var(--text-body)]" x-text="formatRp(ownerDashboard.voidTotal)"></strong>
+                            <span class="text-[var(--text-muted)]" aria-hidden="true">›</span>
+                          </div>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </template>
+
+              <!-- =================================================== -->
+              <!-- SUB-TAB 2: PRODUK & STOK (Performa SKU & Cek Rak)   -->
+              <!-- =================================================== -->
+              <template x-if="reportSubTab === 'produk'">
+                <div class="space-y-6">
+                  <!-- 3 Summary Tiles: Mobile 2+1 (Anti-Sempit), Desktop 3 Kolom Sejajar -->
+                  <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                    <button
+                      type="button"
+                      @click="openReportDrilldown('fast')"
+                      class="rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-surface)] p-3.5 sm:p-4 text-left transition hover:opacity-85 active:scale-[0.99]">
+                      <div class="text-xs font-medium text-[var(--text-muted)]">Barang Terjual</div>
+                      <div class="mt-1 text-lg sm:text-xl font-extrabold tabular-nums text-[var(--status-paid)]" x-text="ownerDashboard.fastList.length + ' SKU'"></div>
+                      <div class="mt-1 text-[11px] font-semibold text-[var(--text-muted)]">Cari semua SKU ›</div>
                     </button>
-                  </template>
-                </div>
-              </div>
 
-              <!-- 2. BAR KOMPOSISI PEMBAYARAN (100% Sama dengan Omzet Tercatat!) -->
-              <div class="space-y-2.5">
-                <div class="flex items-center justify-between gap-2">
-                  <h2 class="min-w-0 text-sm font-bold text-[var(--text-primary)]" x-text="'Komposisi Bayar · ' + reportPeriodLabel"></h2>
-                  <span class="shrink-0 whitespace-nowrap text-xs font-semibold text-[var(--text-muted)] tabular-nums" x-text="formatRp(ownerDashboard.paymentMix.total)"></span>
-                </div>
-                <div class="flex h-3 w-full overflow-hidden rounded-full bg-[var(--canvas-subtle)]" aria-label="Proporsi Tunai, QRIS, dan Piutang">
-                  <div class="h-full bg-[#163300] dark:bg-[#9FE870]" :style="'width:' + ownerDashboard.paymentMix.cashPct + '%'"></div>
-                  <div class="h-full bg-[#0369A1]" :style="'width:' + ownerDashboard.paymentMix.qrisPct + '%'"></div>
-                  <div class="h-full bg-[#BE123C]" :style="'width:' + ownerDashboard.paymentMix.receivablePct + '%'"></div>
-                </div>
-                <div class="grid grid-cols-3 gap-2 text-xs">
-                  <div>
-                    <div class="flex items-center gap-1.5 text-[var(--text-muted)]"><span class="h-2 w-2 rounded-full bg-[#163300] dark:bg-[#9FE870]"></span>Tunai</div>
-                    <div class="mt-0.5 font-bold tabular-nums" x-text="formatRp(ownerDashboard.paymentMix.cash)"></div>
+                    <button
+                      type="button"
+                      @click="openReportDrilldown('slow')"
+                      class="rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-surface)] p-3.5 sm:p-4 text-left transition hover:opacity-85 active:scale-[0.99]">
+                      <div class="text-xs font-medium text-[var(--text-muted)]">Modal Tertahan</div>
+                      <div class="mt-1 text-lg sm:text-xl font-extrabold tabular-nums whitespace-nowrap text-[var(--text-primary)]" x-text="formatRp(ownerDashboard.slowCapitalTotal)"></div>
+                      <div class="mt-1 text-[11px] font-semibold text-[var(--text-muted)]" x-text="ownerDashboard.slowList.length + ' SKU belum laku ›'"></div>
+                    </button>
+
+                    <button
+                      type="button"
+                      @click="openReportDrilldown('stockAlerts')"
+                      class="col-span-2 flex items-center justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-surface)] p-3.5 sm:p-4 text-left transition hover:opacity-85 active:scale-[0.99] sm:col-span-1 sm:block">
+                      <div>
+                        <div class="text-xs font-medium text-[var(--text-muted)]">Perlu Cek Rak</div>
+                        <div class="mt-1 text-lg sm:text-xl font-extrabold tabular-nums text-[var(--status-pending)]" x-text="ownerDashboard.stockAlertCount + ' Item'"></div>
+                      </div>
+                      <div class="text-right sm:mt-1 sm:text-left">
+                        <div class="text-[11px] font-semibold text-[var(--text-muted)]" x-text="ownerDashboard.lowStockList.length + ' menipis · ' + ownerDashboard.expiringList.length + ' H-30 ›'"></div>
+                      </div>
+                    </button>
                   </div>
-                  <div>
-                    <div class="flex items-center gap-1.5 text-[var(--text-muted)]"><span class="h-2 w-2 rounded-full bg-[#0369A1]"></span>QRIS</div>
-                    <div class="mt-0.5 font-bold tabular-nums" x-text="formatRp(ownerDashboard.paymentMix.qris)"></div>
+
+                  <!-- 2-Kolom Detail di Desktop: Top 5 Terlaris (Kiri) + Peringatan Rak (Kanan) -->
+                  <div class="space-y-6 lg:grid lg:grid-cols-12 lg:items-start lg:gap-8 lg:space-y-0">
+                    <!-- Top 5 Barang Terlaris -->
+                    <div class="space-y-3 lg:col-span-7">
+                      <div class="flex items-center justify-between gap-2">
+                        <h2 class="text-sm font-bold text-[var(--text-primary)]" x-text="'Top 5 Terlaris · ' + reportPeriodLabel"></h2>
+                        <button type="button" @click="openReportDrilldown('fast')" class="text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)]">Semua SKU ›</button>
+                      </div>
+
+                      <template x-if="topProductsPreview.length === 0">
+                        <p class="border-y border-[var(--border-subtle)] py-6 text-center text-xs text-[var(--text-muted)]">Belum ada barang terjual pada periode ini.</p>
+                      </template>
+
+                      <ul class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]" x-show="topProductsPreview.length > 0">
+                        <template x-for="(p, idx) in topProductsPreview" :key="p.id">
+                          <li class="space-y-1.5 py-3">
+                            <div class="flex items-baseline justify-between gap-3">
+                              <div class="min-w-0 truncate text-sm font-bold text-[var(--text-primary)]">
+                                <span class="mr-1.5 font-mono text-xs text-[var(--text-subtle)]" x-text="(idx + 1) + '.'"></span>
+                                <span x-text="p.name"></span>
+                              </div>
+                              <strong class="shrink-0 whitespace-nowrap text-sm tabular-nums text-[var(--text-primary)]" x-text="formatRp(p.revenue)"></strong>
+                            </div>
+                            <div class="h-1.5 w-full overflow-hidden rounded-full bg-[var(--canvas-subtle)]">
+                              <div class="h-full rounded-full bg-[#163300] dark:bg-[#9FE870]" :style="'width:' + p.sharePct + '%'"></div>
+                            </div>
+                            <div class="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                              <span x-text="p.qty_sold + ' ' + p.base_unit + ' terjual · ' + p.rack"></span>
+                              <span class="font-semibold text-[var(--status-paid)] tabular-nums" x-text="'+' + formatCompactRp(p.profit) + ' untung'"></span>
+                            </div>
+                          </li>
+                        </template>
+                      </ul>
+                    </div>
+
+                    <!-- Peringatan Rak Terdekat (Hampir Expired & Menipis) -->
+                    <div class="space-y-3 lg:col-span-5">
+                      <div class="flex items-center justify-between gap-2">
+                        <h2 class="text-sm font-bold text-[var(--text-primary)]">Peringatan Rak Terdekat</h2>
+                        <button type="button" @click="activeTab = 'barang'; stockStatusFilter = 'EXPIRING'; rackFilter = 'ALL'" class="text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)]">Kelola di Barang ›</button>
+                      </div>
+
+                      <template x-if="ownerDashboard.stockAlertCount === 0">
+                        <p class="border-y border-[var(--border-subtle)] py-6 text-center text-xs text-[var(--text-muted)]">Semua stok &amp; masa kadaluarsa aman.</p>
+                      </template>
+
+                      <div class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]" x-show="ownerDashboard.stockAlertCount > 0">
+                        <template x-for="b in ownerDashboard.expiringList.slice(0, 3)" :key="b.batch_code">
+                          <div class="flex items-center justify-between gap-3 py-2.5 pl-3 text-xs" :style="'border-left: 3px solid ' + (b.days_left <= 7 ? 'var(--status-unpaid)' : 'var(--status-pending)')">
+                            <div class="min-w-0">
+                              <div class="truncate font-bold text-[var(--text-primary)]" x-text="b.name"></div>
+                              <div class="text-[var(--text-muted)]" x-text="b.rack + ' · Sisa ' + b.remaining_qty + ' ' + b.unit"></div>
+                            </div>
+                            <strong class="shrink-0 whitespace-nowrap tabular-nums" :class="b.days_left <= 7 ? 'text-[var(--status-unpaid)]' : 'text-[var(--status-pending)]'" x-text="b.days_left < 0 ? 'Expired ' + Math.abs(b.days_left) + 'h' : 'Exp H-' + b.days_left"></strong>
+                          </div>
+                        </template>
+                        <template x-for="p in ownerDashboard.lowStockList.slice(0, 3)" :key="'low-' + p.id">
+                          <div class="flex items-center justify-between gap-3 py-2.5 pl-3 text-xs" style="border-left: 3px solid var(--status-unpaid);">
+                            <div class="min-w-0">
+                              <div class="truncate font-bold text-[var(--text-primary)]" x-text="p.name"></div>
+                              <div class="text-[var(--text-muted)]" x-text="p.rack + ' · Batas min ' + p.min_stock + ' ' + p.base_unit"></div>
+                            </div>
+                            <strong class="shrink-0 whitespace-nowrap tabular-nums text-[var(--status-unpaid)]" x-text="formatStockBreakdown(p)"></strong>
+                          </div>
+                        </template>
+                      </div>
+                    </div>
                   </div>
-                  <div>
-                    <div class="flex items-center gap-1.5 text-[var(--text-muted)]"><span class="h-2 w-2 rounded-full bg-[#BE123C]"></span>Piutang</div>
-                    <div class="mt-0.5 font-bold tabular-nums" x-text="formatRp(ownerDashboard.paymentMix.receivable)"></div>
-                  </div>
                 </div>
-              </div>
-
-              <!-- 3. PANTAUAN TOKO -->
-              <div class="space-y-2">
-                <h2 class="text-sm font-bold text-[var(--text-primary)]">Pantauan Toko</h2>
-                <div class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
-                  <button id="laporan-piutang" type="button" @click="openReportDrilldown('receivables')" class="flex min-h-[56px] w-full scroll-mt-16 items-center justify-between gap-3 py-3 text-left">
-                    <div>
-                      <div class="text-sm font-bold text-[var(--text-primary)]">Piutang Belum Lunas</div>
-                      <div class="text-xs text-[var(--text-muted)]" x-text="ownerDashboard.unpaid.length + ' nota pelanggan belum lunas'"></div>
-                    </div>
-                    <div class="flex shrink-0 items-center gap-2 whitespace-nowrap">
-                      <strong class="tabular-nums text-[var(--status-unpaid)]" x-text="formatRp(ownerDashboard.receivableTotal)"></strong>
-                      <span class="text-[var(--text-muted)]" aria-hidden="true">›</span>
-                    </div>
-                  </button>
-
-                  <button type="button" @click="openReportDrilldown('stockAlerts')" class="flex min-h-[56px] w-full items-center justify-between gap-3 py-3 text-left">
-                    <div>
-                      <div class="text-sm font-bold text-[var(--text-primary)]">Stok Menipis &amp; Kadaluarsa</div>
-                      <div class="text-xs text-[var(--text-muted)]" x-text="ownerDashboard.lowStockList.length + ' stok menipis · ' + ownerDashboard.expiringList.length + ' batch H-30'"></div>
-                    </div>
-                    <div class="flex shrink-0 items-center gap-2 whitespace-nowrap">
-                      <strong class="tabular-nums text-[var(--status-pending)]" x-text="ownerDashboard.stockAlertCount + ' Item'"></strong>
-                      <span class="text-[var(--text-muted)]" aria-hidden="true">›</span>
-                    </div>
-                  </button>
-
-                  <button type="button" @click="openReportDrilldown('voids')" class="flex min-h-[56px] w-full items-center justify-between gap-3 py-3 text-left">
-                    <div>
-                      <div class="text-sm font-bold text-[var(--text-primary)]">Transaksi Dibatalkan (Void)</div>
-                      <div class="text-xs text-[var(--text-muted)]" x-text="ownerDashboard.voided.length + ' transaksi batal · ' + reportPeriodLabel"></div>
-                    </div>
-                    <div class="flex shrink-0 items-center gap-2 whitespace-nowrap">
-                      <strong class="tabular-nums text-[var(--text-body)]" x-text="formatRp(ownerDashboard.voidTotal)"></strong>
-                      <span class="text-[var(--text-muted)]" aria-hidden="true">›</span>
-                    </div>
-                  </button>
-                </div>
-              </div>
-
-              <!-- 4. REKAP PENJUALAN BARANG (Skala 1.000+ SKU: Cari + Top 20 + Export CSV) -->
-              <div class="space-y-2">
-                <h2 class="text-sm font-bold text-[var(--text-primary)]" x-text="'Rekap Barang · ' + reportPeriodLabel"></h2>
-                <div class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
-                  <button type="button" @click="openReportDrilldown('fast')" class="flex min-h-[56px] w-full items-center justify-between gap-3 py-3 text-left">
-                    <div>
-                      <div class="text-sm font-semibold text-[var(--text-primary)]">Rekap Barang Terjual</div>
-                      <div class="text-xs text-[var(--text-muted)]" x-text="ownerDashboard.fastList.length + ' jenis terjual · cari cepat &amp; export semua SKU'"></div>
-                    </div>
-                    <div class="flex shrink-0 items-center gap-2 whitespace-nowrap">
-                      <strong class="tabular-nums text-[var(--status-paid)]" x-text="ownerDashboard.fastList.length + ' SKU'"></strong>
-                      <span class="text-[var(--text-muted)]" aria-hidden="true">›</span>
-                    </div>
-                  </button>
-
-                  <button type="button" @click="openReportDrilldown('slow')" class="flex min-h-[56px] w-full items-center justify-between gap-3 py-3 text-left">
-                    <div>
-                      <div class="text-sm font-semibold text-[var(--text-primary)]">Stok Belum Terjual</div>
-                      <div class="text-xs text-[var(--text-muted)]" x-text="ownerDashboard.slowList.length + ' SKU belum laku pada periode ini'"></div>
-                    </div>
-                    <div class="flex shrink-0 items-center gap-2 whitespace-nowrap">
-                      <strong class="tabular-nums text-[var(--text-body)]" x-text="formatRp(ownerDashboard.slowCapitalTotal)"></strong>
-                      <span class="text-[var(--text-muted)]" aria-hidden="true">›</span>
-                    </div>
-                  </button>
-                </div>
-              </div>
+              </template>
             </section>
           </template>
 
