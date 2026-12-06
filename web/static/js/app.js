@@ -239,7 +239,9 @@ export function buildProductSalesReport(
       const conv = Number(it.conversion || 1);
       const baseQty = roundQty(Number(it.qty || 0) * conv);
       const revenue = Math.round(Number(it.line_total || 0));
-      const hpp = Math.round(Number(it.qty || 0) * Number(it.unit_hpp || 0));
+      const hpp = Number.isFinite(Number(it.line_hpp))
+        ? Math.round(Number(it.line_hpp))
+        : Math.round(Number(it.qty || 0) * Number(it.unit_hpp || 0));
       const prev = agg.get(it.product_id) || {
         qty_sold: 0,
         revenue: 0,
@@ -257,15 +259,37 @@ export function buildProductSalesReport(
 
   return products.map((p) => {
     const m = agg.get(p.id) || { qty_sold: 0, revenue: 0, profit: 0, order_count: 0 };
+    const capitalTied =
+      p.track_expiry && Array.isArray(p.batches) && p.batches.length > 0
+        ? p.batches.reduce(
+            (s, b) =>
+              s +
+              Math.round(
+                Math.max(0, Number(b.remaining_qty || 0)) *
+                  Number(b.unit_cost > 0 ? b.unit_cost : p.cost_price || 0)
+              ),
+            0
+          )
+        : Math.round(Number(p.stock || 0) * Number(p.cost_price || 0));
     return {
       ...p,
       qty_sold: m.qty_sold,
       revenue: m.revenue,
       profit: m.profit,
       order_count: m.order_count,
-      capital_tied: Math.round(Number(p.stock || 0) * Number(p.cost_price || 0)),
+      capital_tied: capitalTied,
     };
   });
+}
+
+export function formatBatchAllocations(item, baseUnit = '') {
+  if (!item || !Array.isArray(item.batch_allocations) || item.batch_allocations.length === 0) {
+    return '';
+  }
+  const suffix = baseUnit ? ` ${baseUnit}` : '';
+  return item.batch_allocations
+    .map((al) => `${roundQty(al.qty)}${suffix} ${al.code} (@${formatRp(al.unit_cost)})`)
+    .join(' + ');
 }
 
 /**
@@ -1686,6 +1710,18 @@ export function createPosApp() {
 
     formatUnitPriceBreakdown(u, baseUnit) {
       return formatUnitPriceBreakdown(u, baseUnit);
+    },
+
+    formatOrderItemBatchBreakdown(item) {
+      const prod = this.products.find((p) => p.id === item?.product_id);
+      return formatBatchAllocations(item, prod?.base_unit || '');
+    },
+
+    orderProfitMarginPct(order) {
+      const grand = Number(order?.grand_total || 0);
+      if (grand <= 0) return '0%';
+      const profit = grand - Number(order?.total_hpp || 0);
+      return `${((profit / grand) * 100).toFixed(1).replace('.', ',')}%`;
     },
 
     sortedProductBatches(p) {

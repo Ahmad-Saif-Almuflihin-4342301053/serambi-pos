@@ -30,6 +30,7 @@ import {
   sortBatchesFefo,
   formatStockBreakdown,
   formatUnitPriceBreakdown,
+  formatBatchAllocations,
   computeStockInConversion,
   parseAndValidateBatches,
   deductFromBatchesFefo,
@@ -531,4 +532,17 @@ test('formatStockBreakdown, formatUnitPriceBreakdown, computeStockInConversion, 
 
   const batchErr = parseAndValidateBatches([{ expiry_date: '', remaining_qty: '5' }], 10000);
   assert.match(batchErr.error, /wajib diisi/i);
+
+  assert.equal(
+    formatBatchAllocations(
+      {
+        batch_allocations: [
+          { code: 'KP-2601', qty: 80, unit_cost: 1150 },
+          { code: 'KP-2605', qty: 40, unit_cost: 1300 },
+        ],
+      },
+      'PCS'
+    ),
+    '80 PCS KP-2601 (@Rp 1.150) + 40 PCS KP-2605 (@Rp 1.300)'
+  );
 });

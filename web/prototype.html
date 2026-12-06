@@ -1686,6 +1686,9 @@
                     <div class="min-w-0">
                       <div class="font-semibold text-[var(--text-primary)]" x-text="it.name"></div>
                       <div class="text-xs text-[var(--text-muted)]" x-text="it.qty + ' ' + it.unit + ' × ' + formatRp(it.unit_price)"></div>
+                      <template x-if="role === 'OWNER' && formatOrderItemBatchBreakdown(it)">
+                        <div class="mt-0.5 text-[11px] font-medium text-[#163300] dark:text-[#9FE870]" x-text="'Batch: ' + formatOrderItemBatchBreakdown(it)"></div>
+                      </template>
                     </div>
                     <strong class="shrink-0 tabular-nums text-[var(--text-primary)]" x-text="formatRp(it.line_total)"></strong>
                   </li>
@@ -1694,7 +1697,7 @@
             </div>
 
             <!-- Totals -->
-            <div class="space-y-1.5 text-sm">
+            <div class="space-y-2 text-sm">
               <div class="flex items-center justify-between font-bold">
                 <span>Total Belanja</span>
                 <span class="text-lg tabular-nums" x-text="formatRp(activeOrderDetail.grand_total)"></span>
@@ -1708,6 +1711,33 @@
                   <div class="flex justify-between font-bold text-[var(--status-unpaid)]">
                     <span>Sisa Tagihan</span>
                     <span class="tabular-nums" x-text="formatRp(activeOrderDetail.grand_total - activeOrderDetail.paid_total)"></span>
+                  </div>
+                </div>
+              </template>
+              <template x-if="activeOrderDetail.status !== 'UNPAID' && Number(activeOrderDetail.cash_received || 0) > 0">
+                <div class="space-y-1 border-t border-[var(--border-subtle)] pt-1.5 text-xs">
+                  <div class="flex justify-between text-[var(--text-muted)]">
+                    <span>Tunai Diterima</span>
+                    <strong class="tabular-nums text-[var(--text-primary)]" x-text="formatRp(activeOrderDetail.cash_received)"></strong>
+                  </div>
+                  <div class="flex justify-between font-bold text-[var(--status-paid)]">
+                    <span>Kembalian</span>
+                    <span class="tabular-nums" x-text="formatRp(activeOrderDetail.change_amount ?? Math.max(0, activeOrderDetail.cash_received - activeOrderDetail.grand_total))"></span>
+                  </div>
+                </div>
+              </template>
+
+              <!-- OWNER ONLY: Rincian Modal (HPP Per-Batch) & Laba Kotor Nota -->
+              <template x-if="role === 'OWNER' && activeOrderDetail.status !== 'VOIDED'">
+                <div class="space-y-1.5 border-t border-[var(--border-subtle)] pt-2.5 pl-3 text-xs" style="border-left: 3px solid var(--status-paid);">
+                  <div class="font-bold tracking-wide text-[var(--text-muted)] uppercase">Rincian Modal &amp; Laba (Khusus Owner)</div>
+                  <div class="flex items-center justify-between">
+                    <span class="text-[var(--text-muted)]">Total Modal (HPP)</span>
+                    <strong class="tabular-nums text-[var(--text-body)]" x-text="formatRp(activeOrderDetail.total_hpp || 0)"></strong>
+                  </div>
+                  <div class="flex items-center justify-between font-bold">
+                    <span class="text-[var(--text-primary)]" x-text="'Laba Kotor Nota (' + orderProfitMarginPct(activeOrderDetail) + ')'"></span>
+                    <strong :class="(Number(activeOrderDetail.grand_total || 0) - Number(activeOrderDetail.total_hpp || 0)) >= 0 ? 'text-[var(--status-paid)]' : 'text-[var(--status-unpaid)]'" class="text-sm tabular-nums" x-text="formatRp(Number(activeOrderDetail.grand_total || 0) - Number(activeOrderDetail.total_hpp || 0))"></strong>
                   </div>
                 </div>
               </template>
