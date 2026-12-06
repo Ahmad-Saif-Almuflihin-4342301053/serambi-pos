@@ -647,7 +647,7 @@ test('Interactive game tutorial missions, feature flag, placement math, and prog
   assert.equal(isInteractiveTutorialEnabled('?tutorial=0'), false);
   assert.equal(isInteractiveTutorialEnabled('?a=1&tutorial=off'), false);
 
-  assert.equal(TUTORIAL_MISSIONS.length, 10);
+  assert.equal(TUTORIAL_MISSIONS.length, 11);
   assert.equal(TUTORIAL_GROUPS.length, 3);
   const protoHtml = fs.readFileSync(
     path.resolve(import.meta.dirname, '../../web/prototype.html'),
@@ -656,7 +656,7 @@ test('Interactive game tutorial missions, feature flag, placement math, and prog
   const modesSeen = new Set();
   for (const m of TUTORIAL_MISSIONS) {
     assert.ok(TUTORIAL_GROUPS.includes(m.group), `Unknown group ${m.group}`);
-    assert.ok(m.steps.length >= 4 && m.steps.length <= 6, `Mission ${m.id} should be 4-6 steps`);
+    assert.ok(m.steps.length >= 3 && m.steps.length <= 6, `Mission ${m.id} should be 3-6 steps`);
     for (const s of m.steps) {
       const mode = s.mode || 'click';
       modesSeen.add(mode);
@@ -703,7 +703,7 @@ test('Interactive game tutorial missions, feature flag, placement math, and prog
   const app = createPosApp();
   assert.equal(app.completedMissionCount, 0);
   assert.equal(app.missionsByGroup('Dasar & Pengaturan').length, 2);
-  assert.equal(app.missionsByGroup('Operasional Kasir & Stok').length, 5);
+  assert.equal(app.missionsByGroup('Operasional Kasir & Stok').length, 6);
   assert.equal(app.missionsByGroup('Manajemen Owner').length, 3);
   app.markMissionCompleted('beranda-role');
   app.markMissionCompleted('beranda-role');

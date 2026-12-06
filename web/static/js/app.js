@@ -318,6 +318,33 @@ export const TUTORIAL_MISSIONS = Object.freeze([
       },
     ],
   },
+  {
+    id: 'stok-lama-baru',
+    group: 'Operasional Kasir & Stok',
+    title: 'Pilih Stok Lama & Stok Baru',
+    subtitle: 'Bedakan stok lama vs baru langsung di keranjang kasir',
+    requiresOwner: false,
+    steps: [
+      {
+        mode: 'click',
+        selector: '[data-tour="new-tx"]',
+        title: 'Buka Layar Kasir',
+        body: 'Ketuk + Transaksi untuk mencoba memilih batch Stok Lama vs Stok Baru.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="quick-add-first"]',
+        title: 'Masukkan Barang ke Keranjang',
+        body: 'Ketuk barang pertama (Cup Puding) yang punya stok lama & stok baru.',
+      },
+      {
+        mode: 'info',
+        selector: '[data-tour="cart-batch-picker"]',
+        title: 'Pilih Stok Lama atau Stok Baru',
+        body: 'Di sini kasir bisa ketuk Stok Lama atau Stok Baru sesuai barang fisik yang diambil — HPP & laba otomatis dihitung akurat!',
+      },
+    ],
+  },
 
   // === GRUP 3: MANAJEMEN OWNER ===
   {
@@ -1996,10 +2023,20 @@ function createTourController(app) {
       app.role = 'STAFF';
     }
     app.activeTab = 'beranda';
-    if (found.id === 'kasir-pencarian' || found.id === 'pembayaran-struk') {
+    if (found.id === 'kasir-pencarian' || found.id === 'pembayaran-struk' || found.id === 'stok-lama-baru') {
       app.cart = [];
       app.searchQuery = '';
       app.txStep = 1;
+      if (found.id === 'stok-lama-baru') {
+        const p0 = app.products[0];
+        if (p0 && (!Array.isArray(p0.batches) || p0.batches.length < 2)) {
+          p0.batches = [
+            { code: `OLD-${p0.id}`, expiry_date: '', remaining_qty: Math.max(100, p0.stock || 500), unit_cost: Number(p0.cost_price || 330), notes: 'Stok lama', received_at: '2026-01-01T00:00:00.000Z' },
+            { code: `NEW-${p0.id}`, expiry_date: '', remaining_qty: 1000, unit_cost: Number(p0.cost_price || 330) + 20, notes: 'Stok baru masuk', received_at: new Date().toISOString() },
+          ];
+          p0.stock = p0.batches.reduce((s, b) => s + b.remaining_qty, 0);
+        }
+      }
     } else if (found.id === 'barang-pencarian' || found.id === 'owner-tambah-stok' || found.id === 'owner-writeoff-arsip') {
       app.stockSearchQuery = '';
       app.stockStatusFilter = 'ALL';
