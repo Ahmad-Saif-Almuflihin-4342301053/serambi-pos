@@ -19,6 +19,7 @@ import {
 const STORAGE_KEY = 'serambi_proto_state_v6';
 const SCHEME_KEY = 'serambi_color_scheme';
 const TOUR_STORAGE_KEY = 'serambi_tour_done_v1';
+const WELCOME_STORAGE_KEY = 'serambi_welcome_seen_v1';
 
 export function isInteractiveTutorialEnabled(searchStr) {
   const q =
@@ -1762,6 +1763,9 @@ function createTourController(app) {
 
   const advanceStep = (delayMs = 150) => {
     if (!mission || completedScreen || advancing) return;
+    if (stepIndex + 1 >= mission.steps.length) {
+      app.markMissionCompleted(mission.id);
+    }
     advancing = true;
     setTimeout(() => {
       advancing = false;
@@ -2221,6 +2225,7 @@ export function createPosApp() {
     tutorialMissions: TUTORIAL_MISSIONS,
     tutorialGroups: TUTORIAL_GROUPS,
     completedMissions: [],
+    showWelcomePrompt: false,
     sidebarTourOpen: false,
     mobileDrawerOpen: false,
     _tour: null,
@@ -2231,6 +2236,14 @@ export function createPosApp() {
       this.loadState();
       this.loadTourProgress();
       this.syncColorScheme();
+      try {
+        this.showWelcomePrompt =
+          this.tutorialEnabled &&
+          this.completedMissions.length === 0 &&
+          localStorage.getItem(WELCOME_STORAGE_KEY) !== '1';
+      } catch {
+        this.showWelcomePrompt = false;
+      }
       this._tour = createTourController(this);
       this.$nextTick(() => {
         attachDialogFallbacks();
@@ -2359,8 +2372,10 @@ export function createPosApp() {
       this.selectedChartBarIndex = null;
       if (notify) {
         this.completedMissions = [];
+        this.showWelcomePrompt = this.tutorialEnabled;
         try {
           localStorage.removeItem(TOUR_STORAGE_KEY);
+          localStorage.removeItem(WELCOME_STORAGE_KEY);
         } catch {}
       }
       this.products = clone(DUMMY_PRODUCTS);
@@ -2569,8 +2584,25 @@ export function createPosApp() {
 
     startTutorialMission(missionId) {
       if (!this.tutorialEnabled) return;
+      this.dismissWelcomePrompt();
       if (!this._tour) this._tour = createTourController(this);
       this._tour.start(missionId);
+    },
+
+    dismissWelcomePrompt() {
+      this.showWelcomePrompt = false;
+      try {
+        localStorage.setItem(WELCOME_STORAGE_KEY, '1');
+      } catch {}
+    },
+
+    openTutorialFromWelcome() {
+      this.dismissWelcomePrompt();
+      if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+        this.openMobileDrawer();
+      } else {
+        this.sidebarTourOpen = true;
+      }
     },
 
     stopTutorial() {
