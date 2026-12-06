@@ -83,10 +83,49 @@ class ThermalBridgeTests(unittest.TestCase):
         self.assertIn(b"Rp 46.400", raw)
 
     def test_escpos_test_slip_and_unicode_sanitization(self):
-        raw = serve_pos.build_escpos_receipt({"test": True, "store_name": "TOKO · UJI — 58MM"})
+        raw = serve_pos.build_escpos_receipt({"test": True, "store_name": "TOKO · UJI — 80MM"}, width=48)
         self.assertTrue(raw.startswith(serve_pos.ESC_INIT))
-        self.assertIn(b"TES PRINTER THERMAL 58MM", raw)
-        self.assertIn(b"TOKO - UJI - 58MM", raw)
+        self.assertIn(b"TES PRINTER THERMAL 80MM (48 KOLOM)", raw)
+        self.assertIn(b"TOKO - UJI - 80MM", raw)
+        self.assertIn(b"-" * 48, raw)
+
+        raw_58 = serve_pos.build_escpos_receipt({"test": True, "store_name": "TOKO UJI"}, width=32)
+        self.assertIn(b"TES PRINTER THERMAL 58MM (32 KOLOM)", raw_58)
+        self.assertIn(b"-" * 32, raw_58)
+
+    def test_escpos_80mm_receipt_fills_48_columns(self):
+        payload = {
+            "store": {"name": "TOKO SERAMBI BERKAH"},
+            "order": {
+                "order_number": "SRB-DEMO-0135",
+                "customer_name": "Pembeli Umum",
+                "status": "PAID",
+                "payment_method": "CASH",
+                "grand_total": 16500,
+                "paid_total": 16500,
+                "cash_received": 100000,
+                "change_amount": 83500,
+                "items": [
+                    {"name": "Cup Puding 120ml Kotak", "qty": 1, "unit": "SLOP", "unit_price": 16500, "line_total": 16500}
+                ],
+            },
+        }
+        raw = serve_pos.build_escpos_receipt(payload, width=48)
+        stripped = (
+            raw.replace(serve_pos.ESC_INIT, b"")
+            .replace(serve_pos.ALIGN_LEFT, b"")
+            .replace(serve_pos.ALIGN_CENTER, b"")
+            .replace(serve_pos.BOLD_ON, b"")
+            .replace(serve_pos.BOLD_OFF, b"")
+        ).decode("ascii")
+        lines = stripped.splitlines()
+        self.assertIn("-" * 48, lines)
+        total_line = next(l for l in lines if l.startswith("TOTAL"))
+        self.assertEqual(len(total_line), 48)
+        self.assertTrue(total_line.endswith("Rp 16.500"))
+        change_line = next(l for l in lines if l.startswith("Kembalian"))
+        self.assertEqual(len(change_line), 48)
+        self.assertTrue(change_line.endswith("Rp 83.500"))
 
     def test_inspect_rejects_regular_file_missing_and_disabled(self):
         disabled = serve_pos.inspect_printer_device("/dev/rfcomm0", enabled=False)

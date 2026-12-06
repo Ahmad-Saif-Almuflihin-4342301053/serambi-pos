@@ -856,6 +856,7 @@ export function createPosApp() {
     // Transient UI & modal states
     isSubmitting: false,
     directThermalPrint: true,
+    printerPaperMm: 80, // 80 (48 kolom) | 58 (32 kolom)
     isPrintingThermal: false,
     thermalPrinterStatus: {
       checked: false,
@@ -1009,6 +1010,7 @@ export function createPosApp() {
       this.$watch('priceAlerts', () => this.saveState());
       this.$watch('catalogViewMode', () => this.saveState());
       this.$watch('directThermalPrint', () => this.saveState());
+      this.$watch('printerPaperMm', () => this.saveState());
     },
 
     loadState() {
@@ -1020,6 +1022,7 @@ export function createPosApp() {
           this.activeTab = s.activeTab || 'beranda';
           this.catalogViewMode = s.catalogViewMode === 'grid' ? 'grid' : 'list';
           this.directThermalPrint = s.directThermalPrint !== false;
+          this.printerPaperMm = Number(s.printerPaperMm) === 58 ? 58 : 80;
           this.selectedCustomerId = s.selectedCustomerId || 1;
           this.queueLabel = s.queueLabel || '';
           this.cart = Array.isArray(s.cart) ? s.cart : [];
@@ -1057,6 +1060,7 @@ export function createPosApp() {
             activeTab: this.activeTab,
             catalogViewMode: this.catalogViewMode,
             directThermalPrint: this.directThermalPrint,
+            printerPaperMm: this.printerPaperMm,
             selectedCustomerId: this.selectedCustomerId,
             queueLabel: this.queueLabel,
             cart: this.cart,
@@ -2582,20 +2586,33 @@ export function createPosApp() {
       }
     },
 
+    get printerColumns() {
+      return Number(this.printerPaperMm) === 58 ? 32 : 48;
+    },
+
+    setPrinterPaperMm(mm) {
+      this.printerPaperMm = Number(mm) === 58 ? 58 : 80;
+      this.pushToast(
+        this.printerPaperMm === 80
+          ? 'Lebar kertas printer diatur ke 80mm (48 kolom).'
+          : 'Lebar kertas printer diatur ke 58mm (32 kolom).'
+      );
+    },
+
     async printThermal() {
       if (!this.directThermalPrint || !this.activeReceiptOrder) {
         window.print();
         return;
       }
       await this.sendThermalPrintPayload(
-        { store: this.store, order: this.activeReceiptOrder },
+        { store: this.store, order: this.activeReceiptOrder, columns: this.printerColumns },
         { allowBrowserFallback: true }
       );
     },
 
     async testPrintThermal() {
       await this.sendThermalPrintPayload(
-        { test: true, store_name: this.store.name },
+        { test: true, store_name: this.store.name, columns: this.printerColumns },
         { allowBrowserFallback: false }
       );
       await this.checkThermalPrinterStatus();

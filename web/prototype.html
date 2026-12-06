@@ -2207,7 +2207,7 @@
           <div class="space-y-2.5 py-3">
             <div class="flex items-center justify-between gap-2">
               <div class="min-w-0">
-                <div class="font-medium text-[var(--text-primary)]">Printer Bluetooth 58mm</div>
+                <div class="font-medium text-[var(--text-primary)]">Printer Thermal Bluetooth</div>
                 <div class="mt-0.5 text-xs" :class="thermalPrinterStatus.ready ? 'text-[var(--status-paid)] font-semibold' : 'text-[var(--text-muted)]'" x-text="thermalPrinterStatus.checked ? thermalPrinterStatus.message : 'Memeriksa status...'"></div>
               </div>
               <button
@@ -2220,6 +2220,13 @@
                 x-text="directThermalPrint ? 'Langsung' : 'Browser'">
               </button>
             </div>
+            <div class="flex items-center justify-between gap-2 text-xs">
+              <span class="text-[var(--text-muted)]">Lebar Kertas</span>
+              <div class="inline-flex rounded-full bg-[var(--canvas-subtle)] p-0.5 font-semibold" role="group" aria-label="Pilih ukuran kertas thermal">
+                <button type="button" @click="setPrinterPaperMm(58)" :aria-pressed="printerPaperMm === 58" :class="printerPaperMm === 58 ? 'bg-[#163300] text-white' : 'text-[var(--text-body)]'" class="min-h-[30px] rounded-full px-3">58mm (32)</button>
+                <button type="button" @click="setPrinterPaperMm(80)" :aria-pressed="printerPaperMm === 80" :class="printerPaperMm === 80 ? 'bg-[#163300] text-white' : 'text-[var(--text-body)]'" class="min-h-[30px] rounded-full px-3">80mm (48)</button>
+              </div>
+            </div>
             <template x-if="thermalPrinterStatus.hint">
               <p class="rounded-xl bg-[var(--canvas-subtle)] px-3 py-2 font-mono text-[11px] leading-snug text-[var(--text-body)] select-all" x-text="thermalPrinterStatus.hint"></p>
             </template>
@@ -2230,7 +2237,7 @@
                 :disabled="isPrintingThermal"
                 :class="isPrintingThermal ? 'opacity-50 pointer-events-none' : ''"
                 class="min-h-[38px] rounded-full bg-[#9FE870] px-4 text-xs font-bold text-[#163300] active:scale-[0.98]"
-                x-text="isPrintingThermal ? 'Mencetak...' : 'Tes Print 58mm'">
+                x-text="isPrintingThermal ? 'Mencetak...' : 'Tes Print ' + printerPaperMm + 'mm'">
               </button>
               <button
                 type="button"
@@ -2273,7 +2280,7 @@
                 :disabled="isPrintingThermal"
                 :class="isPrintingThermal ? 'opacity-50 pointer-events-none' : ''"
                 class="min-h-[46px] rounded-full bg-[var(--canvas-subtle)] px-4 text-xs font-bold text-[var(--text-primary)] active:scale-[0.98]"
-                x-text="isPrintingThermal ? 'Mencetak...' : 'Cetak 58mm'">
+                x-text="isPrintingThermal ? 'Mencetak...' : 'Cetak ' + printerPaperMm + 'mm'">
               </button>
             </div>
             <template x-if="directThermalPrint && thermalPrinterStatus.checked && thermalPrinterStatus.bridgeOnline && !thermalPrinterStatus.ready">

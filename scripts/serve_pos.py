@@ -34,7 +34,8 @@ BOLD_ON = b"\x1bE\x01"
 BOLD_OFF = b"\x1bE\x00"
 
 MAX_PAYLOAD_BYTES = 16 * 1024
-DEFAULT_WIDTH = 32
+DEFAULT_WIDTH = 48
+ALLOWED_WIDTHS = (32, 42, 48)
 PRINT_LOCK = threading.Lock()
 
 UNICODE_ASCII_MAP = str.maketrans(
@@ -128,12 +129,14 @@ def build_escpos_receipt(payload: dict[str, Any], width: int = DEFAULT_WIDTH) ->
     if payload.get("test") is True:
         store_name = sanitize_ascii(payload.get("store_name") or "SERAMBI POS")
         device = sanitize_ascii(payload.get("device") or "/dev/rfcomm0")
+        paper_label = "80MM (48 KOLOM)" if width >= 48 else "58MM (32 KOLOM)"
         out += ALIGN_CENTER + BOLD_ON
         out += f"{store_name[:width]}\n".encode("ascii")
-        out += b"TES PRINTER THERMAL 58MM\n"
+        out += f"TES PRINTER THERMAL {paper_label}\n".encode("ascii")
         out += BOLD_OFF + ALIGN_LEFT + sep
         out += f"Waktu : {format_timestamp(None)}\n".encode("ascii")
         out += f"Port  : {device[: width - 8]}\n".encode("ascii")
+        out += f"Lebar : {width} karakter\n".encode("ascii")
         out += b"Status: TERHUBUNG & SIAP CETAK\n"
         out += sep + ALIGN_CENTER
         out += b"Serambi POS - Open Source\n\n\n\n"
@@ -336,6 +339,7 @@ def write_to_thermal_device(
 class SerambiPosHandler(http.server.SimpleHTTPRequestHandler):
     printer_device: str = "/dev/rfcomm0"
     thermal_enabled: bool = True
+    default_columns: int = DEFAULT_WIDTH
 
     def end_headers(self) -> None:
         if self.path.endswith((".html", ".js", ".css")) or self.path.startswith("/api/"):
@@ -389,7 +393,15 @@ class SerambiPosHandler(http.server.SimpleHTTPRequestHandler):
             self._send_json(400, {"ok": False, "error": "Data order wajib disertakan untuk cetak struk."})
             return
 
-        receipt_bytes = build_escpos_receipt(payload)
+        req_cols = payload.get("columns")
+        try:
+            cols = int(req_cols) if req_cols is not None else self.default_columns
+        except (TypeError, ValueError):
+            cols = self.default_columns
+        if cols not in ALLOWED_WIDTHS:
+            cols = self.default_columns
+
+        receipt_bytes = build_escpos_receipt(payload, width=cols)
         ok, http_code, msg, hint = write_to_thermal_device(
             self.printer_device,
             receipt_bytes,
@@ -402,6 +414,7 @@ class SerambiPosHandler(http.server.SimpleHTTPRequestHandler):
                 "message": msg,
                 "hint": hint,
                 "bytes": len(receipt_bytes),
+                "columns": cols,
                 "device": self.printer_device,
             },
         )
@@ -413,12 +426,14 @@ def create_server(
     web_dir: str,
     printer_device: str,
     thermal_enabled: bool,
+    default_columns: int = DEFAULT_WIDTH,
 ) -> http.server.ThreadingHTTPServer:
     class ConfiguredHandler(SerambiPosHandler):
         pass
 
     ConfiguredHandler.printer_device = printer_device
     ConfiguredHandler.thermal_enabled = thermal_enabled
+    ConfiguredHandler.default_columns = default_columns if default_columns in ALLOWED_WIDTHS else DEFAULT_WIDTH
     handler_factory = functools.partial(ConfiguredHandler, directory=web_dir)
     return http.server.ThreadingHTTPServer((host, port), handler_factory)
 
@@ -436,6 +451,12 @@ def main() -> None:
         default=os.environ.get("SERAMBI_PRINTER_DEVICE", "/dev/rfcomm0"),
         help="Thermal serial/rfcomm device path (default: /dev/rfcomm0)",
     )
+    parser.add_argument(
+        "--columns",
+        type=int,
+        default=int(os.environ.get("SERAMBI_PRINTER_COLUMNS", str(DEFAULT_WIDTH))),
+        help="Default thermal print columns: 32 (58mm) or 48 (80mm, default)",
+    )
     args = parser.parse_args()
 
     thermal_enabled = is_thermal_enabled()
@@ -446,6 +467,7 @@ def main() -> None:
         web_dir=args.directory,
         printer_device=args.printer_device,
         thermal_enabled=thermal_enabled,
+        default_columns=args.columns,
     )
     print(f"Serambi POS berjalan di http://{args.bind}:{args.port}/prototype.html", flush=True)
     print(f"Thermal Bridge ({args.printer_device}): [{status['code']}] {status['message']}", flush=True)
