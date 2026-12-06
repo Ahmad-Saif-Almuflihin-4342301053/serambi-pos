@@ -647,7 +647,7 @@ test('Interactive game tutorial missions, feature flag, placement math, and prog
   assert.equal(isInteractiveTutorialEnabled('?tutorial=0'), false);
   assert.equal(isInteractiveTutorialEnabled('?a=1&tutorial=off'), false);
 
-  assert.equal(TUTORIAL_MISSIONS.length, 11);
+  assert.equal(TUTORIAL_MISSIONS.length, 12);
   assert.equal(TUTORIAL_GROUPS.length, 3);
   const protoHtml = fs.readFileSync(
     path.resolve(import.meta.dirname, '../../web/prototype.html'),
@@ -704,7 +704,7 @@ test('Interactive game tutorial missions, feature flag, placement math, and prog
   assert.equal(app.completedMissionCount, 0);
   assert.equal(app.missionsByGroup('Dasar & Pengaturan').length, 2);
   assert.equal(app.missionsByGroup('Operasional Kasir & Stok').length, 5);
-  assert.equal(app.missionsByGroup('Manajemen Owner').length, 4);
+  assert.equal(app.missionsByGroup('Manajemen Owner').length, 5);
   app.markMissionCompleted('beranda-role');
   app.markMissionCompleted('beranda-role');
   assert.equal(app.completedMissionCount, 1);
@@ -777,7 +777,7 @@ test('Stock-in DUS-to-PCS conversion & latest HPP/price override work for all pr
   assert.equal(autoUnits.units.find((u) => u.unit === 'SLOP').retail_price, 25000);
   assert.equal(autoUnits.units.find((u) => u.unit === 'DUS').retail_price, 500000);
 
-  // Cart always uses latest retail price & latest HPP, and Owner can override SPPG custom price per transaction
+  // Cart always uses latest retail price & latest HPP, and auto-applies customer custom pricing (e.g. SPPG)
   const item = {
     product_id: prod.id,
     unit: 'PCS',
@@ -792,15 +792,30 @@ test('Stock-in DUS-to-PCS conversion & latest HPP/price override work for all pr
   assert.equal(item.unit_price, 500);
   assert.equal(item.unit_hpp, 400);
 
-  // Owner overrides price for SPPG without mutating master catalog
-  app.startEditCartPrice(0);
-  app.cartPriceInput = '650';
-  app.applyCartCustomPrice(0);
-  assert.equal(app.cart[0].unit_price, 650);
-  assert.equal(app.cart[0].price_reason, 'Harga Khusus');
-  assert.equal(prod.units.find((u) => u.unit === 'PCS').retail_price, 500);
+  // Customer-level SPPG custom pricing (markup % + per-product override) auto-updates cart on customer select
+  const sppg = {
+    id: 7,
+    code: 'SPPG-DAPUR',
+    name: 'SPPG Dapur Sehat',
+    type: 'B2B',
+    default_tier: 'CUSTOM',
+    price_markup_pct: 10,
+    custom_prices: { [`${prod.id}:SLOP`]: 28000 },
+  };
+  app.customers = [{ id: 1, name: 'Pembeli Umum', default_tier: 'RETAIL' }, sppg];
+  app.onCustomerSelect(7);
+  // PCS has no explicit override -> uses +10% markup (500 * 1.1 = 550)
+  assert.equal(app.cart[0].unit_price, 550);
+  assert.ok(app.cart[0].price_reason.includes('SPPG'));
 
-  // Reset returns to normal catalog price
-  app.resetCartCustomPrice(0);
+  // SLOP has explicit per-product override -> uses Rp 28.000 directly
+  const slopUnit = prod.units.find((u) => u.unit === 'SLOP');
+  const slopMeta = resolveUnitPrice(slopUnit, 1, sppg, prod.id);
+  assert.equal(slopMeta.price, 28000);
+  assert.equal(slopMeta.reason, 'Khusus SPPG Dapur Sehat');
+
+  // Switching back to Pembeli Umum restores normal price without touching catalog
+  app.onCustomerSelect(1);
   assert.equal(app.cart[0].unit_price, 500);
+  assert.equal(prod.units.find((u) => u.unit === 'PCS').retail_price, 500);
 });

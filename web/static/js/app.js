@@ -392,6 +392,34 @@ export const TUTORIAL_MISSIONS = Object.freeze([
     ],
   },
   {
+    id: 'owner-harga-pelanggan',
+    group: 'Manajemen Owner',
+    title: 'Pelanggan & Harga Khusus SPPG',
+    subtitle: 'Atur markup % atau harga khusus per barang dari Sidebar',
+    requiresOwner: true,
+    steps: [
+      {
+        mode: 'click',
+        selector: '[data-tour="mobile-drawer-open"]',
+        optionalIfDesktop: true,
+        title: 'Buka Sidebar Menu',
+        body: 'Ketuk menu ☰ untuk membuka Sidebar tempat menu Pelanggan & Harga Khusus.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="sidebar-customers-btn"]',
+        title: 'Buka Pelanggan & Harga Khusus',
+        body: 'Menu ini ada di Sidebar agar layar Kasir tetap bersih. Ketuk untuk mengatur harga khusus pelanggan seperti SPPG.',
+      },
+      {
+        mode: 'info',
+        selector: '[data-tour="customers-dialog-body"]',
+        title: 'Atur Markup % atau Harga per Barang',
+        body: 'Pilih pelanggan (mis. SPPG Dapur Sehat) lalu atur Markup % otomatis atau harga khusus barang tertentu. Begitu kasir memilih pelanggan itu di transaksi, semua harga otomatis menyesuaikan!',
+      },
+    ],
+  },
+  {
     id: 'owner-writeoff-arsip',
     group: 'Manajemen Owner',
     title: 'Tarik Batch Rusak & Arsip Barang',
@@ -654,9 +682,36 @@ export function isSameLocalDay(dateA, dateB = new Date()) {
 /**
  * Pure server-mirrored pricing rule (anti-bocor: STAFF cannot override price or toggle wholesale).
  */
-export function resolveUnitPrice(unitObj, qty = 1, customer = null) {
+export function resolveUnitPrice(unitObj, qty = 1, customer = null, productId = null) {
   if (!unitObj) return { price: 0, isWholesale: false, reason: '' };
   const basePrice = Math.max(0, Number(unitObj.retail_price ?? unitObj.price ?? 0));
+
+  // 1. Customer-specific per-product+unit custom price (e.g. SPPG custom price list)
+  if (customer && productId != null && customer.custom_prices) {
+    const exactKey = `${productId}:${unitObj.unit}`;
+    const customPrice = Number(customer.custom_prices[exactKey] || 0);
+    if (customPrice > 0) {
+      return {
+        price: customPrice,
+        isWholesale: false,
+        reason: `Khusus ${customer.name}`,
+      };
+    }
+  }
+
+  // 2. Customer-specific default markup/discount percentage (e.g. SPPG +10%)
+  const markupPct = Number(customer?.price_markup_pct || 0);
+  if (customer && Number.isFinite(markupPct) && markupPct !== 0 && basePrice > 0) {
+    const raw = basePrice * (1 + markupPct / 100);
+    const adjusted = basePrice >= 1000 ? Math.round(raw / 100) * 100 : Math.round(raw);
+    const sign = markupPct > 0 ? '+' : '';
+    return {
+      price: Math.max(0, adjusted),
+      isWholesale: false,
+      reason: `${customer.name} (${sign}${markupPct}%)`,
+    };
+  }
+
   const wsPrice = Number(unitObj.wholesale_price || 0);
   const wsMin = Number(unitObj.wholesale_min_qty || 0);
   const q = Number(qty || 0);
@@ -2144,8 +2199,19 @@ export function createPosApp() {
     selectedCustomerId: 1,
     queueLabel: '',
     cart: [],
-    editingCartPriceIdx: null,
-    cartPriceInput: '',
+    // Owner: Customer & Custom Pricing manager (from Sidebar/Drawer)
+    selectedEditCustomerId: null,
+    customerPriceForm: {
+      name: '',
+      phone_wa: '',
+      default_tier: 'RETAIL',
+      price_markup_pct: '0',
+      custom_prices: {},
+      add_product_id: '',
+      add_unit: '',
+      add_price: '',
+      error: '',
+    },
     editingOrderId: null,
     searchQuery: '',
     stockSearchQuery: '',
@@ -3354,12 +3420,12 @@ export function createPosApp() {
       return sh.movements.reduce((s, m) => s + Math.round(Number(m.amount || 0)), 0);
     },
 
-    unitPriceFor(unitObj, qty = 1) {
-      return resolveUnitPrice(unitObj, qty, this.activeCustomer).price;
+    unitPriceFor(unitObj, qty = 1, productId = null) {
+      return resolveUnitPrice(unitObj, qty, this.activeCustomer, productId).price;
     },
 
-    unitPricingMeta(unitObj, qty = 1) {
-      return resolveUnitPrice(unitObj, qty, this.activeCustomer);
+    unitPricingMeta(unitObj, qty = 1, productId = null) {
+      return resolveUnitPrice(unitObj, qty, this.activeCustomer, productId);
     },
 
     productPriceSummary(p) {
@@ -3409,7 +3475,7 @@ export function createPosApp() {
         const prod = this.products.find((p) => p.id === item.product_id);
         const unitObj = prod?.units.find((u) => u.unit === item.unit);
         if (!unitObj) return item;
-        const pricing = this.unitPricingMeta(unitObj, item.qty);
+        const pricing = this.unitPricingMeta(unitObj, item.qty, prod.id);
         return {
           ...item,
           units: prod.units,
@@ -3440,13 +3506,13 @@ export function createPosApp() {
       );
       if (existing) {
         existing.qty = roundQty(existing.qty + qty);
-        const pricing = this.unitPricingMeta(selectedUnit, existing.qty);
+        const pricing = this.unitPricingMeta(selectedUnit, existing.qty, product.id);
         existing.unit_price = pricing.price;
         existing.price_reason = pricing.reason;
         this.cart = [...this.cart];
       } else {
         const nextQty = roundQty(qty);
-        const pricing = this.unitPricingMeta(selectedUnit, nextQty);
+        const pricing = this.unitPricingMeta(selectedUnit, nextQty, product.id);
         const batches = this.sellableBatchesFor(product.id);
         this.cart = [
           ...this.cart,
@@ -3516,47 +3582,129 @@ export function createPosApp() {
       const prod = this.products.find((p) => p.id === item.product_id);
       const unitObj = prod?.units?.find((u) => u.unit === item.unit);
       if (!prod || !unitObj) return;
-      const pricing = this.unitPricingMeta(unitObj, item.qty);
-      if (Number(item.custom_price_override || 0) > 0) {
-        item.unit_price = Number(item.custom_price_override);
-        item.price_reason = 'Harga Khusus';
-      } else {
-        item.unit_price = pricing.price;
-        item.price_reason = pricing.reason;
-      }
+      const pricing = this.unitPricingMeta(unitObj, item.qty, prod.id);
+      item.unit_price = pricing.price;
+      item.price_reason = pricing.reason;
       item.unit_hpp = Math.round(Number(prod.cost_price || 0) * item.conversion);
     },
 
-    startEditCartPrice(idx) {
+    // --- Owner: Customer & Custom Pricing Manager (Sidebar/Drawer) ---
+    openCustomersDialog(customerId = null) {
       if (this.role !== 'OWNER') return;
-      const item = this.cart[idx];
-      if (!item) return;
-      this.editingCartPriceIdx = idx;
-      this.cartPriceInput = String(item.unit_price || 0);
-    },
-
-    applyCartCustomPrice(idx) {
-      if (this.role !== 'OWNER') return;
-      const item = this.cart[idx];
-      if (!item) return;
-      const nextPrice = parseRupiahInput(this.cartPriceInput);
-      if (nextPrice > 0) {
-        item.custom_price_override = nextPrice;
-        this.recomputeCartItemPrice(item);
-        this.cart = [...this.cart];
+      const editable = this.customers.filter((c) => c.id !== 1);
+      const target =
+        editable.find((c) => c.id === Number(customerId)) ||
+        editable.find((c) => c.code === 'SPPG-DAPUR') ||
+        editable[0] ||
+        null;
+      if (target) {
+        this.selectEditCustomer(target.id);
+      } else {
+        this.selectedEditCustomerId = null;
       }
-      this.editingCartPriceIdx = null;
-      this.cartPriceInput = '';
+      this.openDialog('customersDialog');
     },
 
-    resetCartCustomPrice(idx) {
-      const item = this.cart[idx];
-      if (!item) return;
-      item.custom_price_override = 0;
-      this.recomputeCartItemPrice(item);
-      this.cart = [...this.cart];
-      this.editingCartPriceIdx = null;
-      this.cartPriceInput = '';
+    selectEditCustomer(customerId) {
+      const c = this.customers.find((x) => x.id === Number(customerId));
+      if (!c) return;
+      const firstProd = this.products[0];
+      this.selectedEditCustomerId = c.id;
+      this.customerPriceForm = {
+        name: c.name || '',
+        phone_wa: c.phone_wa || '',
+        default_tier: c.default_tier || 'RETAIL',
+        price_markup_pct: String(c.price_markup_pct ?? 0),
+        custom_prices: { ...(c.custom_prices || {}) },
+        add_product_id: firstProd ? String(firstProd.id) : '',
+        add_unit: firstProd?.units?.[0]?.unit || '',
+        add_price: '',
+        error: '',
+      };
+    },
+
+    get customerPriceSelectedProduct() {
+      return this.products.find((p) => p.id === Number(this.customerPriceForm.add_product_id)) || null;
+    },
+
+    onCustomerPriceProductChange() {
+      const prod = this.customerPriceSelectedProduct;
+      if (!prod) return;
+      this.customerPriceForm.add_unit = prod.units?.[0]?.unit || prod.base_unit || 'PCS';
+      this.customerPriceForm.add_price = '';
+    },
+
+    get customerCustomPriceEntries() {
+      const map = this.customerPriceForm.custom_prices || {};
+      return Object.entries(map)
+        .map(([key, price]) => {
+          const [pidStr, unit] = key.split(':');
+          const prod = this.products.find((p) => p.id === Number(pidStr));
+          const unitObj = prod?.units?.find((u) => u.unit === unit);
+          return {
+            key,
+            productName: prod?.name || `Barang #${pidStr}`,
+            unit: unit || 'PCS',
+            normalPrice: Number(unitObj?.retail_price || 0),
+            customPrice: Number(price || 0),
+          };
+        })
+        .filter((e) => e.customPrice > 0);
+    },
+
+    addCustomerCustomPriceEntry() {
+      const pid = Number(this.customerPriceForm.add_product_id);
+      const unit = String(this.customerPriceForm.add_unit || '').trim();
+      const price = parseRupiahInput(this.customerPriceForm.add_price);
+      this.customerPriceForm.error = '';
+      if (!pid || !unit || price <= 0) {
+        this.customerPriceForm.error = 'Pilih barang, satuan, dan isi harga khusus > Rp 0.';
+        return;
+      }
+      this.customerPriceForm.custom_prices = {
+        ...(this.customerPriceForm.custom_prices || {}),
+        [`${pid}:${unit}`]: price,
+      };
+      this.customerPriceForm.add_price = '';
+    },
+
+    removeCustomerCustomPriceEntry(key) {
+      const next = { ...(this.customerPriceForm.custom_prices || {}) };
+      delete next[key];
+      this.customerPriceForm.custom_prices = next;
+    },
+
+    saveCustomerCustomPricing() {
+      if (this.role !== 'OWNER') return;
+      const c = this.customers.find((x) => x.id === Number(this.selectedEditCustomerId));
+      if (!c) return;
+      const name = String(this.customerPriceForm.name || '').trim();
+      if (!name) {
+        this.customerPriceForm.error = 'Nama pelanggan wajib diisi.';
+        return;
+      }
+      const pct = Number(String(this.customerPriceForm.price_markup_pct || '0').replace(',', '.'));
+      c.name = name;
+      c.phone_wa = String(this.customerPriceForm.phone_wa || '').replace(/[^\d]/g, '');
+      c.default_tier = this.customerPriceForm.default_tier || 'RETAIL';
+      c.price_markup_pct = Number.isFinite(pct) ? pct : 0;
+      c.custom_prices = { ...(this.customerPriceForm.custom_prices || {}) };
+
+      this.customers = [...this.customers];
+      this.repriceCart();
+      this.saveState();
+      this.pushToast(`Harga khusus "${c.name}" disimpan.`);
+    },
+
+    customerPricingBadge(c) {
+      if (!c || c.id === 1) return 'Normal';
+      const count = Object.keys(c.custom_prices || {}).length;
+      const pct = Number(c.price_markup_pct || 0);
+      const parts = [];
+      if (pct !== 0) parts.push(`${pct > 0 ? '+' : ''}${pct}%`);
+      if (count > 0) parts.push(`${count} barang`);
+      if (parts.length > 0) return parts.join(' · ');
+      return c.default_tier === 'WHOLESALE' ? 'Grosir' : 'Normal';
     },
 
     stepCartQty(index, delta) {
@@ -3607,9 +3755,14 @@ export function createPosApp() {
         type: tier === 'WHOLESALE' ? 'WHOLESALE' : 'RETAIL',
         default_tier: tier,
         phone_wa: this.quickCustomerForm.phone_wa.replace(/[^0-9]/g, ''),
+        price_markup_pct: 0,
+        custom_prices: {},
       };
       this.customers = [...this.customers, cust];
       this.onCustomerSelect(cust.id);
+      if (this.$refs?.customersDialog?.open) {
+        this.selectEditCustomer(cust.id);
+      }
       this.quickCustomerForm = { name: '', phone_wa: '', default_tier: 'RETAIL' };
       this.closeDialog('customerDialog');
       this.pushToast(`Pelanggan "${cust.name}" tersimpan.`);
@@ -3900,7 +4053,7 @@ export function createPosApp() {
         const prod = this.products.find((p) => p.id === it.product_id);
         const unitObj = prod?.units.find((u) => u.unit === it.unit);
         const pricing = unitObj
-          ? this.unitPricingMeta(unitObj, it.qty)
+          ? this.unitPricingMeta(unitObj, it.qty, it.product_id)
           : { price: it.unit_price, reason: '' };
         return {
           product_id: it.product_id,
