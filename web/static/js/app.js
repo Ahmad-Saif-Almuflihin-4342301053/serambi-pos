@@ -14,7 +14,7 @@ import {
   renderQrToCanvas,
 } from './qrisEmvco.js';
 
-const STORAGE_KEY = 'serambi_proto_state_v4';
+const STORAGE_KEY = 'serambi_proto_state_v5';
 const SCHEME_KEY = 'serambi_color_scheme';
 
 // Full standard units verified from real store backup + KG for loose weight
@@ -180,20 +180,54 @@ export function orderDisplaySubtitle(ord) {
   return ord.queue_label ? 'Pembeli Umum' : '';
 }
 
-export function filterOrdersByPeriod(orders, period = 'today', refDate = new Date()) {
+export function toLocalDateKey(dateInput = new Date()) {
+  const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
+  if (Number.isNaN(d.getTime())) return '';
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function getPeriodBounds(period = 'today', refDate = new Date(), customRange = null) {
+  const ref = refDate instanceof Date ? refDate : new Date(refDate);
+  if (period === 'custom' && customRange && (customRange.startDate || customRange.endDate)) {
+    const startStr = customRange.startDate || customRange.endDate;
+    const endStr = customRange.endDate || customRange.startDate;
+    const s = new Date(`${startStr}T00:00:00`);
+    const e = new Date(`${endStr}T23:59:59.999`);
+    if (!Number.isNaN(s.getTime()) && !Number.isNaN(e.getTime())) {
+      const startMs = Math.min(s.getTime(), e.getTime());
+      const endMs = Math.max(s.getTime(), e.getTime());
+      return { startMs, endMs };
+    }
+  }
+
   const daysBack = period === '30d' ? 29 : period === '7d' ? 6 : 0;
-  const start = new Date(refDate);
+  const start = new Date(ref);
   start.setDate(start.getDate() - daysBack);
   start.setHours(0, 0, 0, 0);
-  const startMs = start.getTime();
+  const end = new Date(ref);
+  end.setHours(23, 59, 59, 999);
+  return { startMs: start.getTime(), endMs: end.getTime() };
+}
+
+export function filterOrdersByPeriod(orders, period = 'today', refDate = new Date(), customRange = null) {
+  const { startMs, endMs } = getPeriodBounds(period, refDate, customRange);
   return orders.filter((o) => {
     const t = new Date(o.ordered_at).getTime();
-    return Number.isFinite(t) && t >= startMs;
+    return Number.isFinite(t) && t >= startMs && t <= endMs;
   });
 }
 
-export function buildProductSalesReport(products, orders, period = '30d', refDate = new Date()) {
-  const periodOrders = filterOrdersByPeriod(orders, period, refDate).filter(
+export function buildProductSalesReport(
+  products,
+  orders,
+  period = '30d',
+  refDate = new Date(),
+  customRange = null
+) {
+  const periodOrders = filterOrdersByPeriod(orders, period, refDate, customRange).filter(
     (o) => o.status === 'PAID' || o.status === 'UNPAID'
   );
   const agg = new Map();
@@ -232,6 +266,114 @@ export function buildProductSalesReport(products, orders, period = '30d', refDat
   });
 }
 
+/**
+ * Pure financial consistency summary:
+ * Recorded Revenue (PAID + UNPAID) === cash + qris + receivable strictly to the rupiah.
+ * WAITING_APPROVAL is intentionally isolated out of Revenue & Payment Mix until confirmed.
+ */
+export function computeFinancialSummary(
+  orders,
+  shifts = [],
+  period = 'today',
+  refDate = new Date(),
+  customRange = null
+) {
+  const periodOrders = filterOrdersByPeriod(orders, period, refDate, customRange);
+  const { startMs, endMs } = getPeriodBounds(period, refDate, customRange);
+
+  let recordedRevenue = 0;
+  let recordedHpp = 0;
+  let cash = 0;
+  let qris = 0;
+  let receivable = 0;
+  let waitingCount = 0;
+  let waitingTotal = 0;
+  let recordedOrderCount = 0;
+
+  for (const o of periodOrders) {
+    if (o.status === 'WAITING_APPROVAL') {
+      waitingCount += 1;
+      waitingTotal += Number(o.grand_total || 0);
+      continue;
+    }
+    if (o.status !== 'PAID' && o.status !== 'UNPAID') continue;
+
+    recordedOrderCount += 1;
+    const grand = Math.round(Number(o.grand_total || 0));
+    const hpp = Math.round(Number(o.total_hpp || 0));
+    recordedRevenue += grand;
+    recordedHpp += hpp;
+
+    if (o.status === 'PAID') {
+      if (o.payment_method === 'QRIS') qris += grand;
+      else cash += grand;
+    } else {
+      const paid = Math.round(Number(o.paid_total || 0));
+      if (paid > 0) {
+        if (o.payment_method === 'QRIS') qris += paid;
+        else cash += paid;
+      }
+      receivable += Math.max(0, grand - paid);
+    }
+  }
+
+  let cashOutTotal = 0;
+  const seenMv = new Set();
+  for (const sh of shifts) {
+    if (!sh || !Array.isArray(sh.movements)) continue;
+    for (const m of sh.movements) {
+      if (seenMv.has(m.id)) continue;
+      seenMv.add(m.id);
+      const t = new Date(m.created_at).getTime();
+      if (Number.isFinite(t) && t >= startMs && t <= endMs) {
+        cashOutTotal += Math.round(Number(m.amount || 0));
+      }
+    }
+  }
+
+  const grossProfit = recordedRevenue - recordedHpp;
+  const netProfit = grossProfit - cashOutTotal;
+  const mixTotal = cash + qris + receivable;
+  const denom = Math.max(1, mixTotal);
+  const cashPct = mixTotal > 0 ? Math.round((cash / denom) * 100) : 0;
+  const qrisPct = mixTotal > 0 ? Math.round((qris / denom) * 100) : 0;
+
+  return {
+    recordedOrderCount,
+    recordedRevenue,
+    recordedHpp,
+    grossProfit,
+    cashOutTotal,
+    netProfit,
+    waitingCount,
+    waitingTotal,
+    cash,
+    qris,
+    receivable,
+    mixTotal,
+    cashPct,
+    qrisPct,
+    receivablePct: mixTotal > 0 ? Math.max(0, 100 - cashPct - qrisPct) : 0,
+  };
+}
+
+export function productNearestExpiryDays(p, refDate = new Date()) {
+  if (!p || !Array.isArray(p.batches) || p.batches.length === 0) return null;
+  const today = new Date(refDate);
+  today.setHours(0, 0, 0, 0);
+  const todayMs = today.getTime();
+  let minDays = null;
+
+  for (const b of p.batches) {
+    if (Number(b.remaining_qty || 0) <= 0 || !b.expiry_date) continue;
+    const target = new Date(`${b.expiry_date}T00:00:00`);
+    if (Number.isNaN(target.getTime())) continue;
+    const diff = Math.round((target.getTime() - todayMs) / 86400000);
+    if (minDays === null || diff < minDays) minDays = diff;
+  }
+  return minDays;
+}
+
 function csvCell(v) {
   const str = String(v ?? '');
   return /[",\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
@@ -268,6 +410,64 @@ export function buildSalesCsv(reportRows, periodLabel = 'Bulan Ini') {
         r.profit,
         r.stock,
         r.cost_price,
+      ]
+        .map(csvCell)
+        .join(',')
+    );
+  }
+  return '\uFEFF' + lines.join('\r\n');
+}
+
+export function buildShiftCashCsv(shifts, orders, periodLabel = 'Bulan Ini') {
+  const header = [
+    'Periode',
+    'Tanggal Shift',
+    'PIC Laci',
+    'Status',
+    'Jam Buka',
+    'Jam Tutup',
+    'Modal Awal (Rp)',
+    'Tunai Masuk Laci (Rp)',
+    'Kas Keluar (Rp)',
+    'Seharusnya di Laci (Rp)',
+    'Fisik Disetor (Rp)',
+    'Selisih Laci (Rp)',
+    'QRIS Masuk Rekening BRI (Rp)',
+  ];
+  const lines = [header.map(csvCell).join(',')];
+
+  for (const sh of shifts) {
+    if (!sh) continue;
+    const refDate = new Date(sh.opened_at);
+    const dayOrders = orders.filter(
+      (o) => o.status !== 'VOIDED' && o.status !== 'PENDING' && isSameLocalDay(o.ordered_at, refDate)
+    );
+    const cashOrdersSum = dayOrders
+      .filter((o) => o.payment_method === 'CASH' && o.paid_total > 0)
+      .reduce((s, o) => s + Number(o.paid_total || 0), 0);
+    const qrisOrdersSum = dayOrders
+      .filter((o) => o.status !== 'WAITING_APPROVAL' && o.payment_method === 'QRIS' && o.paid_total > 0)
+      .reduce((s, o) => s + Number(o.paid_total || 0), 0);
+
+    const cashIn = cashOrdersSum > 0 ? cashOrdersSum : Number(sh.cash_in_sales || 0);
+    const qrisIn = qrisOrdersSum > 0 ? qrisOrdersSum : Number(sh.qris_in_sales || 0);
+    const cashOut = (sh.movements || []).reduce((s, m) => s + Math.round(Number(m.amount || 0)), 0);
+
+    lines.push(
+      [
+        periodLabel,
+        toLocalDateKey(sh.opened_at),
+        sh.pic_name,
+        sh.status === 'OPEN' ? 'Masih Buka' : 'Ditutup',
+        formatTimeHm(sh.opened_at),
+        sh.closed_at ? formatTimeHm(sh.closed_at) : '-',
+        sh.opening_cash,
+        cashIn,
+        cashOut,
+        sh.expected_cash,
+        sh.actual_cash ?? '-',
+        sh.variance ?? '-',
+        qrisIn,
       ]
         .map(csvCell)
         .join(',')
@@ -419,6 +619,7 @@ export function createPosApp() {
     role: 'STAFF',
     activeTab: 'beranda', // 'beranda' | 'transaksi' | 'laci' | 'barang' | 'laporan'
     orderFilter: 'PENDING',
+    stockStatusFilter: 'ALL', // 'ALL' | 'EXPIRING' | 'LOW_STOCK'
     rackFilter: 'ALL',
     showArchivedProducts: false,
     colorSchemePref: 'light dark',
@@ -517,9 +718,11 @@ export function createPosApp() {
       error: '',
     },
 
-    // Reports (period switcher + search + pagination + CSV)
-    reportPeriod: '30d', // 'today' | '7d' | '30d'
-    selectedChartDayIndex: 6,
+    // Reports (1-Range ala BRImo + search + pagination + 1-door CSV)
+    reportPeriod: '30d', // 'today' | '7d' | '30d' | 'custom'
+    reportStartDate: '',
+    reportEndDate: '',
+    selectedChartBarIndex: 0,
     activeReportKey: 'fast',
     reportSearchQuery: '',
     reportVisibleLimit: 20,
@@ -606,9 +809,14 @@ export function createPosApp() {
     },
 
     resetDemoState(notify = true) {
+      const todayKey = toLocalDateKey(new Date());
+      const weekStart = new Date();
+      weekStart.setDate(weekStart.getDate() - 6);
+
       this.role = 'STAFF';
       this.activeTab = 'beranda';
       this.orderFilter = 'PENDING';
+      this.stockStatusFilter = 'ALL';
       this.rackFilter = 'ALL';
       this.showArchivedProducts = false;
       this.selectedCustomerId = 1;
@@ -619,7 +827,9 @@ export function createPosApp() {
       this.searchQuery = '';
       this.stockSearchQuery = '';
       this.reportPeriod = '30d';
-      this.selectedChartDayIndex = 6;
+      this.reportStartDate = toLocalDateKey(weekStart);
+      this.reportEndDate = todayKey;
+      this.selectedChartBarIndex = 0;
       this.products = clone(DUMMY_PRODUCTS);
       this.customers = clone(DUMMY_CUSTOMERS);
       this.orders = clone(DUMMY_INITIAL_ORDERS);
@@ -670,8 +880,8 @@ export function createPosApp() {
       this.saveState();
       this.pushToast(
         nextRole === 'OWNER'
-          ? 'Mode Owner/Adik aktif: Laporan 1 Bulan, Edit Barang & Histori Laci terbuka.'
-          : 'Mode Karyawan aktif: HPP & Perkiraan Laci disembunyikan.'
+          ? 'Mode Owner/Adik aktif'
+          : 'Mode Karyawan aktif'
       );
     },
 
@@ -831,10 +1041,27 @@ export function createPosApp() {
       );
     },
 
+    get stockStatusCounts() {
+      const base = this.products.filter((p) => this.showArchivedProducts || p.is_active !== false);
+      let expiring = 0;
+      let lowStock = 0;
+      for (const p of base) {
+        if (p.stock <= p.min_stock) lowStock += 1;
+        const d = productNearestExpiryDays(p);
+        if (d !== null && d <= 30) expiring += 1;
+      }
+      return { all: base.length, expiring, lowStock };
+    },
+
     get filteredProducts() {
       const q = this.stockSearchQuery.trim().toLowerCase();
       return this.products.filter((p) => {
         if (!this.showArchivedProducts && p.is_active === false) return false;
+        if (this.stockStatusFilter === 'LOW_STOCK' && p.stock > p.min_stock) return false;
+        if (this.stockStatusFilter === 'EXPIRING') {
+          const d = productNearestExpiryDays(p);
+          if (d === null || d > 30) return false;
+        }
         const rackOk = this.rackFilter === 'ALL' || p.rack === this.rackFilter;
         if (!rackOk) return false;
         if (!q) return true;
@@ -858,38 +1085,77 @@ export function createPosApp() {
 
     get filteredOrders() {
       return this.orders
-        .filter((o) => {
-          if (this.orderFilter === 'OPEN_BILL') {
-            return o.status === 'UNPAID' || o.status === 'WAITING_APPROVAL';
-          }
-          return o.status === this.orderFilter;
-        })
+        .filter((o) => o.status === this.orderFilter)
         .sort((a, b) => new Date(b.ordered_at) - new Date(a.ordered_at));
     },
 
+    get groupedFilteredOrders() {
+      const groups = [];
+      const map = new Map();
+      const todayKey = toLocalDateKey(new Date());
+      const yesterday = new Date();
+      yesterday.setDate(yesterday.getDate() - 1);
+      const yesterdayKey = toLocalDateKey(yesterday);
+
+      for (const ord of this.filteredOrders) {
+        const key = toLocalDateKey(ord.ordered_at) || 'other';
+        let grp = map.get(key);
+        if (!grp) {
+          const dateLabel =
+            key === todayKey
+              ? 'Hari Ini'
+              : key === yesterdayKey
+              ? 'Kemarin'
+              : formatShortDate(ord.ordered_at);
+          grp = { dateKey: key, dateLabel, orders: [] };
+          map.set(key, grp);
+          groups.push(grp);
+        }
+        grp.orders.push(ord);
+      }
+      return groups;
+    },
+
     get orderCounts() {
-      const c = { PENDING: 0, WAITING_APPROVAL: 0, UNPAID: 0, OPEN_BILL: 0, PAID: 0, VOIDED: 0 };
+      const c = { PENDING: 0, WAITING_APPROVAL: 0, UNPAID: 0, PAID: 0, VOIDED: 0 };
       for (const o of this.orders) {
         if (c[o.status] !== undefined) c[o.status] += 1;
-        if (o.status === 'UNPAID' || o.status === 'WAITING_APPROVAL') c.OPEN_BILL += 1;
       }
       return c;
     },
 
+    get todaySummary() {
+      const todayPaid = filterOrdersByPeriod(this.orders, 'today').filter((o) => o.status === 'PAID');
+      const todayPaidRevenue = todayPaid.reduce((s, o) => s + Number(o.grand_total || 0), 0);
+      const todayPaidHpp = todayPaid.reduce((s, o) => s + Number(o.total_hpp || 0), 0);
+      return {
+        todayPaidOrders: todayPaid,
+        todayPaidCount: todayPaid.length,
+        todayCashCount: todayPaid.filter((o) => o.payment_method === 'CASH').length,
+        todayQrisCount: todayPaid.filter((o) => o.payment_method === 'QRIS').length,
+        todayPaidRevenue,
+        todayPaidGrossProfit: todayPaidRevenue - todayPaidHpp,
+      };
+    },
+
+    get customReportRange() {
+      return { startDate: this.reportStartDate, endDate: this.reportEndDate };
+    },
+
     get reportPeriodLabel() {
-      return this.reportPeriod === 'today'
-        ? 'Hari Ini'
-        : this.reportPeriod === '7d'
-        ? '7 Hari Terakhir'
-        : 'Bulan Ini (30 Hari)';
+      if (this.reportPeriod === 'today') return 'Hari Ini';
+      if (this.reportPeriod === '7d') return '7 Hari Terakhir';
+      if (this.reportPeriod === 'custom') {
+        const s = this.reportStartDate || toLocalDateKey(new Date());
+        const e = this.reportEndDate || s;
+        return s === e ? formatShortDate(`${s}T12:00:00`) : `${formatShortDate(`${s}T12:00:00`)} – ${formatShortDate(`${e}T12:00:00`)}`;
+      }
+      return 'Bulan Ini (30 Hari)';
     },
 
     get ownerDashboard() {
-      // Today KPIs for Beranda Hero Card
-      const todayOrders = filterOrdersByPeriod(this.orders, 'today');
-      const todayPaid = todayOrders.filter((o) => o.status === 'PAID');
-      const todayRevenuePaid = todayPaid.reduce((s, o) => s + o.grand_total, 0);
-      const todayHppPaid = todayPaid.reduce((s, o) => s + (o.total_hpp || 0), 0);
+      const allShifts = [this.shift, ...(this.shiftHistory || [])].filter(Boolean);
+      const todaySummary = this.todaySummary;
 
       // Live active queues/alerts across the store
       const pending = this.orders.filter((o) => o.status === 'PENDING');
@@ -897,15 +1163,20 @@ export function createPosApp() {
       const unpaid = this.orders.filter((o) => o.status === 'UNPAID');
       const receivableTotal = unpaid.reduce((s, o) => s + (o.grand_total - o.paid_total), 0);
 
-      // Period-filtered metrics for Kamar Laporan
-      const periodOrders = filterOrdersByPeriod(this.orders, this.reportPeriod);
-      const periodPaid = periodOrders.filter((o) => o.status === 'PAID');
-      const periodRevenue = periodPaid.reduce((s, o) => s + o.grand_total, 0);
-      const periodProfit = periodRevenue - periodPaid.reduce((s, o) => s + (o.total_hpp || 0), 0);
+      // Period-filtered financial summary (100% mathematically locked: Omzet === Tunai + QRIS + Piutang!)
+      const customRange = this.customReportRange;
+      const fin = computeFinancialSummary(this.orders, allShifts, this.reportPeriod, new Date(), customRange);
+      const periodOrders = filterOrdersByPeriod(this.orders, this.reportPeriod, new Date(), customRange);
       const periodVoided = periodOrders.filter((o) => o.status === 'VOIDED');
       const periodVoidTotal = periodVoided.reduce((s, o) => s + o.grand_total, 0);
 
-      const salesMatrix = buildProductSalesReport(this.products, this.orders, this.reportPeriod);
+      const salesMatrix = buildProductSalesReport(
+        this.products,
+        this.orders,
+        this.reportPeriod,
+        new Date(),
+        customRange
+      );
       const fastList = salesMatrix
         .filter((p) => p.qty_sold > 0)
         .sort((a, b) => b.revenue - a.revenue || b.qty_sold - a.qty_sold);
@@ -941,11 +1212,25 @@ export function createPosApp() {
       expiringList.sort((a, b) => a.days_left - b.days_left);
 
       return {
-        revenuePaid: todayRevenuePaid,
-        grossProfit: todayRevenuePaid - todayHppPaid,
-        periodOrderCount: periodPaid.length,
-        periodRevenue,
-        periodProfit,
+        revenuePaid: todaySummary.todayPaidRevenue,
+        grossProfit: todaySummary.todayPaidGrossProfit,
+        periodOrderCount: fin.recordedOrderCount,
+        periodRevenue: fin.recordedRevenue,
+        periodHpp: fin.recordedHpp,
+        periodGrossProfit: fin.grossProfit,
+        periodCashOut: fin.cashOutTotal,
+        periodNetProfit: fin.netProfit,
+        periodWaitingCount: fin.waitingCount,
+        periodWaitingTotal: fin.waitingTotal,
+        paymentMix: {
+          cash: fin.cash,
+          qris: fin.qris,
+          receivable: fin.receivable,
+          total: fin.mixTotal,
+          cashPct: fin.cashPct,
+          qrisPct: fin.qrisPct,
+          receivablePct: fin.receivablePct,
+        },
         pending,
         pendingTotal: pending.reduce((s, o) => s + o.grand_total, 0),
         waiting,
@@ -979,82 +1264,98 @@ export function createPosApp() {
       );
     },
 
-    // --- 7-Day Mobile Bar Chart (Aggregated LIVE from actual orders!) ---
-    get weeklyChartData() {
-      const today = new Date();
+    // --- Dynamic Trend Chart synced 100% to active reportPeriod! ---
+    get reportTrendData() {
+      const { startMs, endMs } = getPeriodBounds(this.reportPeriod, new Date(), this.customReportRange);
+      const validOrders = this.orders.filter(
+        (o) => (o.status === 'PAID' || o.status === 'UNPAID') &&
+               new Date(o.ordered_at).getTime() >= startMs &&
+               new Date(o.ordered_at).getTime() <= endMs
+      );
+      const totalDays = Math.max(1, Math.round((endMs - startMs) / 86_400_000));
       const shortDays = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
-      const points = [];
+      const bars = [];
 
-      for (let daysAgo = 6; daysAgo >= 0; daysAgo -= 1) {
-        const d = new Date(today);
-        d.setDate(today.getDate() - daysAgo);
-        const dayOrders = this.orders.filter(
-          (o) => o.status === 'PAID' && isSameLocalDay(o.ordered_at, d)
-        );
-        const revenue = dayOrders.reduce((s, o) => s + o.grand_total, 0);
-        const profit = revenue - dayOrders.reduce((s, o) => s + (o.total_hpp || 0), 0);
-
-        points.push({
-          dayLabel: daysAgo === 0 ? 'Hari ini' : shortDays[d.getDay()],
-          dateLabel:
-            daysAgo === 0
-              ? 'Hari ini (Live)'
-              : d.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'short' }),
-          revenue,
-          profit,
-          orderCount: dayOrders.length,
-          isToday: daysAgo === 0,
+      if (this.reportPeriod === 'today') {
+        const d = new Date(startMs);
+        const rev = validOrders.reduce((s, o) => s + o.grand_total, 0);
+        const prof = rev - validOrders.reduce((s, o) => s + (o.total_hpp || 0), 0);
+        bars.push({
+          label: 'Hari ini',
+          rangeLabel: 'Hari ini (' + formatShortDate(d.toISOString()) + ')',
+          revenue: rev,
+          profit: prof,
+          orderCount: validOrders.length,
         });
-      }
-
-      const maxRev = Math.max(1, ...points.map((p) => p.revenue));
-      return points.map((p, idx) => ({
-        ...p,
-        idx,
-        heightPct: p.revenue === 0 ? 6 : Math.max(12, Math.round((p.revenue / maxRev) * 100)),
-      }));
-    },
-
-    get selectedChartDay() {
-      const list = this.weeklyChartData;
-      return list[this.selectedChartDayIndex] || list[list.length - 1];
-    },
-
-    // --- 1-Line Payment Composition Bar (Follows selected reportPeriod!) ---
-    get paymentMix() {
-      let cash = 0;
-      let qris = 0;
-      let receivable = 0;
-
-      for (const o of filterOrdersByPeriod(this.orders, this.reportPeriod)) {
-        if (o.status === 'VOIDED' || o.status === 'PENDING') continue;
-        if (o.status === 'PAID' || o.status === 'WAITING_APPROVAL') {
-          if (o.payment_method === 'QRIS') qris += o.grand_total;
-          else cash += o.grand_total;
-        } else if (o.status === 'UNPAID') {
-          if (o.paid_total > 0) {
-            if (o.payment_method === 'QRIS') qris += o.paid_total;
-            else cash += o.paid_total;
-          }
-          receivable += Math.max(0, o.grand_total - o.paid_total);
+      } else if (totalDays <= 14) {
+        const count = totalDays;
+        for (let i = 0; i < count; i += 1) {
+          const d = new Date(startMs + i * 86_400_000);
+          const dayOrders = validOrders.filter((o) => isSameLocalDay(o.ordered_at, d));
+          const rev = dayOrders.reduce((s, o) => s + o.grand_total, 0);
+          const prof = rev - dayOrders.reduce((s, o) => s + (o.total_hpp || 0), 0);
+          bars.push({
+            label: isSameLocalDay(d, new Date()) ? 'Hari ini' : shortDays[d.getDay()],
+            rangeLabel: d.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'short' }),
+            revenue: rev,
+            profit: prof,
+            orderCount: dayOrders.length,
+          });
+        }
+      } else {
+        // Weekly buckets (4–5 bars) for 30-day or long custom ranges!
+        const bucketCount = Math.min(5, Math.ceil(totalDays / 7));
+        const span = Math.ceil(totalDays / bucketCount);
+        for (let b = 0; b < bucketCount; b += 1) {
+          const bStart = startMs + b * span * 86_400_000;
+          const bEnd = Math.min(endMs, startMs + ((b + 1) * span) * 86_400_000 - 1);
+          const bucketOrders = validOrders.filter((o) => {
+            const t = new Date(o.ordered_at).getTime();
+            return t >= bStart && t <= bEnd;
+          });
+          const rev = bucketOrders.reduce((s, o) => s + o.grand_total, 0);
+          const prof = rev - bucketOrders.reduce((s, o) => s + (o.total_hpp || 0), 0);
+          const sDate = new Date(bStart);
+          const eDate = new Date(bEnd);
+          bars.push({
+            label: `Mg ${b + 1}`,
+            rangeLabel: `${sDate.getDate()}/${sDate.getMonth() + 1} – ${eDate.getDate()}/${eDate.getMonth() + 1}`,
+            revenue: rev,
+            profit: prof,
+            orderCount: bucketOrders.length,
+          });
         }
       }
 
-      const total = Math.max(1, cash + qris + receivable);
-      const cashPct = Math.round((cash / total) * 100);
-      const qrisPct = Math.round((qris / total) * 100);
-      return {
-        cash,
-        qris,
-        receivable,
-        total: cash + qris + receivable,
-        cashPct,
-        qrisPct,
-        receivablePct: Math.max(0, 100 - cashPct - qrisPct),
-      };
+      const maxRev = Math.max(1, ...bars.map((b) => b.revenue));
+      return bars.map((b, idx) => ({
+        ...b,
+        idx,
+        heightPct: b.revenue === 0 ? 6 : Math.max(14, Math.round((b.revenue / maxRev) * 100)),
+      }));
     },
 
-    // --- Transparent Shift Breakdown (Separates Cash Drawer vs QRIS Bank!) ---
+    get selectedChartBar() {
+      const list = this.reportTrendData;
+      const safeIdx = Math.min(Math.max(0, this.selectedChartBarIndex), Math.max(0, list.length - 1));
+      return list[safeIdx] || { label: '-', rangeLabel: '-', revenue: 0, profit: 0, orderCount: 0 };
+    },
+
+    selectReportPeriod(nextPeriod) {
+      this.reportPeriod = nextPeriod;
+      if (nextPeriod === 'custom' && (!this.reportStartDate || !this.reportEndDate)) {
+        const s = new Date();
+        s.setDate(s.getDate() - 6);
+        this.reportStartDate = toLocalDateKey(s);
+        this.reportEndDate = toLocalDateKey(new Date());
+      }
+      this.$nextTick(() => {
+        const list = this.reportTrendData;
+        this.selectedChartBarIndex = Math.max(0, list.length - 1);
+      });
+    },
+
+    // --- Transparent Shift Breakdown (Separates Cash Drawer vs Confirmed QRIS Bank!) ---
     shiftBreakdown(sh) {
       if (!sh) {
         return { cashOrders: [], qrisOrders: [], cashInTotal: 0, qrisInTotal: 0, cashOutTotal: 0 };
@@ -1064,6 +1365,7 @@ export function createPosApp() {
         (o) =>
           o.status !== 'VOIDED' &&
           o.status !== 'PENDING' &&
+          o.status !== 'WAITING_APPROVAL' &&
           isSameLocalDay(o.ordered_at, refDate)
       );
       const cashOrders = dayOrders.filter((o) => o.payment_method === 'CASH' && o.paid_total > 0);
@@ -1078,6 +1380,22 @@ export function createPosApp() {
         qrisInTotal: qrisOrders.length > 0 ? qrisFromOrders : Number(sh.qris_in_sales || 0),
         cashOutTotal: this.shiftCashOutTotal(sh),
       };
+    },
+
+    productNearestExpiryDays(p) {
+      return productNearestExpiryDays(p);
+    },
+
+    compactProductPriceSummary(p) {
+      if (!p || !Array.isArray(p.units) || p.units.length === 0) return '-';
+      const first = p.units[0];
+      const baseStr = `${first.unit} ${formatRp(first.retail_price)}`;
+      const extraCount = p.units.length - 1;
+      const hasWs = p.units.some((u) => Number(u.wholesale_price || 0) > 0);
+      const tags = [];
+      if (extraCount > 0) tags.push(`+${extraCount} satuan`);
+      if (hasWs) tags.push('Grosir');
+      return tags.length > 0 ? `${baseStr} · ${tags.join(' · ')}` : baseStr;
     },
 
     // --- Formatting & Status Helpers ---
@@ -2094,21 +2412,46 @@ export function createPosApp() {
       this.openDialog('reportDialog');
     },
 
+    downloadCsvFile(filename, csvText, toastMsg) {
+      const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      this.pushToast(toastMsg);
+    },
+
     exportMonthlyCsv() {
       const sorted = [...this.ownerDashboard.salesMatrix].sort(
         (a, b) => b.revenue - a.revenue || b.qty_sold - a.qty_sold
       );
       const csv = buildSalesCsv(sorted, this.reportPeriodLabel);
-      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `serambi-rekap-${this.reportPeriod}-${new Date().toISOString().slice(0, 10)}.csv`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      this.pushToast(`CSV rekap ${sorted.length} barang (${this.reportPeriodLabel}) diunduh.`);
+      this.closeDialog('exportDialog');
+      this.downloadCsvFile(
+        `serambi-barang-${this.reportPeriod}-${toLocalDateKey(new Date())}.csv`,
+        csv,
+        `CSV Rekap Barang (${sorted.length} SKU · ${this.reportPeriodLabel}) diunduh.`
+      );
+    },
+
+    exportShiftCsv() {
+      const { startMs, endMs } = getPeriodBounds(this.reportPeriod, new Date(), this.customReportRange);
+      const allShifts = [this.shift, ...(this.shiftHistory || [])].filter((sh) => {
+        if (!sh) return false;
+        const t = new Date(sh.opened_at).getTime();
+        return Number.isFinite(t) && t >= startMs && t <= endMs;
+      });
+      const csv = buildShiftCashCsv(allShifts, this.orders, this.reportPeriodLabel);
+      this.closeDialog('exportDialog');
+      this.downloadCsvFile(
+        `serambi-shift-laci-${this.reportPeriod}-${toLocalDateKey(new Date())}.csv`,
+        csv,
+        `CSV Shift & Arus Kas (${allShifts.length} shift · ${this.reportPeriodLabel}) diunduh.`
+      );
     },
 
     openQrisSettings() {

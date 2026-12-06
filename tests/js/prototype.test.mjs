@@ -20,9 +20,13 @@ import {
   resolveUnitPrice,
   orderDisplayTitle,
   orderDisplaySubtitle,
+  toLocalDateKey,
   filterOrdersByPeriod,
   buildProductSalesReport,
   buildSalesCsv,
+  buildShiftCashCsv,
+  computeFinancialSummary,
+  productNearestExpiryDays,
   parseAndValidateUnits,
   STORE_UNITS,
 } from '../../web/static/js/app.js';
@@ -262,4 +266,130 @@ test('parseAndValidateUnits supports editing unit names, 3+ units, and rejects d
   const tumpukQuick = parseQuickType('2 tumpuk mika');
   assert.equal(tumpukQuick.qty, 2);
   assert.equal(tumpukQuick.unitHint, 'TUMPUK');
+});
+
+test('computeFinancialSummary reconciles recordedRevenue === cash + qris + receivable and excludes WAITING_APPROVAL', () => {
+  const refDate = new Date('2026-12-06T12:00:00+07:00');
+  const syntheticOrders = [
+    {
+      id: 'o1',
+      status: 'PAID',
+      payment_method: 'CASH',
+      grand_total: 100000,
+      paid_total: 100000,
+      total_hpp: 75000,
+      ordered_at: '2026-12-06T09:00:00+07:00',
+      items: [{ qty: 1, unit_hpp: 75000 }],
+    },
+    {
+      id: 'o2',
+      status: 'PAID',
+      payment_method: 'QRIS',
+      grand_total: 50000,
+      paid_total: 50000,
+      total_hpp: 35000,
+      ordered_at: '2026-12-06T10:00:00+07:00',
+      items: [{ qty: 1, unit_hpp: 35000 }],
+    },
+    {
+      id: 'o3',
+      status: 'UNPAID',
+      payment_method: 'CASH',
+      grand_total: 80000,
+      paid_total: 30000, // DP tunai 30rb, piutang sisa 50rb
+      total_hpp: 60000,
+      ordered_at: '2026-12-06T11:00:00+07:00',
+      items: [{ qty: 1, unit_hpp: 60000 }],
+    },
+    {
+      id: 'o4',
+      status: 'WAITING_APPROVAL',
+      payment_method: 'QRIS',
+      grand_total: 99000,
+      paid_total: 0,
+      total_hpp: 70000,
+      ordered_at: '2026-12-06T11:30:00+07:00',
+      items: [{ qty: 1, unit_hpp: 70000 }],
+    },
+    {
+      id: 'o5',
+      status: 'VOIDED',
+      payment_method: 'CASH',
+      grand_total: 25000,
+      paid_total: 0,
+      total_hpp: 15000,
+      ordered_at: '2026-12-06T08:00:00+07:00',
+      items: [{ qty: 1, unit_hpp: 15000 }],
+    },
+  ];
+  const shifts = [
+    {
+      id: 's1',
+      opened_at: '2026-12-06T07:00:00+07:00',
+      movements: [
+        { id: 'm1', type: 'CASH_OUT', amount: 15000, created_at: '2026-12-06T09:30:00+07:00' },
+      ],
+    },
+    // Duplicate shift id / movement id must be deduped
+    {
+      id: 's1',
+      opened_at: '2026-12-06T07:00:00+07:00',
+      movements: [
+        { id: 'm1', type: 'CASH_OUT', amount: 15000, created_at: '2026-12-06T09:30:00+07:00' },
+      ],
+    },
+  ];
+
+  const sum = computeFinancialSummary(syntheticOrders, shifts, 'today', refDate);
+  assert.equal(sum.recordedOrderCount, 3);
+  assert.equal(sum.recordedRevenue, 230000);
+  assert.equal(sum.cash, 130000);
+  assert.equal(sum.qris, 50000);
+  assert.equal(sum.receivable, 50000);
+  assert.equal(sum.mixTotal, sum.recordedRevenue);
+  assert.equal(sum.cash + sum.qris + sum.receivable, sum.recordedRevenue);
+  assert.equal(sum.recordedHpp, 170000);
+  assert.equal(sum.grossProfit, 60000);
+  assert.equal(sum.cashOutTotal, 15000);
+  assert.equal(sum.netProfit, 45000);
+  assert.equal(sum.waitingCount, 1);
+  assert.equal(sum.waitingTotal, 99000);
+
+  // Full 30d dummy dataset also reconciles to the exact rupiah
+  const full30d = computeFinancialSummary(DUMMY_INITIAL_ORDERS, DUMMY_SHIFT_HISTORY, '30d');
+  assert.equal(full30d.cash + full30d.qris + full30d.receivable, full30d.recordedRevenue);
+  assert.equal(full30d.mixTotal, full30d.recordedRevenue);
+});
+
+test('filterOrdersByPeriod custom range, toLocalDateKey, productNearestExpiryDays, and buildShiftCashCsv work accurately', () => {
+  const ref = new Date('2026-12-06T12:00:00+07:00');
+  const todayKey = toLocalDateKey(ref);
+  assert.equal(todayKey, '2026-12-06');
+
+  const todayOnly = filterOrdersByPeriod(DUMMY_INITIAL_ORDERS, 'today');
+  const monthAll = filterOrdersByPeriod(DUMMY_INITIAL_ORDERS, '30d');
+  const paidToday = todayOnly.filter((o) => o.status === 'PAID');
+  const paidMonth = monthAll.filter((o) => o.status === 'PAID');
+  assert.ok(paidToday.length < paidMonth.length, 'Today paid count must be smaller than 30d paid count');
+
+  // Custom single-day range matches today's orders
+  const customToday = filterOrdersByPeriod(
+    DUMMY_INITIAL_ORDERS,
+    'custom',
+    new Date(),
+    { startDate: toLocalDateKey(new Date()), endDate: toLocalDateKey(new Date()) }
+  );
+  assert.equal(customToday.length, todayOnly.length);
+
+  // Expiry helper highlights expired and near-expiry products while returning null for non-expiring
+  const expiredSosis = DUMMY_PRODUCTS.find((p) => p.sku === 'SOSIS-SAPI');
+  const noExpiryCup = DUMMY_PRODUCTS.find((p) => p.sku === 'CUP-120-KTK');
+  assert.ok(productNearestExpiryDays(expiredSosis) < 0);
+  assert.equal(productNearestExpiryDays(noExpiryCup), null);
+
+  // Shift CSV separates Tunai vs QRIS cleanly
+  const shiftCsv = buildShiftCashCsv(DUMMY_SHIFT_HISTORY, DUMMY_INITIAL_ORDERS, 'Bulan Ini');
+  assert.ok(shiftCsv.startsWith('\uFEFFPeriode,Tanggal Shift,PIC Laci'));
+  assert.ok(shiftCsv.includes('Tunai Masuk Laci (Rp)'));
+  assert.ok(shiftCsv.includes('QRIS Masuk Rekening BRI (Rp)'));
 });
