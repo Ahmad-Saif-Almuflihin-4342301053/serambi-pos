@@ -818,4 +818,18 @@ test('Stock-in DUS-to-PCS conversion & latest HPP/price override work for all pr
   app.onCustomerSelect(1);
   assert.equal(app.cart[0].unit_price, 500);
   assert.equal(prod.units.find((u) => u.unit === 'PCS').retail_price, 500);
+
+  // Full-page customer pricing editor exposes normal price, HPP, profit & below-HPP warning
+  app.selectEditCustomer(7);
+  assert.equal(app.customerPriceForm.pricing_mode, 'MARKUP');
+  assert.equal(app.customerPriceForm.percent_value, '10');
+  app.customerPriceForm.add_product_id = String(prod.id);
+  app.customerPriceForm.add_unit = 'SLOP';
+  app.customerPriceForm.add_price = '15000'; // HPP = 400*50 = 20000 -> below HPP!
+  assert.equal(app.customerPriceReference.normalPrice, 25000);
+  assert.equal(app.customerPriceReference.hppPrice, 20000);
+  assert.equal(app.customerPriceReference.isBelowHpp, true);
+  app.customerPriceForm.add_price = '28000';
+  assert.equal(app.customerPriceReference.isBelowHpp, false);
+  assert.equal(app.customerPriceReference.profit, 8000);
 });
