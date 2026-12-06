@@ -18,6 +18,478 @@ import {
 
 const STORAGE_KEY = 'serambi_proto_state_v6';
 const SCHEME_KEY = 'serambi_color_scheme';
+const TOUR_STORAGE_KEY = 'serambi_tour_done_v1';
+
+export function isInteractiveTutorialEnabled(searchStr) {
+  const q =
+    typeof searchStr === 'string'
+      ? searchStr
+      : typeof window !== 'undefined'
+        ? window.location.search
+        : '';
+  return !/(?:^|[?&])tutorial=(?:0|false|off)(?:&|$)/i.test(q);
+}
+
+export const TUTORIAL_MISSIONS = Object.freeze([
+  // === GRUP 1: DASAR ===
+  {
+    id: 'beranda-role',
+    group: 'Dasar & Pengaturan',
+    title: 'Beranda & Ganti Role',
+    subtitle: 'Pahami ringkasan Beranda & mode Karyawan ↔ Owner',
+    requiresOwner: false,
+    steps: [
+      {
+        mode: 'info',
+        selector: '[data-tour="beranda-hero"]',
+        title: 'Kartu Ringkasan Beranda',
+        body: 'Di mode Karyawan, kartu ini hanya menampilkan jumlah antrean, lunas, & piutang tanpa membocorkan total omzet atau laba toko.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="mobile-drawer-open"]',
+        optionalIfDesktop: true,
+        title: 'Buka Sidebar Menu',
+        body: 'Ketuk tombol menu ☰ untuk membuka Sidebar tempat switch Karyawan | Owner & daftar tutorial.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="role-owner-btn"]',
+        title: 'Coba Pindah ke Mode Owner',
+        body: 'Ketuk Owner untuk melihat tampilan manajemen lengkap (Omzet, Laba, HPP, & tab Laporan).',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="role-staff-btn"]',
+        title: 'Coba Kembali ke Karyawan',
+        body: 'Ketuk Karyawan lagi — perhatikan tab Laporan otomatis disembunyikan dan HPP/Laba terkunci aman.',
+      },
+    ],
+  },
+  {
+    id: 'pengaturan-toko',
+    group: 'Dasar & Pengaturan',
+    title: 'Pengaturan, Printer & QRIS',
+    subtitle: 'Tema, Printer Thermal 80mm/58mm, QRIS & Reset',
+    requiresOwner: false,
+    steps: [
+      {
+        mode: 'click',
+        selector: '[data-tour="mobile-drawer-open"], [data-tour="desktop-profile-btn"]',
+        title: 'Buka Akun & Pengaturan',
+        body: 'Ketuk di sini (di HP buka Sidebar lalu ketuk Pengaturan di bawah).',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="drawer-profile-btn"]',
+        optionalIfDesktop: true,
+        title: 'Masuk Menu Pengaturan',
+        body: 'Ketuk baris Pengaturan, QRIS & Tema di bagian bawah Sidebar.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="toggle-theme"]',
+        title: 'Coba Ganti Tema Terang/Gelap',
+        body: 'Ketuk Tema Tampilan untuk mencoba Mode Gelap / Mode Terang sesuai kenyamanan mata kasir.',
+      },
+      {
+        mode: 'info',
+        selector: '[data-tour="thermal-settings"]',
+        title: 'Printer Thermal Bluetooth',
+        body: 'Atur cetak langsung ke printer Bluetooth (80mm / 58mm), cek status /dev/rfcomm0, atau klik Tes Print sebelum toko buka.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="open-qris-settings"]',
+        title: 'Coba Atur QRIS Statis',
+        body: 'Ketuk untuk melihat form tempel string QRIS statis toko (otomatis jadi QRIS dinamis saat checkout).',
+      },
+    ],
+  },
+
+  // === GRUP 2: OPERASIONAL KASIR & STOK ===
+  {
+    id: 'kasir-pencarian',
+    group: 'Operasional Kasir & Stok',
+    title: 'Kasir & Pencarian Pintar',
+    subtitle: 'Coba ketik "2 dus cup", Mikrofon, Scan & Keranjang',
+    requiresOwner: false,
+    steps: [
+      {
+        mode: 'click',
+        selector: '[data-tour="new-tx"]',
+        title: 'Buka Layar Kasir',
+        body: 'Ketuk + Transaksi untuk membuka form kasir cepat 2 langkah.',
+      },
+      {
+        mode: 'info',
+        selector: '[data-tour="tx-voice-scan"]',
+        title: 'Cari Pakai Suara atau Scan Barcode',
+        body: 'Gunakan ikon Mikrofon untuk ucapkan nama barang, atau Scan untuk simulasi tembak barcode.',
+      },
+      {
+        mode: 'type',
+        selector: '[data-tour="tx-search-input"]',
+        expectedQuery: '2 dus cup',
+        title: 'Coba Ketik Pencarian Pintar!',
+        body: 'Ketik "2 dus cup" di kotak cari ini (atau ketuk chip Isi cepat) untuk melihat parser otomatis membaca jumlah + satuan + nama.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="tx-search-first"]',
+        title: 'Ketuk Hasil Pencarian',
+        body: 'Hasil sudah otomatis menghitung 2 DUS Cup Puding. Ketuk untuk masukkan ke keranjang.',
+      },
+      {
+        mode: 'info',
+        selector: '[data-tour="tx-cart-controls"]',
+        title: 'Atur Satuan, Qty & Pelanggan',
+        body: 'Di keranjang kamu bisa ganti satuan (DUS/SLOP/PCS), ubah qty (−/+), pilih Pelanggan B2B (+ Baru), atau isi nama antrean.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="go-pay"]',
+        title: 'Lanjut ke Pembayaran',
+        body: 'Kalau simpan antrean pakai Simpan Pending; sekarang ketuk Lanjut Bayar untuk masuk Langkah 2.',
+      },
+    ],
+  },
+  {
+    id: 'pembayaran-struk',
+    group: 'Operasional Kasir & Stok',
+    title: 'Bayar: Tunai, QRIS, Piutang & Struk',
+    subtitle: 'Pahami 4 metode bayar, kembalian & cetak/WA nota',
+    requiresOwner: false,
+    steps: [
+      {
+        mode: 'click',
+        selector: '[data-tour="pay-qris"]',
+        title: 'Coba Tab QRIS Dinamis',
+        body: 'Ketuk QRIS Dinamis — kode QR otomatis mengunci nominal belanja agar pembeli tidak salah transfer.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="pay-unpaid"]',
+        title: 'Coba Tab Belum Bayar / DP',
+        body: 'Ketuk Belum Bayar / DP jika pelanggan bayar sebagian (DP) atau bon dulu sebagai piutang.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="pay-cash"]',
+        title: 'Kembali ke Tunai',
+        body: 'Ketuk Tunai — ada tombol Uang Pas / 50rb / 100rb dan hitung kembalian otomatis.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="submit-checkout"]',
+        title: 'Simpan & Buat Nota',
+        body: 'Ketuk untuk menyelesaikan transaksi dan langsung membuka Nota Digital.',
+      },
+      {
+        mode: 'info',
+        selector: '[data-tour="receipt-actions"]',
+        title: 'Kirim WA atau Cetak Thermal',
+        body: 'Dari sini kasir bisa langsung kirim rincian nota ke WhatsApp pelanggan atau Cetak ke printer thermal 80mm/58mm.',
+      },
+    ],
+  },
+  {
+    id: 'transaksi-kelola',
+    group: 'Operasional Kasir & Stok',
+    title: 'Transaksi: Cek Mutasi, Cicilan & Void',
+    subtitle: '5 filter status, detail nota, cicil piutang & batal aman',
+    requiresOwner: true,
+    steps: [
+      {
+        mode: 'click',
+        selector: '[data-tour="nav-transaksi"]',
+        title: 'Buka Daftar Transaksi',
+        body: 'Ketuk Transaksi untuk melihat seluruh nota yang dikelompokkan per tanggal.',
+      },
+      {
+        mode: 'info',
+        selector: '[data-tour="tx-filters"]',
+        title: '5 Status Transaksi Jelas',
+        body: 'Antrean (belum bayar/potong stok), Cek Mutasi (QRIS tunggu konfirmasi Owner), Piutang, Lunas, & Batal.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="tx-filter-unpaid"]',
+        title: 'Buka Daftar Piutang',
+        body: 'Ketuk Piutang untuk melihat pelanggan yang masih punya sisa tagihan.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="tx-first-order"]',
+        title: 'Buka Detail Nota Piutang',
+        body: 'Ketuk nota pertama untuk melihat rincian barang, modal HPP (Owner), & tombol aksi.',
+      },
+      {
+        mode: 'info',
+        selector: '[data-tour="order-detail-actions"]',
+        title: 'Cicilan, Cetak Nota & Void Aman',
+        body: 'Ketuk Catat Cicilan untuk bayar bertahap, Nota WA/Cetak, atau Batalkan (Void) yang otomatis mengembalikan stok ke batch asal.',
+      },
+    ],
+  },
+  {
+    id: 'laci-kas-lengkap',
+    group: 'Operasional Kasir & Stok',
+    title: 'Laci Kas: Kas Keluar & Tutup Shift',
+    subtitle: 'Pantau laci tunai, catat kas keluar & histori shift',
+    requiresOwner: true,
+    steps: [
+      {
+        mode: 'click',
+        selector: '[data-tour="nav-laci"]',
+        title: 'Buka Laci Kas',
+        body: 'Ketuk Laci Kas untuk memantau uang fisik tunai di laci kasir hari ini.',
+      },
+      {
+        mode: 'info',
+        selector: '[data-tour="laci-hero"]',
+        title: 'Saldo Laci vs Rekening QRIS',
+        body: 'Kartu hijau menghitung Modal Awal + Tunai Masuk − Kas Keluar. Di bawahnya QRIS Hari Ini dipisah agar hitungan laci tidak bercampur.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="btn-cashout"]',
+        title: 'Buka Form Kas Keluar',
+        body: 'Ketuk − Kas Keluar tiap ambil uang laci (beli galon/lakban/ongkir), lengkap dengan foto bukti nota terkompresi WebP.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="close-cashout"]',
+        title: 'Tutup Form Kas Keluar',
+        body: 'Di HP panel ini juga bisa ditarik ke atas jadi layar penuh atau digeser ke bawah untuk tutup. Ketuk Tutup.',
+      },
+      {
+        mode: 'info',
+        selector: '[data-tour="btn-closeshift"]',
+        title: 'Tutup Laci (Blind Count)',
+        body: 'Saat tutup shift, Karyawan hanya memasukkan uang fisik yang dihitung tanpa tahu ekspektasi sistem — selisih otomatis tercatat untuk Owner.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="shift-history-first"]',
+        title: 'Cek Histori Shift Sebelumnya',
+        body: 'Ketuk salah satu riwayat shift untuk membuka rincian setoran, QRIS hari itu, & daftar kas keluarnya.',
+      },
+    ],
+  },
+  {
+    id: 'barang-pencarian',
+    group: 'Operasional Kasir & Stok',
+    title: 'Barang: Cari Spidol, Filter & Grid',
+    subtitle: 'Coba ketik "segitiga", filter expired/rak & lihat foto',
+    requiresOwner: false,
+    steps: [
+      {
+        mode: 'click',
+        selector: '[data-tour="nav-barang"]',
+        title: 'Buka Katalog Barang',
+        body: 'Ketuk Barang untuk melihat daftar stok, lokasi rak, & status kadaluarsa.',
+      },
+      {
+        mode: 'type',
+        selector: '[data-tour="stock-search-input"]',
+        expectedQuery: 'segitiga',
+        title: 'Coba Cari Kode Spidol!',
+        body: 'Ketik "segitiga" di kotak ini (atau ketuk chip Isi cepat) — cocok untuk pegawai baru yang hafalnya tulisan spidol di kemasan.',
+      },
+      {
+        mode: 'info',
+        selector: '[data-tour="stock-filters"]',
+        title: 'Filter Prioritas & Lokasi Rak',
+        body: 'Gunakan Hampir Expired atau Stok Menipis untuk cek barang kritis, dan filter Rak untuk opname per etalase.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="toggle-grid"]',
+        title: 'Pindah ke Mode Grid Foto',
+        body: 'Ketuk Grid untuk mengubah tampilan daftar jadi kartu foto 2 kolom di HP (3 kolom di Desktop).',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="first-product-photo"]',
+        title: 'Perbesar Foto & Cek Detail',
+        body: 'Ketuk foto barang untuk membuka Lightbox (bisa ditarik layar penuh) lalu akses detail batch/edit.',
+      },
+    ],
+  },
+
+  // === GRUP 3: MANAJEMEN OWNER ===
+  {
+    id: 'owner-tambah-stok',
+    group: 'Manajemen Owner',
+    title: 'Tambah Barang & Stok Masuk FEFO',
+    subtitle: 'Buat SKU multi-satuan & restok batch kadaluarsa',
+    requiresOwner: true,
+    steps: [
+      {
+        mode: 'click',
+        selector: '[data-tour="nav-barang"]',
+        title: 'Masuk Halaman Barang (Owner)',
+        body: 'Di mode Owner muncul tombol + Stok dan + Barang di kanan atas.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="btn-add-product"]',
+        title: 'Lihat Form Tambah Barang',
+        body: 'Ketuk + Barang untuk melihat cara isi nama, kode spidol, foto WebP, multi-satuan, & harga grosir.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="close-add-product"]',
+        title: 'Tutup Form Tambah Barang',
+        body: 'Ketuk Tutup untuk lanjut melihat fitur Stok Masuk.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="btn-stock-in"]',
+        title: 'Buka Stok Masuk 10 Detik',
+        body: 'Ketuk + Stok saat kulakan datang — cukup pilih barang, jumlah, harga kulak baru (HPP), & tanggal expired (FEFO).',
+      },
+      {
+        mode: 'info',
+        selector: '[data-tour="stockin-form-body"]',
+        title: 'Otomatis Hitung HPP & Batch Baru',
+        body: 'Jika HPP kulak naik, sistem otomatis memberi pengingat "Cek Harga Jual" di Beranda agar margin toko tidak tergerus.',
+      },
+    ],
+  },
+  {
+    id: 'owner-writeoff-arsip',
+    group: 'Manajemen Owner',
+    title: 'Tarik Batch Rusak & Arsip Barang',
+    subtitle: 'Catat barang expired/retur supplier & arsip SKU',
+    requiresOwner: true,
+    steps: [
+      {
+        mode: 'click',
+        selector: '[data-tour="nav-barang"]',
+        title: 'Buka Daftar Barang',
+        body: 'Ketuk Barang lalu buka barang yang punya tanggal kadaluarsa (mis. Kopi Sachet / Sosis).',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="filter-expiring"]',
+        title: 'Saring Barang Hampir Expired',
+        body: 'Ketuk Hampir Expired agar barang ber-batch langsung tampil di urutan teratas.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="first-product-row"]',
+        title: 'Buka Sheet Edit Barang',
+        body: 'Ketuk baris barang pertama untuk mengelola batch kadaluarsa, satuan, & status arsipnya.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="first-batch-writeoff"]',
+        title: 'Tarik Batch (Rusak / Retur)',
+        body: 'Ketuk Tarik pada batch — pilih Rusak/Expired (memotong Laba Bersih) atau Retur Supplier (Rp 0 rugi), lalu tutup bila sudah paham.',
+      },
+    ],
+  },
+  {
+    id: 'owner-laporan-lengkap',
+    group: 'Manajemen Owner',
+    title: 'Laporan Owner, Grafik & Export CSV',
+    subtitle: 'Analitik Keuangan, Laba Bersih, Top 5 & Export CSV',
+    requiresOwner: true,
+    steps: [
+      {
+        mode: 'click',
+        selector: '[data-tour="nav-laporan"]',
+        title: 'Buka Halaman Laporan Owner',
+        body: 'Ketuk Laporan untuk melihat analitik gaya Wise Insights dalam 2 sub-tab fokus.',
+      },
+      {
+        mode: 'info',
+        selector: '[data-tour="report-periods"]',
+        title: 'Filter Periode Fleksibel',
+        body: 'Pilih Hari Ini, 7 Hari, Bulan Ini, atau Tanggal (otomatis mengelompokkan per minggu atau per bulan kalender).',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="chart-bar-first"]',
+        title: 'Ketuk Batang Grafik Omzet',
+        body: 'Ketuk salah satu batang untuk menyorot omzet & laba kotor periode tersebut, lalu ketuk lagi untuk reset.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="profit-accordion"]',
+        title: 'Buka Rincian Laba Bersih',
+        body: 'Ketuk untuk melihat rumus jujur: Omzet − HPP Modal − Kas Keluar − Kerugian Rusak/Expired.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="subtab-produk"]',
+        title: 'Pindah ke Sub-Tab Produk & Stok',
+        body: 'Ketuk Produk & Stok untuk melihat Top 5 Terlaris, Modal Tertahan (barang belum laku), & Peringatan Rak.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="btn-export-csv"]',
+        title: 'Buka Menu Export CSV',
+        body: 'Ketuk Export CSV untuk mengunduh rekap penjualan SKU atau rekap setoran shift laci ke Excel.',
+      },
+    ],
+  },
+]);
+
+export const TUTORIAL_GROUPS = Object.freeze([
+  'Dasar & Pengaturan',
+  'Operasional Kasir & Stok',
+  'Manajemen Owner',
+]);
+
+export function computeTourCardPlacement({
+  targetRect,
+  viewportWidth = 360,
+  viewportHeight = 760,
+  cardWidth = 312,
+  cardHeight = 164,
+  pad = 12,
+} = {}) {
+  const vw = Math.max(300, Number(viewportWidth || 360));
+  const vh = Math.max(400, Number(viewportHeight || 760));
+  const cw = Math.min(Number(cardWidth || 312), vw - pad * 2);
+  const ch = Math.max(110, Number(cardHeight || 164));
+  const pointerGap = 44;
+
+  const r = targetRect || { left: vw / 2 - 40, top: vh / 2 - 20, right: vw / 2 + 40, bottom: vh / 2 + 20, width: 80, height: 40 };
+  const centerX = r.left + r.width / 2;
+  const spaceBelow = vh - r.bottom;
+  const spaceAbove = r.top;
+  const placeBelow = spaceBelow >= ch + pointerGap + pad || spaceBelow >= spaceAbove;
+
+  const rawLeft = centerX - cw / 2;
+  const left = Math.round(Math.max(pad, Math.min(rawLeft, vw - cw - pad)));
+
+  let top;
+  let pointerTop;
+  let pointerDir;
+  if (placeBelow) {
+    pointerDir = 'up';
+    pointerTop = Math.round(Math.min(vh - ch - 46, r.bottom + 10));
+    top = Math.round(Math.min(vh - ch - pad, Math.max(r.bottom + pointerGap, pointerTop + 36)));
+  } else {
+    pointerDir = 'down';
+    pointerTop = Math.round(Math.max(ch + pad + 6, r.top - 44));
+    top = Math.round(Math.max(pad, Math.min(r.top - ch - pointerGap, pointerTop - ch - 8)));
+  }
+
+  const pointerLeft = Math.round(Math.max(pad + 6, Math.min(centerX - 17, vw - pad - 40)));
+  return {
+    top,
+    left,
+    placement: placeBelow ? 'below' : 'above',
+    pointerTop,
+    pointerLeft,
+    pointerDir,
+  };
+}
 
 // Full standard units verified from real store backup + KG for loose weight
 export const STORE_UNITS = Object.freeze([
@@ -816,6 +1288,742 @@ async function compressImageToWebp(file, maxDim = 960, quality = 0.75) {
   };
 }
 
+export function formatCompactItemCount(items) {
+  if (!Array.isArray(items) || items.length === 0) return '0 item';
+  const totalQty = roundQty(items.reduce((s, it) => s + Number(it.qty || 0), 0));
+  return `${totalQty} item`;
+}
+
+export function resolveSheetGestureOutcome({
+  isExpanded = false,
+  deltaY = 0,
+  velocityY = 0,
+  viewportHeight = 800,
+} = {}) {
+  const vh = Math.max(320, Number(viewportHeight || 800));
+  if (!isExpanded) {
+    if (deltaY <= -48 || velocityY <= -0.45) return 'expand';
+    if (deltaY >= 72 || velocityY >= 0.55) return 'close';
+    return 'half';
+  }
+  if (deltaY >= Math.max(180, vh * 0.34) || velocityY >= 1.15) return 'close';
+  if (deltaY >= 48 || velocityY >= 0.4) return 'half';
+  return 'expand';
+}
+
+function resetSheetPresentation(dlg) {
+  if (!dlg) return;
+  delete dlg.dataset.sheetExpanded;
+  delete dlg.dataset.sheetDragging;
+  dlg.style.height = '';
+  dlg.style.maxHeight = '';
+  dlg.style.transform = '';
+  dlg.style.borderTopLeftRadius = '';
+  dlg.style.borderTopRightRadius = '';
+  const handle = dlg.querySelector(':scope > .wise-sheet-handle');
+  if (handle) {
+    handle.setAttribute('aria-expanded', 'false');
+    handle.setAttribute('aria-label', 'Perluas panel ke layar penuh');
+  }
+}
+
+function setSheetExpanded(dlg, expanded, announce) {
+  if (!dlg) return;
+  dlg.dataset.sheetExpanded = expanded ? 'true' : 'false';
+  const handle = dlg.querySelector(':scope > .wise-sheet-handle');
+  if (handle) {
+    handle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    handle.setAttribute(
+      'aria-label',
+      expanded ? 'Kembalikan panel ke setengah layar' : 'Perluas panel ke layar penuh'
+    );
+  }
+  if (typeof announce === 'function') {
+    announce(expanded ? 'Panel diperluas penuh' : 'Panel setengah layar');
+  }
+}
+
+function attachSwipeableBottomSheets(announce) {
+  const isMobileViewport = () => window.innerWidth < 1024;
+
+  for (const dlg of document.querySelectorAll('dialog.wise-sheet')) {
+    if (dlg.dataset.sheetGestureBound) continue;
+    dlg.dataset.sheetGestureBound = '1';
+
+    const header = dlg.firstElementChild;
+    const handle = document.createElement('button');
+    handle.type = 'button';
+    handle.className = 'wise-sheet-handle';
+    handle.setAttribute('aria-expanded', 'false');
+    handle.setAttribute('aria-label', 'Perluas panel ke layar penuh');
+    dlg.insertBefore(handle, dlg.firstChild);
+    if (header) header.classList.add('wise-sheet-drag-header');
+
+    const clearInlineDrag = () => {
+      delete dlg.dataset.sheetDragging;
+      dlg.style.height = '';
+      dlg.style.maxHeight = '';
+      dlg.style.transform = '';
+      dlg.style.borderTopLeftRadius = '';
+      dlg.style.borderTopRightRadius = '';
+    };
+
+    dlg.addEventListener('close', () => resetSheetPresentation(dlg));
+
+    handle.addEventListener('keydown', (e) => {
+      if (!isMobileViewport()) return;
+      const expanded = dlg.dataset.sheetExpanded === 'true';
+      if (e.key === 'ArrowUp' && !expanded) {
+        e.preventDefault();
+        setSheetExpanded(dlg, true, announce);
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (expanded) setSheetExpanded(dlg, false, announce);
+        else dlg.close();
+      }
+    });
+
+    const dragTargets = header ? [handle, header] : [handle];
+    let activePointerId = null;
+    let startY = 0;
+    let lastY = 0;
+    let startTime = 0;
+    let startHeight = 0;
+    let wasExpanded = false;
+    let movedEnough = false;
+    let suppressNextHandleClick = false;
+
+    const onPointerDown = (e) => {
+      if (!isMobileViewport() || e.button !== 0) return;
+      const targetControl = e.target.closest('button, input, select, textarea, a');
+      if (targetControl && targetControl !== handle) return;
+
+      activePointerId = e.pointerId;
+      startY = e.clientY;
+      lastY = e.clientY;
+      startTime = performance.now();
+      startHeight = dlg.getBoundingClientRect().height;
+      wasExpanded = dlg.dataset.sheetExpanded === 'true';
+      movedEnough = false;
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    };
+
+    const onPointerMove = (e) => {
+      if (activePointerId !== e.pointerId) return;
+      const deltaY = e.clientY - startY;
+      lastY = e.clientY;
+      if (!movedEnough) {
+        if (Math.abs(deltaY) < 4) return;
+        movedEnough = true;
+        dlg.dataset.sheetDragging = 'true';
+      }
+
+      const vh = window.innerHeight || 800;
+      const halfMax = Math.round(vh * 0.68);
+      if (deltaY < 0) {
+        const nextH = Math.min(vh, Math.round(startHeight - deltaY));
+        const progress = Math.min(1, Math.max(0, (nextH - halfMax) / Math.max(1, vh - halfMax)));
+        const radiusPx = Math.round(24 * (1 - progress));
+        dlg.style.transform = '';
+        dlg.style.maxHeight = '100dvh';
+        dlg.style.height = `${nextH}px`;
+        dlg.style.borderTopLeftRadius = `${radiusPx}px`;
+        dlg.style.borderTopRightRadius = `${radiusPx}px`;
+      } else if (wasExpanded) {
+        const shrinkH = Math.max(halfMax, Math.round(vh - deltaY));
+        const extraPull = Math.max(0, deltaY - (vh - halfMax));
+        const progress = Math.min(1, deltaY / Math.max(1, vh - halfMax));
+        const radiusPx = Math.round(24 * progress);
+        dlg.style.maxHeight = '100dvh';
+        dlg.style.height = `${shrinkH}px`;
+        dlg.style.borderTopLeftRadius = `${radiusPx}px`;
+        dlg.style.borderTopRightRadius = `${radiusPx}px`;
+        dlg.style.transform = extraPull > 0 ? `translateY(${extraPull}px)` : '';
+      } else {
+        dlg.style.height = '';
+        dlg.style.maxHeight = '';
+        dlg.style.borderTopLeftRadius = '';
+        dlg.style.borderTopRightRadius = '';
+        dlg.style.transform = `translateY(${deltaY}px)`;
+      }
+    };
+
+    const finishDrag = (e, cancelled = false) => {
+      if (activePointerId !== e.pointerId) return;
+      activePointerId = null;
+      const deltaY = lastY - startY;
+      const elapsedMs = Math.max(16, performance.now() - startTime);
+      const velocityY = deltaY / elapsedMs;
+      const didDrag = movedEnough;
+      movedEnough = false;
+      clearInlineDrag();
+
+      if (!didDrag || cancelled) return;
+      suppressNextHandleClick = true;
+      setTimeout(() => {
+        suppressNextHandleClick = false;
+      }, 0);
+
+      const outcome = resolveSheetGestureOutcome({
+        isExpanded: wasExpanded,
+        deltaY,
+        velocityY,
+        viewportHeight: window.innerHeight || 800,
+      });
+      if (outcome === 'close') {
+        dlg.close();
+      } else {
+        setSheetExpanded(dlg, outcome === 'expand', announce);
+      }
+    };
+
+    for (const target of dragTargets) {
+      target.addEventListener('pointerdown', onPointerDown);
+      target.addEventListener('pointermove', onPointerMove);
+      target.addEventListener('pointerup', (e) => finishDrag(e, false));
+      target.addEventListener('pointercancel', (e) => finishDrag(e, true));
+      target.addEventListener('lostpointercapture', (e) => {
+        if (activePointerId === e.pointerId) finishDrag(e, true);
+      });
+    }
+
+    handle.addEventListener('click', () => {
+      if (!isMobileViewport() || suppressNextHandleClick) return;
+      const next = dlg.dataset.sheetExpanded !== 'true';
+      setSheetExpanded(dlg, next, announce);
+    });
+  }
+}
+
+function findVisibleTourTarget(selector) {
+  if (typeof document === 'undefined' || !selector) return null;
+  const nodes = document.querySelectorAll(selector);
+  for (const el of nodes) {
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) return el;
+  }
+  return null;
+}
+
+function attachMobileDrawer(app) {
+  const drawer = document.getElementById('mobileDrawer');
+  if (!drawer || drawer.dataset.drawerBound) return;
+  drawer.dataset.drawerBound = '1';
+
+  const scroller = drawer.querySelector('.wise-drawer-scroller');
+  const sheet = drawer.querySelector('.wise-drawer-sheet');
+  if (!scroller || !sheet) return;
+
+  let openingGuard = false;
+  let guardTimer = null;
+
+  const updateFallbackBackdrop = () => {
+    const sheetW = Math.max(1, sheet.offsetWidth);
+    const ratio = Math.max(0, Math.min(1, 1 - scroller.scrollLeft / sheetW));
+    drawer.style.setProperty('--drawer-backdrop', String(ratio));
+  };
+
+  if (!CSS.supports('animation-timeline: scroll()')) {
+    scroller.addEventListener('scroll', updateFallbackBackdrop, { passive: true });
+  }
+
+  const finalizeClose = () => {
+    if (drawer.open) drawer.close();
+    app.mobileDrawerOpen = false;
+    drawer.style.setProperty('--drawer-backdrop', '0');
+  };
+
+  const visibleThreshold = 1 / Math.max(320, window.innerWidth || 360);
+  const observer = new IntersectionObserver(
+    (entries) => {
+      if (!drawer.open || openingGuard) return;
+      const entry = entries[entries.length - 1];
+      if (!entry) return;
+      if (entry.intersectionRatio < visibleThreshold) {
+        finalizeClose();
+      } else if (entry.intersectionRatio >= 0.98) {
+        app.mobileDrawerOpen = true;
+      }
+    },
+    { root: drawer, threshold: [visibleThreshold, 0.98] }
+  );
+  observer.observe(sheet);
+
+  drawer.addEventListener('click', (e) => {
+    if (!sheet.contains(e.target) && !e.target.closest?.('#wise-tour-root')) {
+      app.closeMobileDrawer(false);
+    }
+  });
+
+  drawer.addEventListener('cancel', (e) => {
+    if (e.cancelable) {
+      e.preventDefault();
+      app.closeMobileDrawer(false);
+    }
+  });
+
+  drawer.addEventListener('close', () => {
+    app.mobileDrawerOpen = false;
+  });
+
+  app._openDrawerEl = async () => {
+    if (drawer.open) return;
+    openingGuard = true;
+    clearTimeout(guardTimer);
+    drawer.showModal();
+    app.mobileDrawerOpen = true;
+
+    if (!CSS.supports('scroll-initial-target', 'nearest')) {
+      scroller.scrollTo({ left: scroller.offsetWidth, behavior: 'instant' });
+      updateFallbackBackdrop();
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    }
+    scroller.scrollTo({ left: 0, behavior: 'auto' });
+    if (!CSS.supports('animation-timeline: scroll()')) {
+      drawer.style.setProperty('--drawer-backdrop', '1');
+    }
+    guardTimer = setTimeout(() => {
+      openingGuard = false;
+    }, 260);
+  };
+
+  app._closeDrawerEl = (instant = false) => {
+    if (!drawer.open) {
+      app.mobileDrawerOpen = false;
+      return;
+    }
+    openingGuard = false;
+    if (instant) {
+      finalizeClose();
+      return;
+    }
+    scroller.scrollTo({ left: scroller.offsetWidth, behavior: 'auto' });
+    // Safety fallback if smooth scroll doesn't trigger intersection quickly
+    setTimeout(() => {
+      if (drawer.open && scroller.scrollLeft >= sheet.offsetWidth - 4) finalizeClose();
+    }, 360);
+  };
+}
+
+function createTourController(app) {
+  let root = null;
+  let masks = null;
+  let ring = null;
+  let pointer = null;
+  let card = null;
+  let mission = null;
+  let stepIndex = 0;
+  let activeTarget = null;
+  let syncTimer = null;
+  let advancing = false;
+  let completedScreen = false;
+
+  const ensureDom = () => {
+    if (root) return;
+    root = document.createElement('div');
+    root.id = 'wise-tour-root';
+    root.setAttribute('popover', 'manual');
+    root.setAttribute('role', 'dialog');
+    root.setAttribute('aria-labelledby', 'wise-tour-title');
+    root.className = 'wise-tour-host';
+
+    const makeMask = () => {
+      const m = document.createElement('div');
+      m.className = 'wise-tour-mask';
+      m.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (ring && !completedScreen) {
+          ring.classList.remove('is-nudged');
+          void ring.offsetWidth;
+          ring.classList.add('is-nudged');
+        }
+      });
+      return m;
+    };
+
+    masks = { top: makeMask(), bottom: makeMask(), left: makeMask(), right: makeMask() };
+    ring = document.createElement('div');
+    ring.className = 'wise-tour-ring';
+    pointer = document.createElement('div');
+    pointer.className = 'wise-tour-pointer';
+    pointer.setAttribute('aria-hidden', 'true');
+    card = document.createElement('div');
+    card.className = 'wise-tour-card';
+
+    root.append(masks.top, masks.bottom, masks.left, masks.right, ring, pointer, card);
+    document.body.appendChild(root);
+  };
+
+  const mountAboveTopDialog = () => {
+    ensureDom();
+    const openDialogs = [...document.querySelectorAll('dialog[open]')];
+    const parent = openDialogs.length > 0 ? openDialogs[openDialogs.length - 1] : document.body;
+    const insideDialog = parent !== document.body;
+
+    if (root.parentElement !== parent) {
+      if (root.matches?.(':popover-open')) {
+        try {
+          root.hidePopover();
+        } catch {}
+      }
+      parent.appendChild(root);
+    }
+
+    if (insideDialog) {
+      // Dialog is already in the top layer; keep tour as a regular fixed child so closedby="any" never treats tour clicks as outside clicks.
+      if (root.matches?.(':popover-open')) {
+        try {
+          root.hidePopover();
+        } catch {}
+      }
+      root.removeAttribute('popover');
+      root.dataset.tourOpen = 'true';
+    } else {
+      if (!root.hasAttribute('popover')) root.setAttribute('popover', 'manual');
+      delete root.dataset.tourOpen;
+      if (typeof root.showPopover === 'function') {
+        if (!root.matches(':popover-open')) {
+          try {
+            root.showPopover();
+          } catch {}
+        }
+      } else {
+        root.dataset.tourOpen = 'true';
+      }
+    }
+  };
+
+  const hideRoot = () => {
+    if (!root) return;
+    delete root.dataset.tourOpen;
+    if (typeof root.hidePopover === 'function' && root.hasAttribute('popover')) {
+      if (root.matches(':popover-open')) {
+        try {
+          root.hidePopover();
+        } catch {}
+      }
+    }
+    if (!root.hasAttribute('popover')) root.setAttribute('popover', 'manual');
+    if (root.parentElement !== document.body) {
+      document.body.appendChild(root);
+    }
+  };
+
+  const positionSpotlight = () => {
+    if (!mission || completedScreen || !activeTarget || !root) return;
+    if (!document.contains(activeTarget)) {
+      activeTarget = findVisibleTourTarget(mission.steps[stepIndex]?.selector);
+      if (!activeTarget) return;
+    }
+    const raw = activeTarget.getBoundingClientRect();
+    if (raw.width === 0 || raw.height === 0) return;
+
+    const vw = window.innerWidth || 360;
+    const vh = window.innerHeight || 760;
+    const pad = 6;
+    const top = Math.max(0, Math.round(raw.top - pad));
+    const left = Math.max(0, Math.round(raw.left - pad));
+    const right = Math.min(vw, Math.round(raw.right + pad));
+    const bottom = Math.min(vh, Math.round(raw.bottom + pad));
+    const width = Math.max(16, right - left);
+    const height = Math.max(16, bottom - top);
+
+    masks.top.style.cssText = `top:0;left:0;width:${vw}px;height:${top}px;`;
+    masks.bottom.style.cssText = `top:${bottom}px;left:0;width:${vw}px;height:${Math.max(0, vh - bottom)}px;`;
+    masks.left.style.cssText = `top:${top}px;left:0;width:${left}px;height:${height}px;`;
+    masks.right.style.cssText = `top:${top}px;left:${right}px;width:${Math.max(0, vw - right)}px;height:${height}px;`;
+
+    ring.style.display = 'block';
+    ring.style.cssText = `display:block;top:${top}px;left:${left}px;width:${width}px;height:${height}px;`;
+
+    const cardRect = card.getBoundingClientRect();
+    const pos = computeTourCardPlacement({
+      targetRect: { top, left, right, bottom, width, height },
+      viewportWidth: vw,
+      viewportHeight: vh,
+      cardWidth: Math.min(312, vw - 24),
+      cardHeight: cardRect.height || 168,
+    });
+
+    pointer.style.display = 'flex';
+    pointer.style.top = `${pos.pointerTop}px`;
+    pointer.style.left = `${pos.pointerLeft}px`;
+    pointer.innerHTML =
+      pos.pointerDir === 'up'
+        ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>'
+        : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>';
+
+    card.style.top = `${pos.top}px`;
+    card.style.left = `${pos.left}px`;
+    card.style.transform = '';
+  };
+
+  const advanceStep = (delayMs = 150) => {
+    if (!mission || completedScreen || advancing) return;
+    advancing = true;
+    setTimeout(() => {
+      advancing = false;
+      if (!mission) return;
+      stepIndex += 1;
+      if (stepIndex >= mission.steps.length) {
+        app.markMissionCompleted(mission.id);
+        renderCompleteCard();
+      } else {
+        activateStep(0);
+      }
+    }, delayMs);
+  };
+
+  const renderStepCard = () => {
+    const step = mission.steps[stepIndex];
+    const mode = step.mode || 'click';
+    const isLast = stepIndex === mission.steps.length - 1;
+    const dots = mission.steps
+      .map(
+        (_, i) =>
+          `<span style="display:inline-block;width:${i === stepIndex ? 16 : 6}px;height:6px;border-radius:999px;background:${i <= stepIndex ? '#9FE870' : 'var(--border-strong)'};transition:all 200ms;"></span>`
+      )
+      .join('');
+
+    let actionFooter = `<span style="font-size:11px;font-weight:700;color:var(--status-paid);">Ketuk area bercahaya</span>`;
+    if (mode === 'info') {
+      actionFooter = `<button type="button" data-tour-next style="min-height:32px;border-radius:999px;border:0;background:#9FE870;color:#163300;font-size:12px;font-weight:800;padding:0 14px;cursor:pointer;">${isLast ? 'Selesai ✓' : 'Lanjut →'}</button>`;
+    } else if (mode === 'type') {
+      const qLabel = step.expectedQuery || '';
+      actionFooter = `<button type="button" data-tour-autofill style="min-height:30px;border-radius:999px;border:0;background:var(--wise-mint);color:var(--status-paid);font-size:11px;font-weight:700;padding:0 10px;cursor:pointer;">Isi "${qLabel}"</button>`;
+    }
+
+    card.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
+        <span style="display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:700;color:#163300;background:#9FE870;padding:3px 10px;border-radius:999px;">
+          ${mission.title} · ${stepIndex + 1}/${mission.steps.length}
+        </span>
+        <button type="button" data-tour-exit style="font-size:12px;font-weight:600;color:var(--text-muted);background:transparent;border:0;padding:4px 6px;cursor:pointer;">Keluar</button>
+      </div>
+      <h2 id="wise-tour-title" style="font-size:15px;font-weight:800;line-height:1.3;color:var(--text-primary);margin:0;">${step.title}</h2>
+      <p style="font-size:12px;line-height:1.45;color:var(--text-body);margin:5px 0 12px;">${step.body}</p>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <div style="display:flex;align-items:center;gap:4px;">${dots}</div>
+        ${actionFooter}
+      </div>
+    `;
+    card.querySelector('[data-tour-exit]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      stop();
+    });
+    card.querySelector('[data-tour-next]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      advanceStep(60);
+    });
+    card.querySelector('[data-tour-autofill]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!activeTarget) return;
+      activeTarget.focus();
+      activeTarget.value = step.expectedQuery || '';
+      activeTarget.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+
+  const renderCompleteCard = () => {
+    completedScreen = true;
+    activeTarget = null;
+    mountAboveTopDialog();
+
+    const vw = window.innerWidth || 360;
+    const vh = window.innerHeight || 760;
+    masks.top.style.cssText = `top:0;left:0;width:${vw}px;height:${vh}px;background:rgba(14,15,12,0.62);`;
+    masks.bottom.style.cssText = 'display:none;';
+    masks.left.style.cssText = 'display:none;';
+    masks.right.style.cssText = 'display:none;';
+    ring.style.display = 'none';
+    pointer.style.display = 'none';
+
+    const doneCount = app.completedMissionCount;
+    const totalCount = TUTORIAL_MISSIONS.length;
+    card.style.top = '50%';
+    card.style.left = '50%';
+    card.style.transform = 'translate(-50%, -50%)';
+    card.innerHTML = `
+      <div style="text-align:center;padding:4px 2px;">
+        <div style="width:44px;height:44px;margin:0 auto 10px;border-radius:999px;background:#EAF4E2;color:#163300;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:800;">✓</div>
+        <h2 id="wise-tour-title" style="font-size:16px;font-weight:800;color:var(--text-primary);margin:0;">Misi Selesai!</h2>
+        <p style="font-size:12px;line-height:1.45;color:var(--text-muted);margin:6px 0 14px;">
+          Kamu menuntaskan <strong>${mission.title}</strong> (${doneCount}/${totalCount} misi selesai).
+        </p>
+        <div style="display:flex;gap:8px;">
+          <button type="button" data-tour-more style="flex:1;min-height:40px;border-radius:999px;border:0;background:var(--canvas-subtle);color:var(--text-primary);font-size:12px;font-weight:700;cursor:pointer;">Misi Lain</button>
+          <button type="button" data-tour-done style="flex:1;min-height:40px;border-radius:999px;border:0;background:#9FE870;color:#163300;font-size:12px;font-weight:700;cursor:pointer;">Selesai</button>
+        </div>
+      </div>
+    `;
+    card.querySelector('[data-tour-done]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      stop();
+    });
+    card.querySelector('[data-tour-more]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      stop();
+      for (const dlg of document.querySelectorAll('dialog[open]')) dlg.close();
+      if (window.innerWidth < 1024) app.openMobileDrawer();
+      else app.sidebarTourOpen = true;
+    });
+    card.querySelector('[data-tour-done]')?.focus?.();
+  };
+
+  const activateStep = (attempt = 0) => {
+    if (!mission || completedScreen) return;
+    let step = mission.steps[stepIndex];
+    if (!step) {
+      app.markMissionCompleted(mission.id);
+      renderCompleteCard();
+      return;
+    }
+
+    if (step.optionalIfDesktop && window.innerWidth >= 1024) {
+      stepIndex += 1;
+      activateStep(0);
+      return;
+    }
+
+    const found = findVisibleTourTarget(step.selector);
+    if (!found) {
+      if (attempt < 20) {
+        requestAnimationFrame(() => activateStep(attempt + 1));
+      } else {
+        app.pushToast('Target langkah tidak tersedia saat ini — tutorial ditutup.');
+        stop();
+      }
+      return;
+    }
+
+    activeTarget = found;
+    found.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+    mountAboveTopDialog();
+    renderStepCard();
+    positionSpotlight();
+    setTimeout(positionSpotlight, 240);
+
+    if ((step.mode || 'click') === 'type') {
+      setTimeout(() => {
+        if (activeTarget === found && mission && !completedScreen) {
+          found.focus?.();
+        }
+      }, 260);
+    }
+  };
+
+  const onDocClick = (e) => {
+    if (!mission || completedScreen || advancing || !activeTarget) return;
+    const step = mission.steps[stepIndex];
+    if ((step?.mode || 'click') !== 'click') return;
+    if (activeTarget.contains(e.target)) {
+      advanceStep(160);
+    }
+  };
+
+  const onDocInput = (e) => {
+    if (!mission || completedScreen || advancing || !activeTarget) return;
+    const step = mission.steps[stepIndex];
+    if (step?.mode !== 'type') return;
+    if (e.target === activeTarget || activeTarget.contains(e.target)) {
+      const val = String(e.target.value || '').trim().toLowerCase();
+      const expected = String(step.expectedQuery || '').trim().toLowerCase();
+      if (expected && val.includes(expected)) {
+        advanceStep(280);
+      }
+    }
+  };
+
+  const onKeyDown = (e) => {
+    if (e.key === 'Escape' && mission) {
+      e.stopPropagation();
+      stop();
+    }
+  };
+
+  const onViewportChange = () => {
+    if (mission && !completedScreen) positionSpotlight();
+  };
+
+  const stop = () => {
+    mission = null;
+    activeTarget = null;
+    completedScreen = false;
+    advancing = false;
+    clearInterval(syncTimer);
+    syncTimer = null;
+    document.removeEventListener('click', onDocClick, true);
+    document.removeEventListener('input', onDocInput, true);
+    window.removeEventListener('keydown', onKeyDown, true);
+    window.removeEventListener('resize', onViewportChange);
+    window.removeEventListener('scroll', onViewportChange, true);
+    hideRoot();
+  };
+
+  const start = (missionId) => {
+    if (!app.tutorialEnabled) return;
+    const found = TUTORIAL_MISSIONS.find((m) => m.id === missionId);
+    if (!found) return;
+
+    stop();
+    app.closeMobileDrawer(true);
+    for (const dlg of document.querySelectorAll('dialog[open]')) dlg.close();
+
+    // Clean predictable starting context for each mission
+    if (found.requiresOwner && app.role !== 'OWNER') {
+      app.role = 'OWNER';
+    }
+    if (found.id === 'beranda-role') {
+      app.role = 'STAFF';
+    }
+    app.activeTab = 'beranda';
+    if (found.id === 'kasir-pencarian' || found.id === 'pembayaran-struk') {
+      app.cart = [];
+      app.searchQuery = '';
+      app.txStep = 1;
+    } else if (found.id === 'barang-pencarian' || found.id === 'owner-tambah-stok' || found.id === 'owner-writeoff-arsip') {
+      app.stockSearchQuery = '';
+      app.stockStatusFilter = 'ALL';
+      app.rackFilter = 'ALL';
+      app.catalogViewMode = 'list';
+    } else if (found.id === 'laci-kas-lengkap') {
+      if (!app.shift || app.shift.status !== 'OPEN') {
+        app.shift = clone(DUMMY_INITIAL_SHIFT);
+      }
+    } else if (found.id === 'transaksi-kelola') {
+      app.orderFilter = 'PENDING';
+    } else if (found.id === 'owner-laporan-lengkap') {
+      app.reportSubTab = 'keuangan';
+      app.reportPeriod = '30d';
+      app.selectedChartBarIndex = null;
+      app.showProfitBreakdown = false;
+    }
+
+    mission = found;
+    stepIndex = 0;
+    completedScreen = false;
+    document.addEventListener('click', onDocClick, true);
+    document.addEventListener('input', onDocInput, true);
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('resize', onViewportChange);
+    window.addEventListener('scroll', onViewportChange, true);
+    syncTimer = setInterval(onViewportChange, 180);
+
+    app.$nextTick(() => {
+      if (found.id === 'pembayaran-struk') {
+        app.addProductDirect(app.products[0]);
+        app.openNewTransaction();
+        app.goToPayStep();
+      }
+      requestAnimationFrame(() => activateStep(0));
+    });
+  };
+
+  return { start, stop };
+}
+
 function attachDialogFallbacks() {
   for (const dlg of document.querySelectorAll('dialog[closedby="any"]')) {
     if (dlg.dataset.fallbackBound) continue;
@@ -1009,11 +2217,28 @@ export function createPosApp() {
     qrisSettingsInput: '',
     qrisSettingsError: '',
     quickCustomerForm: { name: '', phone_wa: '', default_tier: 'RETAIL' },
+    tutorialEnabled: isInteractiveTutorialEnabled(),
+    tutorialMissions: TUTORIAL_MISSIONS,
+    tutorialGroups: TUTORIAL_GROUPS,
+    completedMissions: [],
+    sidebarTourOpen: false,
+    mobileDrawerOpen: false,
+    _tour: null,
+    _openDrawerEl: null,
+    _closeDrawerEl: null,
 
     init() {
       this.loadState();
+      this.loadTourProgress();
       this.syncColorScheme();
-      this.$nextTick(() => attachDialogFallbacks());
+      this._tour = createTourController(this);
+      this.$nextTick(() => {
+        attachDialogFallbacks();
+        attachSwipeableBottomSheets((msg) => {
+          this.liveMessage = msg;
+        });
+        attachMobileDrawer(this);
+      });
 
       window.addEventListener('storage', (e) => {
         if (e.key === SCHEME_KEY) this.syncColorScheme();
@@ -1132,6 +2357,12 @@ export function createPosApp() {
       this.reportStartDate = toLocalDateKey(weekStart);
       this.reportEndDate = todayKey;
       this.selectedChartBarIndex = null;
+      if (notify) {
+        this.completedMissions = [];
+        try {
+          localStorage.removeItem(TOUR_STORAGE_KEY);
+        } catch {}
+      }
       this.products = clone(DUMMY_PRODUCTS);
       this.customers = clone(DUMMY_CUSTOMERS);
       this.orders = clone(DUMMY_INITIAL_ORDERS);
@@ -1266,7 +2497,10 @@ export function createPosApp() {
     openDialog(refName) {
       this.$nextTick(() => {
         const dlg = this.$refs[refName];
-        if (dlg && !dlg.open) dlg.showModal();
+        if (dlg && !dlg.open) {
+          if (dlg.classList.contains('wise-sheet')) resetSheetPresentation(dlg);
+          dlg.showModal();
+        }
       });
       if (refName === 'profileDialog' || refName === 'receiptDialog') {
         this.checkThermalPrinterStatus();
@@ -1290,6 +2524,57 @@ export function createPosApp() {
     closeDialog(refName) {
       const dlg = this.$refs[refName];
       if (dlg && dlg.open) dlg.close();
+    },
+
+    openMobileDrawer() {
+      if (typeof this._openDrawerEl === 'function') this._openDrawerEl();
+    },
+
+    closeMobileDrawer(instant = false) {
+      if (typeof this._closeDrawerEl === 'function') this._closeDrawerEl(instant);
+    },
+
+    loadTourProgress() {
+      try {
+        const raw = localStorage.getItem(TOUR_STORAGE_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        const validIds = new Set(TUTORIAL_MISSIONS.map((m) => m.id));
+        this.completedMissions = Array.isArray(parsed)
+          ? parsed.filter((id) => validIds.has(id))
+          : [];
+      } catch {
+        this.completedMissions = [];
+      }
+    },
+
+    markMissionCompleted(missionId) {
+      if (!missionId || this.completedMissions.includes(missionId)) return;
+      this.completedMissions = [...this.completedMissions, missionId];
+      try {
+        localStorage.setItem(TOUR_STORAGE_KEY, JSON.stringify(this.completedMissions));
+      } catch {}
+    },
+
+    isMissionCompleted(missionId) {
+      return this.completedMissions.includes(missionId);
+    },
+
+    get completedMissionCount() {
+      return this.completedMissions.length;
+    },
+
+    missionsByGroup(groupName) {
+      return this.tutorialMissions.filter((m) => m.group === groupName);
+    },
+
+    startTutorialMission(missionId) {
+      if (!this.tutorialEnabled) return;
+      if (!this._tour) this._tour = createTourController(this);
+      this._tour.start(missionId);
+    },
+
+    stopTutorial() {
+      this._tour?.stop();
     },
 
     withSubmitLock(fn) {
@@ -1937,9 +3222,22 @@ export function createPosApp() {
       return tags.length > 0 ? `${baseStr} · ${tags.join(' · ')}` : baseStr;
     },
 
+    primaryUnitPrice(p) {
+      if (!p || !Array.isArray(p.units) || p.units.length === 0) {
+        return { priceText: '-', unitText: '', extraUnits: 0 };
+      }
+      const first = p.units[0];
+      return {
+        priceText: formatRp(first.retail_price),
+        unitText: `/${first.unit}`,
+        extraUnits: Math.max(0, p.units.length - 1),
+      };
+    },
+
     // --- Formatting & Status Helpers ---
     formatRp,
     formatCompactRp,
+    formatCompactItemCount,
     formatTimeHms,
     formatTimeHm,
     formatShortDate,

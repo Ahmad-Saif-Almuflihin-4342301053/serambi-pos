@@ -939,7 +939,7 @@ export const DUMMY_INITIAL_SHIFT = {
       id: 1,
       type: 'CASH_OUT',
       amount: 25000,
-      notes: 'Beli galon & lakban operasional toko (contoh)',
+      notes: 'Beli galon & lakban operasional toko',
       actor: 'Karyawan 1',
       created_at: minutesAgoIso(120),
       proof_label: 'demo-nota-64kb.webp',
