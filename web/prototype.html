@@ -1757,23 +1757,6 @@
                           <button type="button" @click="stepCartQty(idx, 1)" aria-label="Tambah" class="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--canvas-surface)] text-sm font-bold">+</button>
                         </div>
                       </div>
-
-                      <!-- Batch Picker (Kasir pilih Stok Lama vs Stok Baru saat ada >1 batch aktif; ZERO HPP untuk STAFF!) -->
-                      <template x-if="sellableBatchesFor(item.product_id).length > 1">
-                        <div data-tour="cart-batch-picker" class="mt-2 flex flex-wrap items-center gap-1.5">
-                          <span class="text-[11px] font-medium text-[var(--text-muted)]">Ambil dari:</span>
-                          <template x-for="(b, bIdx) in sellableBatchesFor(item.product_id)" :key="b.code">
-                            <button
-                              type="button"
-                              @click="selectCartBatch(idx, b.code)"
-                              :aria-pressed="(item.selected_batch_code || sellableBatchesFor(item.product_id)[0]?.code) === b.code"
-                              :class="(item.selected_batch_code || sellableBatchesFor(item.product_id)[0]?.code) === b.code ? 'bg-[#163300] text-white' : 'bg-[var(--canvas-subtle)] text-[var(--text-body)]'"
-                              class="min-h-[28px] rounded-full px-2.5 text-[11px] font-semibold transition">
-                              <span x-text="(bIdx === 0 ? 'Stok Lama' : (bIdx === sellableBatchesFor(item.product_id).length - 1 ? 'Stok Baru' : 'Batch ' + (bIdx + 1))) + (b.expiry_date ? ' · Exp ' + formatShortDate(b.expiry_date) : '') + ' (' + b.remaining_qty + ')'"></span>
-                            </button>
-                          </template>
-                        </div>
-                      </template>
                     </li>
                   </template>
                 </ul>
@@ -2802,8 +2785,8 @@
           </div>
         </div>
         <div class="grid grid-cols-2 gap-2.5">
-          <div>
-            <label for="ep-cost" class="block text-xs font-medium text-[var(--text-muted)]">HPP / Modal Default (Rp)</label>
+          <div data-tour="edit-product-hpp">
+            <label for="ep-cost" class="block text-xs font-medium text-[var(--text-muted)]">HPP / Modal Terbaru (Rp)</label>
             <input id="ep-cost" x-model="editProductForm.cost_price" type="text" inputmode="numeric" class="mt-1 min-h-[42px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3.5 text-xs font-bold tabular-nums">
           </div>
           <div>
@@ -2830,7 +2813,7 @@
             </button>
           </div>
 
-          <template x-if="editProductForm.track_expiry || editProductForm.batches.length > 0">
+          <template x-if="editProductForm.track_expiry">
             <div class="space-y-2.5 pt-1">
               <div class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
                 <template x-for="(b, bIdx) in editProductForm.batches" :key="bIdx">
@@ -2861,13 +2844,11 @@
                         </template>
                       </div>
                     </div>
-                    <div :class="editProductForm.track_expiry ? 'grid-cols-2' : 'grid-cols-3'" class="grid gap-2">
-                      <template x-if="editProductForm.track_expiry">
-                        <div>
-                          <label :for="'ep-b-exp-' + bIdx" class="block text-[11px] text-[var(--text-muted)]">Tgl EXP *</label>
-                          <input :id="'ep-b-exp-' + bIdx" x-model="b.expiry_date" type="date" class="mt-1 min-h-[38px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2 text-xs">
-                        </div>
-                      </template>
+                    <div class="grid grid-cols-3 gap-2">
+                      <div>
+                        <label :for="'ep-b-exp-' + bIdx" class="block text-[11px] text-[var(--text-muted)]">Tgl EXP *</label>
+                        <input :id="'ep-b-exp-' + bIdx" x-model="b.expiry_date" type="date" class="mt-1 min-h-[38px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2 text-xs">
+                      </div>
                       <div>
                         <label :for="'ep-b-qty-' + bIdx" class="block text-[11px] text-[var(--text-muted)]">Sisa (<span x-text="editProductForm.base_unit"></span>)</label>
                         <input :id="'ep-b-qty-' + bIdx" x-model="b.remaining_qty" type="text" inputmode="decimal" class="mt-1 min-h-[38px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs font-bold tabular-nums">
@@ -2876,23 +2857,19 @@
                         <label :for="'ep-b-cost-' + bIdx" class="block text-[11px] text-[var(--text-muted)]">HPP Batch</label>
                         <input :id="'ep-b-cost-' + bIdx" x-model="b.unit_cost" type="text" inputmode="numeric" class="mt-1 min-h-[38px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs tabular-nums">
                       </div>
-                      <div>
-                        <label :for="'ep-b-sell-' + bIdx" class="block text-[11px] text-[var(--text-muted)]">Harga Jual</label>
-                        <input :id="'ep-b-sell-' + bIdx" x-model="b.sell_price" type="text" inputmode="numeric" placeholder="Normal" class="mt-1 min-h-[38px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs tabular-nums">
-                      </div>
                     </div>
                     <input x-model="b.notes" type="text" placeholder="Catatan lokasi (opsional, mis. Rak depan / Gudang)" class="min-h-[36px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3 text-xs">
                   </div>
                 </template>
               </div>
               <button type="button" @click="addBatchRowTo(editProductForm)" class="min-h-[38px] w-full rounded-full bg-[var(--wise-mint)] text-xs font-bold text-[#163300] dark:text-[#9FE870]">
-                + Tambah Batch Lain (Stok Lama / Baru)
+                + Tambah Batch Kadaluarsa
               </button>
             </div>
           </template>
         </div>
 
-        <div class="space-y-2">
+        <div data-tour="edit-product-units" class="space-y-2">
           <div class="flex items-center justify-between">
             <span class="text-xs font-bold text-[var(--text-primary)]">Satuan &amp; Harga Jual</span>
             <span class="text-[11px] text-[var(--text-muted)]">Bisa edit satuan, isi &amp; tambah lagi</span>
@@ -2998,8 +2975,8 @@
           <strong class="tabular-nums text-[#163300] dark:text-[#9FE870]" x-text="'+' + stockInConversionPreview.baseQty + ' ' + stockInConversionPreview.baseUnit + ' · HPP ' + formatRp(stockInConversionPreview.unitCostPerBase) + '/' + stockInConversionPreview.baseUnit"></strong>
         </div>
         <div>
-          <label for="si-sell" class="block text-xs font-medium text-[var(--text-muted)]" x-text="'Harga Jual Batch Baru / ' + stockInConversionPreview.baseUnit + ' (opsional)'"></label>
-          <input id="si-sell" x-model="stockInForm.sell_price" type="text" inputmode="numeric" placeholder="Kosong = ikut harga jual normal" class="mt-1 min-h-[44px] w-full rounded-2xl bg-[var(--canvas-subtle)] px-3 text-xs font-bold tabular-nums">
+          <label for="si-sell" class="block text-xs font-medium text-[var(--text-muted)]" x-text="'Harga Jual Terbaru / ' + stockInConversionPreview.baseUnit + ' (opsional)'"></label>
+          <input id="si-sell" x-model="stockInForm.sell_price" type="text" inputmode="numeric" placeholder="Kosong = tetap pakai harga jual sekarang" class="mt-1 min-h-[44px] w-full rounded-2xl bg-[var(--canvas-subtle)] px-3 text-xs font-bold tabular-nums">
         </div>
         <template x-if="stockInSelectedProduct?.track_expiry">
           <div class="grid grid-cols-2 gap-2.5">

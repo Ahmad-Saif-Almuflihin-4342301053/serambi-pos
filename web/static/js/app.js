@@ -318,40 +318,12 @@ export const TUTORIAL_MISSIONS = Object.freeze([
       },
     ],
   },
-  {
-    id: 'stok-lama-baru',
-    group: 'Operasional Kasir & Stok',
-    title: 'Pilih Stok Lama & Stok Baru',
-    subtitle: 'Bedakan stok lama vs baru langsung di keranjang kasir',
-    requiresOwner: false,
-    steps: [
-      {
-        mode: 'click',
-        selector: '[data-tour="new-tx"]',
-        title: 'Buka Layar Kasir',
-        body: 'Ketuk + Transaksi untuk mencoba memilih batch Stok Lama vs Stok Baru.',
-      },
-      {
-        mode: 'click',
-        selector: '[data-tour="quick-add-first"]',
-        title: 'Masukkan Barang ke Keranjang',
-        body: 'Ketuk barang pertama (Cup Puding) yang punya stok lama & stok baru.',
-      },
-      {
-        mode: 'info',
-        selector: '[data-tour="cart-batch-picker"]',
-        title: 'Pilih Stok Lama atau Stok Baru',
-        body: 'Ketuk Stok Lama atau Stok Baru sesuai barang fisik yang diambil. Harga jual hanya berubah jika Owner mengisi Harga Jual Batch saat + Stok; jika kosong, harga jual tetap normal sambil HPP & laba dicatat akurat per batch.',
-      },
-    ],
-  },
-
   // === GRUP 3: MANAJEMEN OWNER ===
   {
     id: 'owner-tambah-stok',
     group: 'Manajemen Owner',
-    title: 'Tambah Barang & Stok Masuk FEFO',
-    subtitle: 'Buat SKU multi-satuan & restok batch kadaluarsa',
+    title: 'Tambah Barang & Restok HPP Terbaru',
+    subtitle: 'Konversi kardus ke PCS & timpa HPP/harga jual terbaru',
     requiresOwner: true,
     steps: [
       {
@@ -364,7 +336,7 @@ export const TUTORIAL_MISSIONS = Object.freeze([
         mode: 'click',
         selector: '[data-tour="btn-add-product"]',
         title: 'Lihat Form Tambah Barang',
-        body: 'Ketuk + Barang untuk melihat cara isi nama, kode spidol, foto WebP, multi-satuan, & harga grosir.',
+        body: 'Ketuk + Barang untuk melihat cara isi nama, kode spidol, foto WebP, multi-satuan (mis. DUS isi 40 PCS), & harga grosir.',
       },
       {
         mode: 'click',
@@ -375,14 +347,47 @@ export const TUTORIAL_MISSIONS = Object.freeze([
       {
         mode: 'click',
         selector: '[data-tour="btn-stock-in"]',
-        title: 'Buka Stok Masuk 10 Detik',
-        body: 'Ketuk + Stok saat kulakan datang — cukup pilih barang, jumlah, harga kulak baru (HPP), & tanggal expired (FEFO).',
+        title: 'Buka Stok Masuk (Konversi Kardus)',
+        body: 'Ketuk + Stok saat kulakan datang. Contoh: beli 1 DUS (isi 40 PCS) Rp 30.000 → sistem otomatis hitung +40 PCS dengan HPP Rp 750/PCS.',
       },
       {
         mode: 'info',
         selector: '[data-tour="stockin-form-body"]',
-        title: 'Otomatis Hitung HPP & Batch Baru',
-        body: 'Isi Harga Jual Batch Baru (opsional) jika batch baru punya harga jual beda, atau biarkan kosong agar ikut harga normal. Jika HPP naik, pengingat "Cek Harga Jual" muncul di Beranda.',
+        title: 'HPP & Harga Terbaru Menimpa Harga Lama',
+        body: 'HPP baru langsung menimpa HPP lama untuk semua barang (termasuk yang berkadaluarsa). Isi Harga Jual Terbaru jika harga jual ikut naik, atau biarkan kosong untuk tetap pakai harga sekarang.',
+      },
+    ],
+  },
+  {
+    id: 'owner-revisi-hpp',
+    group: 'Manajemen Owner',
+    title: 'Revisi HPP & Harga Jual',
+    subtitle: 'Perbaiki salah input HPP atau ubah harga satuan di Edit Barang',
+    requiresOwner: true,
+    steps: [
+      {
+        mode: 'click',
+        selector: '[data-tour="nav-barang"]',
+        title: 'Masuk Halaman Barang (Owner)',
+        body: 'Buka tab Barang untuk memilih barang yang HPP atau harga jualnya ingin direvisi.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="first-product-row"]',
+        title: 'Buka Edit Barang',
+        body: 'Ketuk salah satu barang untuk membuka form Edit Barang.',
+      },
+      {
+        mode: 'info',
+        selector: '[data-tour="edit-product-hpp"]',
+        title: 'Revisi HPP Jika Salah Input',
+        body: 'Salah ketik HPP saat tambah barang atau restok? Cukup ubah angka di kolom HPP / Modal Terbaru ini — laba di laporan otomatis mengikuti angka yang benar.',
+      },
+      {
+        mode: 'info',
+        selector: '[data-tour="edit-product-units"]',
+        title: 'Ubah Harga Jual per Satuan',
+        body: 'Di sini Owner bisa mengubah harga jual normal atau grosir untuk tiap satuan (PCS, SLOP, DUS). Setelah selesai, ketuk Simpan Perubahan Barang di bagian bawah.',
       },
     ],
   },
@@ -2026,21 +2031,11 @@ function createTourController(app) {
       app.role = 'STAFF';
     }
     app.activeTab = 'beranda';
-    if (found.id === 'kasir-pencarian' || found.id === 'pembayaran-struk' || found.id === 'stok-lama-baru') {
+    if (found.id === 'kasir-pencarian' || found.id === 'pembayaran-struk') {
       app.cart = [];
       app.searchQuery = '';
       app.txStep = 1;
-      if (found.id === 'stok-lama-baru') {
-        const p0 = app.products[0];
-        if (p0 && (!Array.isArray(p0.batches) || p0.batches.length < 2)) {
-          p0.batches = [
-            { code: `OLD-${p0.id}`, expiry_date: '', remaining_qty: Math.max(100, p0.stock || 500), unit_cost: Number(p0.cost_price || 330), sell_price: 0, notes: 'Stok lama', received_at: '2026-01-01T00:00:00.000Z' },
-            { code: `NEW-${p0.id}`, expiry_date: '', remaining_qty: 1000, unit_cost: Number(p0.cost_price || 330) + 20, sell_price: 500, notes: 'Stok baru masuk', received_at: new Date().toISOString() },
-          ];
-          p0.stock = p0.batches.reduce((s, b) => s + b.remaining_qty, 0);
-        }
-      }
-    } else if (found.id === 'barang-pencarian' || found.id === 'owner-tambah-stok' || found.id === 'owner-writeoff-arsip') {
+    } else if (found.id === 'barang-pencarian' || found.id === 'owner-tambah-stok' || found.id === 'owner-revisi-hpp' || found.id === 'owner-writeoff-arsip') {
       app.stockSearchQuery = '';
       app.stockStatusFilter = 'ALL';
       app.rackFilter = 'ALL';
@@ -3506,16 +3501,9 @@ export function createPosApp() {
       const unitObj = prod?.units?.find((u) => u.unit === item.unit);
       if (!prod || !unitObj) return;
       const pricing = this.unitPricingMeta(unitObj, item.qty);
-      const batch = (prod.batches || []).find((b) => b.code === item.selected_batch_code);
-      const customBatchSell = batch ? Number(batch.sell_price || 0) : 0;
-      if (customBatchSell > 0) {
-        item.unit_price = Math.round(customBatchSell * item.conversion);
-        item.price_reason = 'Harga Batch';
-      } else {
-        item.unit_price = pricing.price;
-        item.price_reason = pricing.reason;
-      }
-      item.unit_hpp = Math.round((batch ? Number(batch.unit_cost || 0) : Number(prod.cost_price || 0)) * item.conversion);
+      item.unit_price = pricing.price;
+      item.price_reason = pricing.reason;
+      item.unit_hpp = Math.round(Number(prod.cost_price || 0) * item.conversion);
     },
 
     stepCartQty(index, delta) {
@@ -4536,7 +4524,6 @@ export function createPosApp() {
         const addedBaseQty = preview.baseQty;
         const unitCostPerBase = preview.unitCostPerBase > 0 ? preview.unitCostPerBase : prod.cost_price;
         const customSellPrice = parseRupiahInput(this.stockInForm.sell_price);
-        const batchSellPrice = customSellPrice > 0 ? customSellPrice : 0;
 
         if (prod.track_expiry) {
           prod.batches = sortBatchesFefo([
@@ -4546,7 +4533,6 @@ export function createPosApp() {
               expiry_date: this.stockInForm.expiry_date,
               remaining_qty: addedBaseQty,
               unit_cost: unitCostPerBase,
-              sell_price: batchSellPrice,
               notes: String(this.stockInForm.notes || '').trim() || 'Stok baru masuk',
               received_at: new Date().toISOString(),
             },
@@ -4555,39 +4541,18 @@ export function createPosApp() {
             prod.batches.reduce((s, b) => s + Math.max(0, Number(b.remaining_qty || 0)), 0)
           );
         } else {
-          const existingBatches = Array.isArray(prod.batches) ? [...prod.batches] : [];
-          if (existingBatches.length === 0 && Number(prod.stock || 0) > 0) {
-            existingBatches.push({
-              code: `OLD-${prod.id}`,
-              expiry_date: '',
-              remaining_qty: roundQty(prod.stock),
-              unit_cost: Number(prod.cost_price || 0),
-              sell_price: 0,
-              notes: 'Stok lama',
-              received_at: '2026-01-01T00:00:00.000Z',
-            });
-          }
-          existingBatches.push({
-            code: `IN-${Date.now().toString().slice(-4)}`,
-            expiry_date: '',
-            remaining_qty: addedBaseQty,
-            unit_cost: unitCostPerBase,
-            sell_price: batchSellPrice,
-            notes: String(this.stockInForm.notes || '').trim() || 'Stok baru masuk',
-            received_at: new Date().toISOString(),
-          });
-          prod.batches = sortBatchesFefo(existingBatches);
-          prod.stock = roundQty(
-            prod.batches.reduce((s, b) => s + Math.max(0, Number(b.remaining_qty || 0)), 0)
-          );
+          prod.stock = roundQty(Number(prod.stock || 0) + addedBaseQty);
         }
-        // Only update default cost_price immediately if no older batch remains
-        if (prod.track_expiry) {
-          const hasOlderRemaining = prod.batches.some(
-            (b) => b.remaining_qty > 0 && b.expiry_date < this.stockInForm.expiry_date
-          );
-          if (!hasOlderRemaining && unitCostPerBase > 0) {
-            prod.cost_price = unitCostPerBase;
+
+        // Latest HPP always overrides old HPP for all products (expiring & non-expiring)
+        if (unitCostPerBase > 0) {
+          prod.cost_price = unitCostPerBase;
+        }
+        // If Owner enters a new selling price, override the base unit retail_price immediately
+        if (customSellPrice > 0 && Array.isArray(prod.units)) {
+          const baseUnitObj = prod.units.find((u) => Number(u.conversion) === 1) || prod.units[0];
+          if (baseUnitObj) {
+            baseUnitObj.retail_price = customSellPrice;
           }
         }
 
