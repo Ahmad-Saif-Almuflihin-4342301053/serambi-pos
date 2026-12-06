@@ -263,7 +263,7 @@
                             <div class="mt-0.5 text-[11px] whitespace-nowrap text-white/70">Uang di Laci ›</div>
                           </button>
                           <div class="h-7 w-px shrink-0 bg-white/15"></div>
-                          <button type="button" @click="activeTab = 'laporan'" class="min-w-0 text-left transition hover:opacity-80">
+                          <button type="button" @click="jumpToLaporanSection('laporan-piutang')" class="min-w-0 text-left transition hover:opacity-80">
                             <div class="text-base sm:text-lg font-bold tabular-nums whitespace-nowrap" x-text="formatRp(ownerDashboard.receivableTotal)"></div>
                             <div class="mt-0.5 text-[11px] whitespace-nowrap text-white/70">Total Piutang ›</div>
                           </button>
@@ -1100,7 +1100,7 @@
               <div class="space-y-2">
                 <h2 class="text-sm font-bold text-[var(--text-primary)]">Pantauan Toko</h2>
                 <div class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
-                  <button type="button" @click="openReportDrilldown('receivables')" class="flex min-h-[56px] w-full items-center justify-between gap-3 py-3 text-left">
+                  <button id="laporan-piutang" type="button" @click="openReportDrilldown('receivables')" class="flex min-h-[56px] w-full scroll-mt-16 items-center justify-between gap-3 py-3 text-left">
                     <div>
                       <div class="text-sm font-bold text-[var(--text-primary)]">Piutang Belum Lunas</div>
                       <div class="text-xs text-[var(--text-muted)]" x-text="ownerDashboard.unpaid.length + ' nota pelanggan belum lunas'"></div>
@@ -1686,6 +1686,9 @@
                     <div class="min-w-0">
                       <div class="font-semibold text-[var(--text-primary)]" x-text="it.name"></div>
                       <div class="text-xs text-[var(--text-muted)]" x-text="it.qty + ' ' + it.unit + ' × ' + formatRp(it.unit_price)"></div>
+                      <template x-if="role === 'OWNER' && formatOrderItemBatchBreakdown(it)">
+                        <div class="mt-0.5 text-[11px] font-medium text-[#163300] dark:text-[#9FE870]" x-text="'Batch: ' + formatOrderItemBatchBreakdown(it)"></div>
+                      </template>
                     </div>
                     <strong class="shrink-0 tabular-nums text-[var(--text-primary)]" x-text="formatRp(it.line_total)"></strong>
                   </li>
@@ -1694,7 +1697,7 @@
             </div>
 
             <!-- Totals -->
-            <div class="space-y-1.5 text-sm">
+            <div class="space-y-2 text-sm">
               <div class="flex items-center justify-between font-bold">
                 <span>Total Belanja</span>
                 <span class="text-lg tabular-nums" x-text="formatRp(activeOrderDetail.grand_total)"></span>
@@ -1708,6 +1711,33 @@
                   <div class="flex justify-between font-bold text-[var(--status-unpaid)]">
                     <span>Sisa Tagihan</span>
                     <span class="tabular-nums" x-text="formatRp(activeOrderDetail.grand_total - activeOrderDetail.paid_total)"></span>
+                  </div>
+                </div>
+              </template>
+              <template x-if="activeOrderDetail.status !== 'UNPAID' && Number(activeOrderDetail.cash_received || 0) > 0">
+                <div class="space-y-1 border-t border-[var(--border-subtle)] pt-1.5 text-xs">
+                  <div class="flex justify-between text-[var(--text-muted)]">
+                    <span>Tunai Diterima</span>
+                    <strong class="tabular-nums text-[var(--text-primary)]" x-text="formatRp(activeOrderDetail.cash_received)"></strong>
+                  </div>
+                  <div class="flex justify-between font-bold text-[var(--status-paid)]">
+                    <span>Kembalian</span>
+                    <span class="tabular-nums" x-text="formatRp(activeOrderDetail.change_amount ?? Math.max(0, activeOrderDetail.cash_received - activeOrderDetail.grand_total))"></span>
+                  </div>
+                </div>
+              </template>
+
+              <!-- OWNER ONLY: Rincian Modal (HPP Per-Batch) & Laba Kotor Nota -->
+              <template x-if="role === 'OWNER' && activeOrderDetail.status !== 'VOIDED'">
+                <div class="space-y-1.5 border-t border-[var(--border-subtle)] pt-2.5 pl-3 text-xs" style="border-left: 3px solid var(--status-paid);">
+                  <div class="font-bold tracking-wide text-[var(--text-muted)] uppercase">Rincian Modal &amp; Laba (Khusus Owner)</div>
+                  <div class="flex items-center justify-between">
+                    <span class="text-[var(--text-muted)]">Total Modal (HPP)</span>
+                    <strong class="tabular-nums text-[var(--text-body)]" x-text="formatRp(activeOrderDetail.total_hpp || 0)"></strong>
+                  </div>
+                  <div class="flex items-center justify-between font-bold">
+                    <span class="text-[var(--text-primary)]" x-text="'Laba Kotor Nota (' + orderProfitMarginPct(activeOrderDetail) + ')'"></span>
+                    <strong :class="(Number(activeOrderDetail.grand_total || 0) - Number(activeOrderDetail.total_hpp || 0)) >= 0 ? 'text-[var(--status-paid)]' : 'text-[var(--status-unpaid)]'" class="text-sm tabular-nums" x-text="formatRp(Number(activeOrderDetail.grand_total || 0) - Number(activeOrderDetail.total_hpp || 0))"></strong>
                   </div>
                 </div>
               </template>
@@ -2204,6 +2234,50 @@
             <span class="text-xs font-bold text-[var(--text-muted)]" x-text="customStaticQris ? 'Kustom ›' : 'Dummy ›'"></span>
           </button>
 
+          <div class="space-y-2.5 py-3">
+            <div class="flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <div class="font-medium text-[var(--text-primary)]">Printer Thermal Bluetooth</div>
+                <div class="mt-0.5 text-xs" :class="thermalPrinterStatus.ready ? 'text-[var(--status-paid)] font-semibold' : 'text-[var(--text-muted)]'" x-text="thermalPrinterStatus.checked ? thermalPrinterStatus.message : 'Memeriksa status...'"></div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                :aria-checked="directThermalPrint"
+                @click="toggleDirectThermalPrint()"
+                :class="directThermalPrint ? 'bg-[#163300] text-[#9FE870]' : 'bg-[var(--canvas-subtle)] text-[var(--text-muted)]'"
+                class="min-h-[34px] shrink-0 rounded-full px-3 text-xs font-bold transition"
+                x-text="directThermalPrint ? 'Langsung' : 'Browser'">
+              </button>
+            </div>
+            <div class="flex items-center justify-between gap-2 text-xs">
+              <span class="text-[var(--text-muted)]">Lebar Kertas</span>
+              <div class="inline-flex rounded-full bg-[var(--canvas-subtle)] p-0.5 font-semibold" role="group" aria-label="Pilih ukuran kertas thermal">
+                <button type="button" @click="setPrinterPaperMm(58)" :aria-pressed="printerPaperMm === 58" :class="printerPaperMm === 58 ? 'bg-[#163300] text-white' : 'text-[var(--text-body)]'" class="min-h-[30px] rounded-full px-3">58mm (32)</button>
+                <button type="button" @click="setPrinterPaperMm(80)" :aria-pressed="printerPaperMm === 80" :class="printerPaperMm === 80 ? 'bg-[#163300] text-white' : 'text-[var(--text-body)]'" class="min-h-[30px] rounded-full px-3">80mm (48)</button>
+              </div>
+            </div>
+            <template x-if="thermalPrinterStatus.hint">
+              <p class="rounded-xl bg-[var(--canvas-subtle)] px-3 py-2 font-mono text-[11px] leading-snug text-[var(--text-body)] select-all" x-text="thermalPrinterStatus.hint"></p>
+            </template>
+            <div class="flex items-center gap-2">
+              <button
+                type="button"
+                @click="testPrintThermal()"
+                :disabled="isPrintingThermal"
+                :class="isPrintingThermal ? 'opacity-50 pointer-events-none' : ''"
+                class="min-h-[38px] rounded-full bg-[#9FE870] px-4 text-xs font-bold text-[#163300] active:scale-[0.98]"
+                x-text="isPrintingThermal ? 'Mencetak...' : 'Tes Print ' + printerPaperMm + 'mm'">
+              </button>
+              <button
+                type="button"
+                @click="checkThermalPrinterStatus()"
+                class="min-h-[38px] rounded-full bg-[var(--canvas-subtle)] px-3.5 text-xs font-semibold text-[var(--text-primary)]">
+                Cek Ulang
+              </button>
+            </div>
+          </div>
+
           <button type="button" @click="resetDemoState(true); closeDialog('profileDialog')" class="flex min-h-[50px] w-full items-center justify-between py-2.5 text-left text-[var(--status-unpaid)]">
             <span class="font-semibold">Reset Data Simulasi</span>
             <span>›</span>
@@ -2230,8 +2304,18 @@
             <pre class="whitespace-pre-wrap rounded-2xl bg-[var(--canvas-subtle)] p-3.5 font-mono text-xs leading-relaxed text-[var(--text-primary)]" x-text="buildWhatsAppText(activeReceiptOrder)"></pre>
             <div class="grid grid-cols-2 gap-2.5">
               <a :href="buildWhatsAppUrl(activeReceiptOrder)" target="_blank" rel="noopener noreferrer" class="flex min-h-[46px] items-center justify-center rounded-full bg-[#9FE870] px-4 text-xs font-bold text-[#163300]">Kirim Nota WA</a>
-              <button type="button" @click="printThermal()" class="min-h-[46px] rounded-full bg-[var(--canvas-subtle)] px-4 text-xs font-bold text-[var(--text-primary)]">Cetak 58mm</button>
+              <button
+                type="button"
+                @click="printThermal()"
+                :disabled="isPrintingThermal"
+                :class="isPrintingThermal ? 'opacity-50 pointer-events-none' : ''"
+                class="min-h-[46px] rounded-full bg-[var(--canvas-subtle)] px-4 text-xs font-bold text-[var(--text-primary)] active:scale-[0.98]"
+                x-text="isPrintingThermal ? 'Mencetak...' : 'Cetak ' + printerPaperMm + 'mm'">
+              </button>
             </div>
+            <template x-if="directThermalPrint && thermalPrinterStatus.checked && thermalPrinterStatus.bridgeOnline && !thermalPrinterStatus.ready">
+              <p class="text-[11px] text-[var(--status-pending)]" x-text="thermalPrinterStatus.message + (thermalPrinterStatus.hint ? ' — ' + thermalPrinterStatus.hint : '')"></p>
+            </template>
           </div>
         </template>
       </div>
@@ -2906,6 +2990,30 @@
             <span>TOTAL</span>
             <span x-text="formatRp(activeReceiptOrder.grand_total)"></span>
           </div>
+          <template x-if="activeReceiptOrder.status === 'UNPAID'">
+            <div>
+              <div style="display:flex;justify-content:space-between;">
+                <span>DP / Dibayar</span>
+                <span x-text="formatRp(activeReceiptOrder.paid_total)"></span>
+              </div>
+              <div style="display:flex;justify-content:space-between;font-weight:bold;">
+                <span>Sisa Tagihan</span>
+                <span x-text="formatRp(activeReceiptOrder.grand_total - activeReceiptOrder.paid_total)"></span>
+              </div>
+            </div>
+          </template>
+          <template x-if="activeReceiptOrder.status !== 'UNPAID' && Number(activeReceiptOrder.cash_received || 0) > 0">
+            <div>
+              <div style="display:flex;justify-content:space-between;">
+                <span>Tunai</span>
+                <span x-text="formatRp(activeReceiptOrder.cash_received)"></span>
+              </div>
+              <div style="display:flex;justify-content:space-between;font-weight:bold;">
+                <span>Kembalian</span>
+                <span x-text="formatRp(activeReceiptOrder.change_amount ?? Math.max(0, activeReceiptOrder.cash_received - activeReceiptOrder.grand_total))"></span>
+              </div>
+            </div>
+          </template>
           <div style="margin-top:6px;text-align:center;">Terima kasih</div>
         </div>
       </template>

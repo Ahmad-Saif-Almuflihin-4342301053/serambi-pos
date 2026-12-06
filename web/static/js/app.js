@@ -239,7 +239,9 @@ export function buildProductSalesReport(
       const conv = Number(it.conversion || 1);
       const baseQty = roundQty(Number(it.qty || 0) * conv);
       const revenue = Math.round(Number(it.line_total || 0));
-      const hpp = Math.round(Number(it.qty || 0) * Number(it.unit_hpp || 0));
+      const hpp = Number.isFinite(Number(it.line_hpp))
+        ? Math.round(Number(it.line_hpp))
+        : Math.round(Number(it.qty || 0) * Number(it.unit_hpp || 0));
       const prev = agg.get(it.product_id) || {
         qty_sold: 0,
         revenue: 0,
@@ -257,15 +259,37 @@ export function buildProductSalesReport(
 
   return products.map((p) => {
     const m = agg.get(p.id) || { qty_sold: 0, revenue: 0, profit: 0, order_count: 0 };
+    const capitalTied =
+      p.track_expiry && Array.isArray(p.batches) && p.batches.length > 0
+        ? p.batches.reduce(
+            (s, b) =>
+              s +
+              Math.round(
+                Math.max(0, Number(b.remaining_qty || 0)) *
+                  Number(b.unit_cost > 0 ? b.unit_cost : p.cost_price || 0)
+              ),
+            0
+          )
+        : Math.round(Number(p.stock || 0) * Number(p.cost_price || 0));
     return {
       ...p,
       qty_sold: m.qty_sold,
       revenue: m.revenue,
       profit: m.profit,
       order_count: m.order_count,
-      capital_tied: Math.round(Number(p.stock || 0) * Number(p.cost_price || 0)),
+      capital_tied: capitalTied,
     };
   });
+}
+
+export function formatBatchAllocations(item, baseUnit = '') {
+  if (!item || !Array.isArray(item.batch_allocations) || item.batch_allocations.length === 0) {
+    return '';
+  }
+  const suffix = baseUnit ? ` ${baseUnit}` : '';
+  return item.batch_allocations
+    .map((al) => `${roundQty(al.qty)}${suffix} ${al.code} (@${formatRp(al.unit_cost)})`)
+    .join(' + ');
 }
 
 /**
@@ -855,6 +879,18 @@ export function createPosApp() {
 
     // Transient UI & modal states
     isSubmitting: false,
+    directThermalPrint: true,
+    printerPaperMm: 80, // 80 (48 kolom) | 58 (32 kolom)
+    isPrintingThermal: false,
+    thermalPrinterStatus: {
+      checked: false,
+      bridgeOnline: false,
+      ready: false,
+      code: '',
+      device: '/dev/rfcomm0',
+      message: '',
+      hint: '',
+    },
     toasts: [],
     liveMessage: '',
 
@@ -997,6 +1033,8 @@ export function createPosApp() {
       this.$watch('stockWriteOffs', () => this.saveState());
       this.$watch('priceAlerts', () => this.saveState());
       this.$watch('catalogViewMode', () => this.saveState());
+      this.$watch('directThermalPrint', () => this.saveState());
+      this.$watch('printerPaperMm', () => this.saveState());
     },
 
     loadState() {
@@ -1007,6 +1045,8 @@ export function createPosApp() {
           this.role = s.role === 'OWNER' ? 'OWNER' : 'STAFF';
           this.activeTab = s.activeTab || 'beranda';
           this.catalogViewMode = s.catalogViewMode === 'grid' ? 'grid' : 'list';
+          this.directThermalPrint = s.directThermalPrint !== false;
+          this.printerPaperMm = Number(s.printerPaperMm) === 58 ? 58 : 80;
           this.selectedCustomerId = s.selectedCustomerId || 1;
           this.queueLabel = s.queueLabel || '';
           this.cart = Array.isArray(s.cart) ? s.cart : [];
@@ -1043,6 +1083,8 @@ export function createPosApp() {
             role: this.role,
             activeTab: this.activeTab,
             catalogViewMode: this.catalogViewMode,
+            directThermalPrint: this.directThermalPrint,
+            printerPaperMm: this.printerPaperMm,
             selectedCustomerId: this.selectedCustomerId,
             queueLabel: this.queueLabel,
             cart: this.cart,
@@ -1221,6 +1263,22 @@ export function createPosApp() {
       this.$nextTick(() => {
         const dlg = this.$refs[refName];
         if (dlg && !dlg.open) dlg.showModal();
+      });
+      if (refName === 'profileDialog' || refName === 'receiptDialog') {
+        this.checkThermalPrinterStatus();
+      }
+    },
+
+    jumpToLaporanSection(elementId) {
+      this.activeTab = 'laporan';
+      this.$nextTick(() => {
+        requestAnimationFrame(() => {
+          const el = document.getElementById(elementId);
+          if (el) {
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            el.focus?.({ preventScroll: true });
+          }
+        });
       });
     },
 
@@ -1667,6 +1725,18 @@ export function createPosApp() {
       return formatUnitPriceBreakdown(u, baseUnit);
     },
 
+    formatOrderItemBatchBreakdown(item) {
+      const prod = this.products.find((p) => p.id === item?.product_id);
+      return formatBatchAllocations(item, prod?.base_unit || '');
+    },
+
+    orderProfitMarginPct(order) {
+      const grand = Number(order?.grand_total || 0);
+      if (grand <= 0) return '0%';
+      const profit = grand - Number(order?.total_hpp || 0);
+      return `${((profit / grand) * 100).toFixed(1).replace('.', ',')}%`;
+    },
+
     sortedProductBatches(p) {
       return sortBatchesFefo(p?.batches || []);
     },
@@ -2099,10 +2169,16 @@ export function createPosApp() {
           paidTotal = 0;
         }
 
+        const cashReceived = this.payMethod === 'CASH' ? Math.round(this.cashReceivedNum) : 0;
+        const changeAmount =
+          this.payMethod === 'CASH' ? Math.max(0, Math.round(this.cashReceivedNum - this.cartTotal)) : 0;
+
         const order = this.persistOrderRecord({
           status: finalStatus,
           payment_method: paymentMethod,
           paid_total: paidTotal,
+          cash_received: cashReceived,
+          change_amount: changeAmount,
         });
 
         this.deductProductStocks(order);
@@ -2135,7 +2211,7 @@ export function createPosApp() {
       });
     },
 
-    persistOrderRecord({ status, payment_method, paid_total }) {
+    persistOrderRecord({ status, payment_method, paid_total, cash_received = 0, change_amount = 0 }) {
       const cust = this.activeCustomer;
       const items = this.cart.map((c) => ({
         product_id: c.product_id,
@@ -2163,6 +2239,8 @@ export function createPosApp() {
             payment_method,
             grand_total: this.cartTotal,
             paid_total,
+            cash_received,
+            change_amount,
             total_hpp: this.cartTotalHpp,
             ordered_at: nowIso,
             items,
@@ -2186,6 +2264,8 @@ export function createPosApp() {
         payment_method,
         grand_total: this.cartTotal,
         paid_total,
+        cash_received,
+        change_amount,
         total_hpp: this.cartTotalHpp,
         created_by: this.role === 'OWNER' ? 'Owner' : 'Karyawan 1',
         ordered_at: nowIso,
@@ -2423,6 +2503,12 @@ export function createPosApp() {
       if (order.status === 'UNPAID') {
         lines.push(`Dibayar: ${this.formatRp(order.paid_total)}`);
         lines.push(`*Sisa Tagihan: ${this.formatRp(order.grand_total - order.paid_total)}*`);
+      } else if (Number(order.cash_received || 0) > 0) {
+        const change = Number.isFinite(Number(order.change_amount))
+          ? Number(order.change_amount)
+          : Math.max(0, Number(order.cash_received) - Number(order.grand_total || 0));
+        lines.push(`Tunai: ${this.formatRp(order.cash_received)}`);
+        lines.push(`*Kembalian: ${this.formatRp(change)}*`);
       }
       lines.push('');
       lines.push('Terima kasih sudah berbelanja.');
@@ -2436,8 +2522,149 @@ export function createPosApp() {
       return phone ? `https://wa.me/${phone}?text=${text}` : `https://wa.me/?text=${text}`;
     },
 
-    printThermal() {
-      window.print();
+    toggleDirectThermalPrint() {
+      this.directThermalPrint = !this.directThermalPrint;
+      this.pushToast(
+        this.directThermalPrint
+          ? 'Cetak langsung Bluetooth ESC/POS aktif.'
+          : 'Cetak dialihkan ke dialog print browser.'
+      );
+    },
+
+    async checkThermalPrinterStatus() {
+      if (typeof window === 'undefined' || window.location.protocol === 'file:') {
+        this.thermalPrinterStatus = {
+          checked: true,
+          bridgeOnline: false,
+          ready: false,
+          code: 'FILE_PROTOCOL',
+          device: '/dev/rfcomm0',
+          message: 'Mode file lokal (cetak lewat dialog browser).',
+          hint: '',
+        };
+        return;
+      }
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 2500);
+      try {
+        const res = await fetch('/api/print/status', { signal: ctrl.signal, cache: 'no-store' });
+        if (!res.ok) {
+          this.thermalPrinterStatus = {
+            checked: true,
+            bridgeOnline: false,
+            ready: false,
+            code: 'NO_BRIDGE',
+            device: '/dev/rfcomm0',
+            message: 'Server statis biasa (fallback dialog print browser).',
+            hint: 'Jalankan: python3 scripts/serve_pos.py',
+          };
+          return;
+        }
+        const data = await res.json();
+        this.thermalPrinterStatus = {
+          checked: true,
+          bridgeOnline: true,
+          ready: Boolean(data.ready),
+          code: data.code || '',
+          device: data.device || '/dev/rfcomm0',
+          message: data.message || '',
+          hint: data.hint || '',
+        };
+      } catch {
+        this.thermalPrinterStatus = {
+          checked: true,
+          bridgeOnline: false,
+          ready: false,
+          code: 'OFFLINE',
+          device: '/dev/rfcomm0',
+          message: 'Bridge printer lokal tidak aktif (pakai dialog print browser).',
+          hint: 'Jalankan: python3 scripts/serve_pos.py',
+        };
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+
+    async sendThermalPrintPayload(payload, { allowBrowserFallback = true } = {}) {
+      if (this.isPrintingThermal) return false;
+      this.isPrintingThermal = true;
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 8000);
+
+      try {
+        const res = await fetch('/api/print/thermal', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: ctrl.signal,
+        });
+
+        if (res.status === 404 || res.status === 405 || res.status === 501) {
+          if (allowBrowserFallback) {
+            window.print();
+            return true;
+          }
+          this.pushToast('Bridge printer belum berjalan. Jalankan: python3 scripts/serve_pos.py');
+          return false;
+        }
+
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) {
+          this.pushToast(data.message || 'Struk tercetak di printer 58mm.');
+          return true;
+        }
+
+        await this.checkThermalPrinterStatus();
+        const detail = data.hint ? `${data.message} (${data.hint})` : data.message || 'Gagal mencetak ke printer 58mm.';
+        this.pushToast(detail);
+        return false;
+      } catch (err) {
+        if (err?.name === 'AbortError') {
+          this.pushToast('Printer 58mm tidak merespons (timeout 8 detik). Cek daya & koneksi Bluetooth.');
+          return false;
+        }
+        if (allowBrowserFallback) {
+          window.print();
+          return true;
+        }
+        this.pushToast('Bridge printer lokal tidak terjangkau.');
+        return false;
+      } finally {
+        clearTimeout(timer);
+        this.isPrintingThermal = false;
+      }
+    },
+
+    get printerColumns() {
+      return Number(this.printerPaperMm) === 58 ? 32 : 48;
+    },
+
+    setPrinterPaperMm(mm) {
+      this.printerPaperMm = Number(mm) === 58 ? 58 : 80;
+      this.pushToast(
+        this.printerPaperMm === 80
+          ? 'Lebar kertas printer diatur ke 80mm (48 kolom).'
+          : 'Lebar kertas printer diatur ke 58mm (32 kolom).'
+      );
+    },
+
+    async printThermal() {
+      if (!this.directThermalPrint || !this.activeReceiptOrder) {
+        window.print();
+        return;
+      }
+      await this.sendThermalPrintPayload(
+        { store: this.store, order: this.activeReceiptOrder, columns: this.printerColumns },
+        { allowBrowserFallback: true }
+      );
+    },
+
+    async testPrintThermal() {
+      await this.sendThermalPrintPayload(
+        { test: true, store_name: this.store.name, columns: this.printerColumns },
+        { allowBrowserFallback: false }
+      );
+      await this.checkThermalPrinterStatus();
     },
 
     // --- Product Row Popup & Shared Dynamic Multi-Unit Helpers ---
