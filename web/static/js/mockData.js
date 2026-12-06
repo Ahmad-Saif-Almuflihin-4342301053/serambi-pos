@@ -60,6 +60,16 @@ export const DUMMY_CUSTOMERS = [
   { id: 4, code: 'SARI-CATERING', name: 'Bu Sari Catering', type: 'B2B', default_tier: 'WHOLESALE', phone_wa: '6281200004444' },
   { id: 5, code: 'TOKO-KUE-RINA', name: 'Toko Kue Rina', type: 'WHOLESALE', default_tier: 'WHOLESALE', phone_wa: '6281200005555' },
   { id: 6, code: 'KANTIN-HARAPAN', name: 'Kantin Harapan', type: 'B2B', default_tier: 'WHOLESALE', phone_wa: '6281200006666' },
+  {
+    id: 7,
+    code: 'SPPG-DAPUR',
+    name: 'SPPG Dapur Sehat',
+    type: 'B2B',
+    default_tier: 'CUSTOM',
+    phone_wa: '6281200007777',
+    price_markup_pct: 10,
+    custom_prices: { '1:SLOP': 18500 },
+  },
 ];
 
 export const DUMMY_PRODUCTS = [

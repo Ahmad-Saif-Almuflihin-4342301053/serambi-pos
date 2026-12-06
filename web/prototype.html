@@ -142,6 +142,17 @@
               <span>Laporan</span>
             </button>
           </template>
+
+          <template x-if="role === 'OWNER'">
+            <button
+              type="button"
+              data-tour="sidebar-customers-btn"
+              @click="openCustomersDialog()"
+              class="flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3.5 text-sm font-medium text-[var(--text-body)] transition hover:bg-[var(--canvas-subtle)]">
+              <svg class="h-5 w-5" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+              <span class="truncate">Pelanggan &amp; Harga</span>
+            </button>
+          </template>
         </nav>
 
         <!-- Desktop Interactive Tutorial Missions (Collapsible in Sidebar) -->
@@ -250,6 +261,26 @@
                 <button type="button" data-tour="role-owner-btn" @click="switchRole('OWNER')" :aria-pressed="role === 'OWNER'" :class="role === 'OWNER' ? 'bg-[#163300] text-white font-bold' : 'text-[var(--text-body)] font-medium'" class="min-h-[38px] rounded-full transition">Owner</button>
               </div>
             </div>
+
+            <!-- Owner Menu: Pelanggan & Harga Khusus (SPPG) -->
+            <template x-if="role === 'OWNER'">
+              <div class="border-t border-[var(--border-subtle)] pt-4">
+                <button
+                  type="button"
+                  data-tour="sidebar-customers-btn"
+                  @click="closeMobileDrawer(true); openCustomersDialog()"
+                  class="flex min-h-[46px] w-full items-center justify-between gap-2.5 rounded-2xl bg-[var(--canvas-subtle)] px-3.5 text-left transition active:scale-[0.99]">
+                  <span class="flex items-center gap-2.5">
+                    <svg class="h-4 w-4 text-[#163300] dark:text-[#9FE870]" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                    <span>
+                      <span class="block text-xs font-bold text-[var(--text-primary)]">Pelanggan &amp; Harga Khusus</span>
+                      <span class="block text-[10px] text-[var(--text-muted)]">Atur markup SPPG &amp; harga per barang</span>
+                    </span>
+                  </span>
+                  <span class="text-sm text-[var(--text-muted)]" aria-hidden="true">›</span>
+                </button>
+              </div>
+            </template>
 
             <!-- Interactive Game Tutorials (Grouped 10 Missions) -->
             <template x-if="tutorialEnabled">
@@ -1725,26 +1756,7 @@
                             <template x-if="item.price_reason">
                               <span class="font-semibold text-[var(--status-paid)]" x-text="' · ' + item.price_reason"></span>
                             </template>
-                            <template x-if="role === 'OWNER' && editingCartPriceIdx !== idx">
-                              <button type="button" @click="startEditCartPrice(idx)" class="ml-1.5 font-semibold text-[#163300] underline decoration-dotted dark:text-[#9FE870]">Ubah harga</button>
-                            </template>
                           </div>
-                          <template x-if="role === 'OWNER' && editingCartPriceIdx === idx">
-                            <div class="mt-2 flex items-center gap-1.5">
-                              <input
-                                type="text"
-                                inputmode="numeric"
-                                x-model="cartPriceInput"
-                                @keydown.enter.prevent="applyCartCustomPrice(idx)"
-                                @keydown.escape="editingCartPriceIdx = null"
-                                placeholder="Harga khusus SPPG"
-                                class="min-h-[34px] w-28 rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs font-bold tabular-nums">
-                              <button type="button" @click="applyCartCustomPrice(idx)" class="min-h-[34px] rounded-full bg-[#163300] px-3 text-xs font-bold text-white">OK</button>
-                              <template x-if="item.custom_price_override > 0">
-                                <button type="button" @click="resetCartCustomPrice(idx)" class="min-h-[34px] rounded-full bg-[var(--canvas-subtle)] px-2.5 text-xs font-semibold text-[var(--text-muted)]">Normal</button>
-                              </template>
-                            </div>
-                          </template>
                         </div>
                         <div class="shrink-0 text-sm font-extrabold tabular-nums text-[var(--text-primary)]" x-text="formatRp(item.qty * item.unit_price)"></div>
                       </div>
@@ -3017,6 +3029,118 @@
         </template>
         <button type="submit" :disabled="isSubmitting" class="min-h-[48px] w-full rounded-full bg-[#9FE870] text-sm font-bold text-[#163300]">Simpan Stok Masuk</button>
       </form>
+    </dialog>
+
+    <!-- Owner: Pelanggan & Harga Khusus Dialog (SPPG / Instansi / Langganan, opened from Sidebar) -->
+    <dialog x-ref="customersDialog" closedby="any" aria-labelledby="cust-mgr-title" class="wise-sheet">
+      <div class="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5">
+        <div class="min-w-0">
+          <h1 id="cust-mgr-title" class="truncate text-base font-bold">Pelanggan &amp; Harga Khusus</h1>
+          <p class="truncate text-xs text-[var(--text-muted)]">Harga otomatis berubah saat pelanggan dipilih di kasir</p>
+        </div>
+        <div class="flex shrink-0 items-center gap-2">
+          <button type="button" @click="openDialog('customerDialog')" class="min-h-[34px] rounded-full bg-[var(--wise-mint)] px-3 text-xs font-bold text-[#163300] dark:text-[#9FE870]">+ Baru</button>
+          <button type="button" @click="closeDialog('customersDialog')" class="min-h-[36px] px-2 text-sm text-[var(--text-muted)]">Tutup</button>
+        </div>
+      </div>
+
+      <div data-tour="customers-dialog-body" class="space-y-4 overflow-y-auto p-5">
+        <!-- Customer Picker Chips -->
+        <div class="space-y-1.5">
+          <div class="text-xs font-semibold text-[var(--text-muted)]">Pilih Pelanggan</div>
+          <div class="no-scrollbar flex gap-2 overflow-x-auto pb-1">
+            <template x-for="c in customers.filter(x => x.id !== 1)" :key="c.id">
+              <button
+                type="button"
+                @click="selectEditCustomer(c.id)"
+                :aria-pressed="selectedEditCustomerId === c.id"
+                :class="selectedEditCustomerId === c.id ? 'bg-[#163300] text-white' : 'bg-[var(--canvas-subtle)] text-[var(--text-body)]'"
+                class="min-h-[36px] shrink-0 rounded-full px-3.5 text-xs font-semibold transition">
+                <span x-text="c.name"></span>
+                <span class="ml-1 opacity-75" x-text="'· ' + customerPricingBadge(c)"></span>
+              </button>
+            </template>
+          </div>
+        </div>
+
+        <template x-if="selectedEditCustomerId">
+          <form @submit.prevent="saveCustomerCustomPricing()" class="space-y-4 border-t border-[var(--border-subtle)] pt-4">
+            <div class="grid grid-cols-2 gap-2.5">
+              <div>
+                <label for="cm-name" class="block text-xs font-medium text-[var(--text-muted)]">Nama Pelanggan *</label>
+                <input id="cm-name" x-model="customerPriceForm.name" type="text" required class="mt-1 min-h-[42px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3 text-xs font-bold">
+              </div>
+              <div>
+                <label for="cm-wa" class="block text-xs font-medium text-[var(--text-muted)]">WhatsApp</label>
+                <input id="cm-wa" x-model="customerPriceForm.phone_wa" type="tel" placeholder="628..." class="mt-1 min-h-[42px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3 text-xs tabular-nums">
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2.5">
+              <div>
+                <label for="cm-markup" class="block text-xs font-medium text-[var(--text-muted)]">Markup / Diskon Semua Barang (%)</label>
+                <input id="cm-markup" x-model="customerPriceForm.price_markup_pct" type="text" inputmode="decimal" placeholder="0 (mis. 10 = +10%)" class="mt-1 min-h-[42px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3 text-xs font-bold tabular-nums">
+                <p class="mt-1 text-[10px] text-[var(--text-muted)]">Contoh: <strong>10</strong> = up +10% (SPPG), <strong>0</strong> = normal</p>
+              </div>
+              <div>
+                <label for="cm-tier" class="block text-xs font-medium text-[var(--text-muted)]">Tier Bawaan</label>
+                <select id="cm-tier" x-model="customerPriceForm.default_tier" class="mt-1 min-h-[42px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3 text-xs font-semibold">
+                  <option value="CUSTOM">Harga Khusus (SPPG/Instansi)</option>
+                  <option value="WHOLESALE">Harga Grosir Langganan</option>
+                  <option value="RETAIL">Harga Normal</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Per-Product Specific Custom Prices -->
+            <div class="space-y-2.5 border-t border-[var(--border-subtle)] pt-3.5">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-bold text-[var(--text-primary)]">Harga Khusus per Barang (Opsional)</span>
+                <span class="text-[11px] text-[var(--text-muted)]" x-text="customerCustomPriceEntries.length + ' barang'"></span>
+              </div>
+
+              <div class="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                <select x-model="customerPriceForm.add_product_id" @change="onCustomerPriceProductChange()" aria-label="Pilih barang" class="min-h-[40px] rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs font-semibold sm:col-span-5">
+                  <template x-for="p in products" :key="'cm-p-' + p.id">
+                    <option :value="p.id" x-text="p.name"></option>
+                  </template>
+                </select>
+                <div class="grid grid-cols-3 gap-1.5 sm:col-span-7">
+                  <select x-model="customerPriceForm.add_unit" aria-label="Pilih satuan" class="min-h-[40px] rounded-xl bg-[var(--canvas-subtle)] px-2 text-xs font-bold">
+                    <template x-for="u in (customerPriceSelectedProduct?.units || [])" :key="'cm-u-' + u.unit">
+                      <option :value="u.unit" x-text="u.unit"></option>
+                    </template>
+                  </select>
+                  <input x-model="customerPriceForm.add_price" type="text" inputmode="numeric" placeholder="Rp khusus" class="min-h-[40px] rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs font-bold tabular-nums">
+                  <button type="button" @click="addCustomerCustomPriceEntry()" class="min-h-[40px] rounded-full bg-[var(--wise-mint)] px-3 text-xs font-bold text-[#163300] dark:text-[#9FE870]">+ Tambah</button>
+                </div>
+              </div>
+
+              <template x-if="customerCustomPriceEntries.length > 0">
+                <ul class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
+                  <template x-for="entry in customerCustomPriceEntries" :key="entry.key">
+                    <li class="flex items-center justify-between gap-2 py-2 text-xs">
+                      <div class="min-w-0">
+                        <div class="truncate font-semibold text-[var(--text-primary)]" x-text="entry.productName + ' (' + entry.unit + ')'"></div>
+                        <div class="text-[11px] text-[var(--text-muted)]">
+                          Normal <span class="tabular-nums" x-text="formatRp(entry.normalPrice)"></span> → Khusus <strong class="tabular-nums text-[#163300] dark:text-[#9FE870]" x-text="formatRp(entry.customPrice)"></strong>
+                        </div>
+                      </div>
+                      <button type="button" @click="removeCustomerCustomPriceEntry(entry.key)" class="shrink-0 text-[11px] font-semibold text-[var(--status-unpaid)]">Hapus</button>
+                    </li>
+                  </template>
+                </ul>
+              </template>
+            </div>
+
+            <template x-if="customerPriceForm.error">
+              <p role="alert" class="text-xs font-semibold text-[var(--status-unpaid)]" x-text="customerPriceForm.error"></p>
+            </template>
+
+            <button type="submit" class="min-h-[48px] w-full rounded-full bg-[#9FE870] text-sm font-bold text-[#163300]">Simpan Harga Pelanggan</button>
+          </form>
+        </template>
+      </div>
     </dialog>
 
     <!-- Owner Report Drilldown Dialog (Period-Aware + Search + Pagination + Export CSV) -->
