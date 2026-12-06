@@ -38,6 +38,8 @@ import {
   parseAndValidateUnits,
   STORE_UNITS,
   createPosApp,
+  formatCompactItemCount,
+  resolveSheetGestureOutcome,
 } from '../../web/static/js/app.js';
 
 test('quickTypeParser handles leading qty + unit + query', () => {
@@ -612,4 +614,23 @@ test('Wise Laporan state: unified hero stats, chart bar toggle, top 5 preview, a
     fullYear.map((b) => b.label),
     ['Jan–Feb', 'Mar–Apr', 'Mei–Jun', 'Jul–Agu', 'Sep–Okt', 'Nov–Des']
   );
+});
+
+test('formatCompactItemCount and resolveSheetGestureOutcome handle minimalist counts and half/full/close gestures', () => {
+  assert.equal(formatCompactItemCount([]), '0 item');
+  assert.equal(formatCompactItemCount([{ qty: 1 }]), '1 item');
+  assert.equal(formatCompactItemCount([{ qty: 2 }, { qty: 4.5 }]), '6.5 item');
+
+  // From half sheet: swipe up -> expand, small wiggle -> stay half, swipe down -> close
+  assert.equal(resolveSheetGestureOutcome({ isExpanded: false, deltaY: -60, velocityY: -0.2 }), 'expand');
+  assert.equal(resolveSheetGestureOutcome({ isExpanded: false, deltaY: -20, velocityY: -0.6 }), 'expand');
+  assert.equal(resolveSheetGestureOutcome({ isExpanded: false, deltaY: 20, velocityY: 0.1 }), 'half');
+  assert.equal(resolveSheetGestureOutcome({ isExpanded: false, deltaY: 90, velocityY: 0.2 }), 'close');
+  assert.equal(resolveSheetGestureOutcome({ isExpanded: false, deltaY: 30, velocityY: 0.7 }), 'close');
+
+  // From full-screen sheet: small drag -> stay expanded, medium drag down -> half, deep/fast drag down -> close
+  assert.equal(resolveSheetGestureOutcome({ isExpanded: true, deltaY: 20, velocityY: 0.1, viewportHeight: 760 }), 'expand');
+  assert.equal(resolveSheetGestureOutcome({ isExpanded: true, deltaY: 80, velocityY: 0.2, viewportHeight: 760 }), 'half');
+  assert.equal(resolveSheetGestureOutcome({ isExpanded: true, deltaY: 300, velocityY: 0.4, viewportHeight: 760 }), 'close');
+  assert.equal(resolveSheetGestureOutcome({ isExpanded: true, deltaY: 60, velocityY: 1.3, viewportHeight: 760 }), 'close');
 });

@@ -816,6 +816,213 @@ async function compressImageToWebp(file, maxDim = 960, quality = 0.75) {
   };
 }
 
+export function formatCompactItemCount(items) {
+  if (!Array.isArray(items) || items.length === 0) return '0 item';
+  const totalQty = roundQty(items.reduce((s, it) => s + Number(it.qty || 0), 0));
+  return `${totalQty} item`;
+}
+
+export function resolveSheetGestureOutcome({
+  isExpanded = false,
+  deltaY = 0,
+  velocityY = 0,
+  viewportHeight = 800,
+} = {}) {
+  const vh = Math.max(320, Number(viewportHeight || 800));
+  if (!isExpanded) {
+    if (deltaY <= -48 || velocityY <= -0.45) return 'expand';
+    if (deltaY >= 72 || velocityY >= 0.55) return 'close';
+    return 'half';
+  }
+  if (deltaY >= Math.max(180, vh * 0.34) || velocityY >= 1.15) return 'close';
+  if (deltaY >= 48 || velocityY >= 0.4) return 'half';
+  return 'expand';
+}
+
+function resetSheetPresentation(dlg) {
+  if (!dlg) return;
+  delete dlg.dataset.sheetExpanded;
+  delete dlg.dataset.sheetDragging;
+  dlg.style.height = '';
+  dlg.style.maxHeight = '';
+  dlg.style.transform = '';
+  dlg.style.borderTopLeftRadius = '';
+  dlg.style.borderTopRightRadius = '';
+  const handle = dlg.querySelector(':scope > .wise-sheet-handle');
+  if (handle) {
+    handle.setAttribute('aria-expanded', 'false');
+    handle.setAttribute('aria-label', 'Perluas panel ke layar penuh');
+  }
+}
+
+function setSheetExpanded(dlg, expanded, announce) {
+  if (!dlg) return;
+  dlg.dataset.sheetExpanded = expanded ? 'true' : 'false';
+  const handle = dlg.querySelector(':scope > .wise-sheet-handle');
+  if (handle) {
+    handle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    handle.setAttribute(
+      'aria-label',
+      expanded ? 'Kembalikan panel ke setengah layar' : 'Perluas panel ke layar penuh'
+    );
+  }
+  if (typeof announce === 'function') {
+    announce(expanded ? 'Panel diperluas penuh' : 'Panel setengah layar');
+  }
+}
+
+function attachSwipeableBottomSheets(announce) {
+  const isMobileViewport = () => window.innerWidth < 1024;
+
+  for (const dlg of document.querySelectorAll('dialog.wise-sheet')) {
+    if (dlg.dataset.sheetGestureBound) continue;
+    dlg.dataset.sheetGestureBound = '1';
+
+    const header = dlg.firstElementChild;
+    const handle = document.createElement('button');
+    handle.type = 'button';
+    handle.className = 'wise-sheet-handle';
+    handle.setAttribute('aria-expanded', 'false');
+    handle.setAttribute('aria-label', 'Perluas panel ke layar penuh');
+    dlg.insertBefore(handle, dlg.firstChild);
+    if (header) header.classList.add('wise-sheet-drag-header');
+
+    const clearInlineDrag = () => {
+      delete dlg.dataset.sheetDragging;
+      dlg.style.height = '';
+      dlg.style.maxHeight = '';
+      dlg.style.transform = '';
+      dlg.style.borderTopLeftRadius = '';
+      dlg.style.borderTopRightRadius = '';
+    };
+
+    dlg.addEventListener('close', () => resetSheetPresentation(dlg));
+
+    handle.addEventListener('keydown', (e) => {
+      if (!isMobileViewport()) return;
+      const expanded = dlg.dataset.sheetExpanded === 'true';
+      if (e.key === 'ArrowUp' && !expanded) {
+        e.preventDefault();
+        setSheetExpanded(dlg, true, announce);
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (expanded) setSheetExpanded(dlg, false, announce);
+        else dlg.close();
+      }
+    });
+
+    const dragTargets = header ? [handle, header] : [handle];
+    let activePointerId = null;
+    let startY = 0;
+    let lastY = 0;
+    let startTime = 0;
+    let startHeight = 0;
+    let wasExpanded = false;
+    let movedEnough = false;
+    let suppressNextHandleClick = false;
+
+    const onPointerDown = (e) => {
+      if (!isMobileViewport() || e.button !== 0) return;
+      const targetControl = e.target.closest('button, input, select, textarea, a');
+      if (targetControl && targetControl !== handle) return;
+
+      activePointerId = e.pointerId;
+      startY = e.clientY;
+      lastY = e.clientY;
+      startTime = performance.now();
+      startHeight = dlg.getBoundingClientRect().height;
+      wasExpanded = dlg.dataset.sheetExpanded === 'true';
+      movedEnough = false;
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    };
+
+    const onPointerMove = (e) => {
+      if (activePointerId !== e.pointerId) return;
+      const deltaY = e.clientY - startY;
+      lastY = e.clientY;
+      if (!movedEnough) {
+        if (Math.abs(deltaY) < 4) return;
+        movedEnough = true;
+        dlg.dataset.sheetDragging = 'true';
+      }
+
+      const vh = window.innerHeight || 800;
+      const halfMax = Math.round(vh * 0.68);
+      if (deltaY < 0) {
+        const nextH = Math.min(vh, Math.round(startHeight - deltaY));
+        const progress = Math.min(1, Math.max(0, (nextH - halfMax) / Math.max(1, vh - halfMax)));
+        const radiusPx = Math.round(24 * (1 - progress));
+        dlg.style.transform = '';
+        dlg.style.maxHeight = '100dvh';
+        dlg.style.height = `${nextH}px`;
+        dlg.style.borderTopLeftRadius = `${radiusPx}px`;
+        dlg.style.borderTopRightRadius = `${radiusPx}px`;
+      } else if (wasExpanded) {
+        const shrinkH = Math.max(halfMax, Math.round(vh - deltaY));
+        const extraPull = Math.max(0, deltaY - (vh - halfMax));
+        const progress = Math.min(1, deltaY / Math.max(1, vh - halfMax));
+        const radiusPx = Math.round(24 * progress);
+        dlg.style.maxHeight = '100dvh';
+        dlg.style.height = `${shrinkH}px`;
+        dlg.style.borderTopLeftRadius = `${radiusPx}px`;
+        dlg.style.borderTopRightRadius = `${radiusPx}px`;
+        dlg.style.transform = extraPull > 0 ? `translateY(${extraPull}px)` : '';
+      } else {
+        dlg.style.height = '';
+        dlg.style.maxHeight = '';
+        dlg.style.borderTopLeftRadius = '';
+        dlg.style.borderTopRightRadius = '';
+        dlg.style.transform = `translateY(${deltaY}px)`;
+      }
+    };
+
+    const finishDrag = (e, cancelled = false) => {
+      if (activePointerId !== e.pointerId) return;
+      activePointerId = null;
+      const deltaY = lastY - startY;
+      const elapsedMs = Math.max(16, performance.now() - startTime);
+      const velocityY = deltaY / elapsedMs;
+      const didDrag = movedEnough;
+      movedEnough = false;
+      clearInlineDrag();
+
+      if (!didDrag || cancelled) return;
+      suppressNextHandleClick = true;
+      setTimeout(() => {
+        suppressNextHandleClick = false;
+      }, 0);
+
+      const outcome = resolveSheetGestureOutcome({
+        isExpanded: wasExpanded,
+        deltaY,
+        velocityY,
+        viewportHeight: window.innerHeight || 800,
+      });
+      if (outcome === 'close') {
+        dlg.close();
+      } else {
+        setSheetExpanded(dlg, outcome === 'expand', announce);
+      }
+    };
+
+    for (const target of dragTargets) {
+      target.addEventListener('pointerdown', onPointerDown);
+      target.addEventListener('pointermove', onPointerMove);
+      target.addEventListener('pointerup', (e) => finishDrag(e, false));
+      target.addEventListener('pointercancel', (e) => finishDrag(e, true));
+      target.addEventListener('lostpointercapture', (e) => {
+        if (activePointerId === e.pointerId) finishDrag(e, true);
+      });
+    }
+
+    handle.addEventListener('click', () => {
+      if (!isMobileViewport() || suppressNextHandleClick) return;
+      const next = dlg.dataset.sheetExpanded !== 'true';
+      setSheetExpanded(dlg, next, announce);
+    });
+  }
+}
+
 function attachDialogFallbacks() {
   for (const dlg of document.querySelectorAll('dialog[closedby="any"]')) {
     if (dlg.dataset.fallbackBound) continue;
@@ -1013,7 +1220,12 @@ export function createPosApp() {
     init() {
       this.loadState();
       this.syncColorScheme();
-      this.$nextTick(() => attachDialogFallbacks());
+      this.$nextTick(() => {
+        attachDialogFallbacks();
+        attachSwipeableBottomSheets((msg) => {
+          this.liveMessage = msg;
+        });
+      });
 
       window.addEventListener('storage', (e) => {
         if (e.key === SCHEME_KEY) this.syncColorScheme();
@@ -1266,7 +1478,10 @@ export function createPosApp() {
     openDialog(refName) {
       this.$nextTick(() => {
         const dlg = this.$refs[refName];
-        if (dlg && !dlg.open) dlg.showModal();
+        if (dlg && !dlg.open) {
+          if (dlg.classList.contains('wise-sheet')) resetSheetPresentation(dlg);
+          dlg.showModal();
+        }
       });
       if (refName === 'profileDialog' || refName === 'receiptDialog') {
         this.checkThermalPrinterStatus();
@@ -1937,9 +2152,22 @@ export function createPosApp() {
       return tags.length > 0 ? `${baseStr} · ${tags.join(' · ')}` : baseStr;
     },
 
+    primaryUnitPrice(p) {
+      if (!p || !Array.isArray(p.units) || p.units.length === 0) {
+        return { priceText: '-', unitText: '', extraUnits: 0 };
+      }
+      const first = p.units[0];
+      return {
+        priceText: formatRp(first.retail_price),
+        unitText: `/${first.unit}`,
+        extraUnits: Math.max(0, p.units.length - 1),
+      };
+    },
+
     // --- Formatting & Status Helpers ---
     formatRp,
     formatCompactRp,
+    formatCompactItemCount,
     formatTimeHms,
     formatTimeHm,
     formatShortDate,

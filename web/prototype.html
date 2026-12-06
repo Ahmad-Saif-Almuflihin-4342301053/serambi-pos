@@ -14,6 +14,7 @@
     } catch (e) {}
   </script>
   <title>Serambi POS — Kasir Ringan Mobile-First</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23163300'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='sans-serif' font-size='14' font-weight='800' fill='%239FE870'%3ESB%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="./static/css/app.css">
   <script defer src="./static/js/vendor/qrcode.js"></script>
   <script type="module" src="./static/js/app.js"></script>
@@ -437,7 +438,7 @@
                             :style="'border-left: 3px solid ' + statusAccentColor(ord.status)">
                             <div class="min-w-0">
                               <div class="truncate text-sm font-semibold text-[var(--text-primary)]" x-text="orderDisplayTitle(ord)"></div>
-                              <div class="text-xs text-[var(--text-muted)]" x-text="(orderDisplaySubtitle(ord) ? orderDisplaySubtitle(ord) + ' · ' : '') + statusLabel(ord.status) + ' · ' + formatTimeHm(ord.paid_at || ord.ordered_at) + ' · ' + ord.created_by"></div>
+                              <div class="truncate text-xs text-[var(--text-muted)]" x-text="formatTimeHm(ord.paid_at || ord.ordered_at) + ' · ' + formatCompactItemCount(ord.items) + (orderDisplaySubtitle(ord) ? ' · ' + orderDisplaySubtitle(ord) : '')"></div>
                             </div>
                             <div class="flex shrink-0 items-center gap-2">
                               <span class="text-sm font-bold tabular-nums text-[var(--text-primary)]" x-text="formatRp(ord.grand_total)"></span>
@@ -494,11 +495,7 @@
                             :style="'border-left: 3px solid ' + statusAccentColor(ord.status)">
                             <div class="min-w-0 flex-1">
                               <div class="truncate text-[15px] font-bold text-[var(--text-primary)]" x-text="orderDisplayTitle(ord)"></div>
-                              <div class="mt-0.5 text-xs text-[var(--text-muted)]">
-                                <span x-show="orderDisplaySubtitle(ord)" x-text="orderDisplaySubtitle(ord) + ' · '"></span>
-                                <span x-text="formatPhysicalCount(ord.items)"></span>
-                                <span> · <span x-text="formatTimeHm(ord.ordered_at)"></span> · <span x-text="ord.created_by"></span></span>
-                              </div>
+                              <div class="mt-0.5 truncate text-xs text-[var(--text-muted)]" x-text="formatTimeHm(ord.ordered_at) + ' · ' + formatCompactItemCount(ord.items) + (orderDisplaySubtitle(ord) ? ' · ' + orderDisplaySubtitle(ord) : '')"></div>
                             </div>
                             <div class="flex shrink-0 items-center gap-2.5 text-right">
                               <div>
@@ -593,11 +590,11 @@
                           <strong class="tabular-nums text-[var(--text-primary)]" x-text="formatRp(shift.opening_cash)"></strong>
                         </div>
                         <div class="flex items-center justify-between py-2.5">
-                          <span class="text-[var(--text-muted)]">+ Tunai Masuk (Penjualan &amp; DP)</span>
+                          <span class="text-[var(--text-muted)]">+ Tunai Masuk</span>
                           <strong class="tabular-nums text-[var(--status-paid)]" x-text="'+' + formatRp(shiftBreakdown(shift).cashInTotal)"></strong>
                         </div>
                         <div class="flex items-center justify-between py-2.5">
-                          <span class="text-[var(--text-muted)]">− Kas Keluar Operasional</span>
+                          <span class="text-[var(--text-muted)]">− Kas Keluar</span>
                           <strong class="tabular-nums text-[var(--status-unpaid)]" x-text="'−' + formatRp(shiftCashOutTotal(shift))"></strong>
                         </div>
                         <div class="flex items-center justify-between py-2.5 font-bold">
@@ -608,8 +605,8 @@
 
                       <div class="flex items-center justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-surface)] px-4 py-3 text-xs">
                         <div>
-                          <div class="font-bold text-[var(--text-primary)]">Masuk Rekening QRIS Hari Ini</div>
-                          <div class="text-[var(--text-muted)]">Di luar hitungan uang tunai laci</div>
+                          <div class="font-bold text-[var(--text-primary)]">QRIS Hari Ini</div>
+                          <div class="text-[var(--text-muted)]">Di luar laci tunai</div>
                         </div>
                         <strong class="text-sm font-extrabold tabular-nums text-[var(--status-verify)]" x-text="formatRp(shiftBreakdown(shift).qrisInTotal)"></strong>
                       </div>
@@ -740,7 +737,7 @@
           <template x-if="activeTab === 'barang'">
             <section aria-labelledby="h-barang" class="space-y-4">
               <div class="flex items-end justify-between gap-2 pt-0.5">
-                <h1 id="h-barang" class="text-[26px] font-extrabold tracking-tight text-[var(--text-primary)]">Barang &amp; Stok</h1>
+                <h1 id="h-barang" class="text-[26px] font-extrabold tracking-tight text-[var(--text-primary)]">Barang</h1>
                 <template x-if="role === 'OWNER'">
                   <div class="flex items-center gap-2">
                     <button type="button" @click="openStockInDialog()" class="min-h-[38px] rounded-full bg-[var(--wise-mint)] px-3.5 text-xs font-bold text-[#163300] dark:text-[#9FE870] active:scale-[0.98]">+ Stok</button>
@@ -759,7 +756,7 @@
                     autocorrect="off"
                     autocapitalize="none"
                     spellcheck="false"
-                    placeholder='Cari nama, kode spidol (mis. "segitiga", "avi"), atau rak...'
+                    placeholder="Cari barang, spidol, rak..."
                     class="min-h-[44px] w-full bg-transparent px-3.5 text-sm text-[var(--text-primary)] focus:outline-none">
                   <button
                     type="button"
@@ -819,66 +816,58 @@
                 <p class="py-10 text-center text-sm text-[var(--text-muted)]">Tidak ada barang di filter ini.</p>
               </template>
 
-              <!-- MODE DAFTAR RINGKAS (Thumbnail Foto + Stok Pecahan + Harga Per-Satuan) -->
+              <!-- MODE DAFTAR RINGKAS (Minimalis 2 Baris: Nama + Harga/Rak, Detail HPP & Spidol di Sheet!) -->
               <ul class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]" x-show="filteredProducts.length > 0 && catalogViewMode === 'list'">
                 <template x-for="p in filteredProducts" :key="p.id">
-                  <li :class="p.is_active === false ? 'opacity-60' : ''" class="flex items-center gap-3 py-3">
+                  <li :class="p.is_active === false ? 'opacity-60' : ''" class="flex items-center gap-3 py-2.5">
                     <template x-if="p.photo_url">
                       <button
                         type="button"
                         @click="openPhotoLightbox(p)"
                         :aria-label="'Perbesar foto ' + p.name"
-                        class="h-12 w-12 shrink-0 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--canvas-subtle)] transition hover:opacity-90 active:scale-[0.96]">
+                        class="h-11 w-11 shrink-0 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--canvas-subtle)] transition hover:opacity-90 active:scale-[0.96]">
                         <img :src="p.photo_url" :alt="p.name" loading="lazy" class="h-full w-full object-cover">
                       </button>
                     </template>
                     <button
                       type="button"
                       @click="openProductPopup(p)"
-                      class="flex min-h-[54px] min-w-0 flex-1 items-center justify-between gap-3 text-left transition hover:opacity-80 active:scale-[0.99]">
-                      <div class="min-w-0 flex-1">
-                        <div class="flex flex-wrap items-center gap-1.5">
-                          <span class="text-sm font-bold text-[var(--text-primary)]" x-text="p.name"></span>
-                          <template x-if="productHasPriceAlert(p.id)">
-                            <span class="rounded-full bg-[var(--canvas-subtle)] px-2 py-0.5 text-[10px] font-bold text-[var(--status-pending)]">Cek Harga</span>
-                          </template>
-                          <template x-if="productNearestExpiryDays(p) !== null && productNearestExpiryDays(p) <= 30">
-                            <span
-                              class="rounded-full bg-[var(--canvas-subtle)] px-2 py-0.5 text-[10px] font-bold tabular-nums"
-                              :class="productNearestExpiryDays(p) <= 7 ? 'text-[var(--status-unpaid)]' : 'text-[var(--status-pending)]'"
-                              x-text="productNearestExpiryDays(p) < 0 ? 'Expired' : 'Exp H-' + productNearestExpiryDays(p)">
-                            </span>
-                          </template>
-                          <template x-if="p.is_active === false">
-                            <span class="rounded-full bg-[var(--canvas-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--text-muted)]">Diarsipkan</span>
-                          </template>
+                      class="flex min-h-[48px] min-w-0 flex-1 items-center gap-2 text-left transition hover:opacity-80 active:scale-[0.99]">
+                      <div class="min-w-0 flex-1 space-y-0.5">
+                        <div class="flex items-center justify-between gap-2">
+                          <span class="truncate text-sm font-bold text-[var(--text-primary)]" x-text="p.name"></span>
+                          <div class="flex shrink-0 items-center gap-1">
+                            <template x-if="productHasPriceAlert(p.id)">
+                              <span class="rounded-full bg-[var(--canvas-subtle)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--status-pending)]">Cek</span>
+                            </template>
+                            <template x-if="productNearestExpiryDays(p) !== null && productNearestExpiryDays(p) <= 30">
+                              <span
+                                class="rounded-full bg-[var(--canvas-subtle)] px-1.5 py-0.5 text-[10px] font-bold tabular-nums"
+                                :class="productNearestExpiryDays(p) <= 7 ? 'text-[var(--status-unpaid)]' : 'text-[var(--status-pending)]'"
+                                x-text="productNearestExpiryDays(p) < 0 ? 'Expired' : 'H-' + productNearestExpiryDays(p)">
+                              </span>
+                            </template>
+                            <template x-if="p.is_active === false">
+                              <span class="rounded-full bg-[var(--canvas-subtle)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--text-muted)]">Arsip</span>
+                            </template>
+                          </div>
                         </div>
-                        <div class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--text-muted)]">
-                          <span class="font-mono font-bold text-[var(--text-body)]" x-text="p.rack"></span>
-                          <template x-if="p.alias">
-                            <span class="font-medium text-[var(--text-muted)]" x-text="'· Spidol: ' + p.alias"></span>
-                          </template>
-                        </div>
-                        <div class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--text-body)]">
-                          <span x-text="compactProductPriceSummary(p)"></span>
-                          <template x-if="role === 'OWNER'">
-                            <span class="font-semibold text-[#163300] dark:text-[#9FE870]" x-text="'· HPP ' + formatRp(p.cost_price)"></span>
-                          </template>
+                        <div class="flex items-baseline justify-between gap-2 text-xs tabular-nums">
+                          <span class="min-w-0 truncate text-[var(--text-muted)]">
+                            <span class="font-mono font-semibold text-[var(--text-body)]" x-text="p.rack"></span>
+                            <span> · </span>
+                            <span x-text="primaryUnitPrice(p).priceText + primaryUnitPrice(p).unitText"></span>
+                          </span>
+                          <strong :class="p.stock <= p.min_stock ? 'text-[var(--status-unpaid)]' : 'text-[var(--text-primary)]'" class="shrink-0 whitespace-nowrap font-extrabold" x-text="formatStockBreakdown(p)"></strong>
                         </div>
                       </div>
-                      <div class="flex shrink-0 items-center gap-2 text-right whitespace-nowrap">
-                        <div>
-                          <div :class="p.stock <= p.min_stock ? 'text-[var(--status-unpaid)]' : 'text-[var(--text-primary)]'" class="text-sm font-extrabold tabular-nums" x-text="formatStockBreakdown(p)"></div>
-                          <div class="text-[11px] font-medium text-[var(--text-muted)]" x-text="role === 'OWNER' ? 'Ketuk edit' : 'Ketuk detail'"></div>
-                        </div>
-                        <span class="text-[var(--text-muted)]" aria-hidden="true">›</span>
-                      </div>
+                      <span class="shrink-0 text-[var(--text-muted)]" aria-hidden="true">›</span>
                     </button>
                   </li>
                 </template>
               </ul>
 
-              <!-- MODE GRID FOTO 2 KOLOM (Mobile) / 3 KOLOM (Desktop) -->
+              <!-- MODE GRID FOTO 2 KOLOM (Mobile) / 3 KOLOM (Desktop) — 3 Baris Bersih Tanpa Potongan -->
               <div class="grid grid-cols-2 gap-3 sm:grid-cols-3" x-show="filteredProducts.length > 0 && catalogViewMode === 'grid'">
                 <template x-for="p in filteredProducts" :key="p.id">
                   <div :class="p.is_active === false ? 'opacity-60' : ''" class="flex flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-surface)]">
@@ -906,24 +895,17 @@
                     <button
                       type="button"
                       @click="openProductPopup(p)"
-                      class="flex flex-1 flex-col justify-between gap-1.5 p-2.5 text-left transition hover:opacity-85">
+                      class="flex flex-1 flex-col justify-between gap-2 p-2.5 text-left transition hover:opacity-85">
                       <div class="space-y-1">
                         <div class="line-clamp-2 text-xs font-bold leading-snug text-[var(--text-primary)]" x-text="p.name"></div>
-                        <div class="truncate text-[11px] text-[var(--text-muted)]">
-                          <span class="font-mono font-bold text-[var(--text-body)]" x-text="p.rack"></span>
-                          <span x-show="p.alias" x-text="' · ' + p.alias"></span>
-                        </div>
-                        <div class="space-y-0.5 text-[11px] text-[var(--text-body)]">
-                          <template x-for="u in p.units.slice(0, 2)" :key="u.unit">
-                            <div class="truncate tabular-nums" x-text="formatUnitPriceBreakdown(u, p.base_unit)"></div>
-                          </template>
+                        <div class="truncate text-xs tabular-nums">
+                          <strong class="font-extrabold text-[var(--text-primary)]" x-text="primaryUnitPrice(p).priceText"></strong>
+                          <span class="text-[11px] text-[var(--text-muted)]" x-text="primaryUnitPrice(p).unitText"></span>
                         </div>
                       </div>
-                      <div class="flex items-center justify-between gap-1 border-t border-[var(--border-subtle)] pt-1.5 text-[11px]">
-                        <strong :class="p.stock <= p.min_stock ? 'text-[var(--status-unpaid)]' : 'text-[var(--text-primary)]'" class="truncate tabular-nums" x-text="'Stok: ' + formatStockBreakdown(p)"></strong>
-                        <template x-if="productHasPriceAlert(p.id)">
-                          <span class="shrink-0 font-bold text-[var(--status-pending)]">Cek</span>
-                        </template>
+                      <div class="flex items-center justify-between gap-1.5 border-t border-[var(--border-subtle)] pt-1.5 text-[11px]">
+                        <strong :class="p.stock <= p.min_stock ? 'text-[var(--status-unpaid)]' : 'text-[var(--text-primary)]'" class="truncate tabular-nums" x-text="formatStockBreakdown(p)"></strong>
+                        <span class="shrink-0 font-mono text-[10px] text-[var(--text-muted)]" x-text="productHasPriceAlert(p.id) ? 'Cek' : p.rack" :class="productHasPriceAlert(p.id) ? 'font-bold text-[var(--status-pending)]' : ''"></span>
                       </div>
                     </button>
                   </div>
@@ -2060,8 +2042,8 @@
           <!-- Separated Bank QRIS Info -->
           <div class="flex items-center justify-between rounded-2xl border border-[var(--border-subtle)] px-4 py-3 text-xs">
             <div>
-              <div class="font-bold text-[var(--text-primary)]">Masuk Rekening QRIS Hari Itu</div>
-              <div class="text-[var(--text-muted)]">Terpisah dari laci tunai · cocokkan dengan mutasi BRI</div>
+              <div class="font-bold text-[var(--text-primary)]">QRIS Hari Itu</div>
+              <div class="text-[var(--text-muted)]">Di luar laci tunai · cocokkan mutasi bank</div>
             </div>
             <strong class="shrink-0 text-sm font-extrabold tabular-nums text-[var(--status-verify)]" x-text="formatRp(shiftBreakdown(activeShiftDetail).qrisInTotal)"></strong>
           </div>
@@ -3053,14 +3035,23 @@
         <button type="button" @click="closeDialog('photoLightboxDialog')" class="min-h-[36px] shrink-0 px-2 text-sm text-[var(--text-muted)]">Tutup</button>
       </div>
       <template x-if="activeLightboxProduct">
-        <div class="space-y-3 p-5">
+        <div class="flex-1 space-y-3.5 overflow-y-auto p-5">
           <div class="overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-subtle)]">
-            <img :src="activeLightboxProduct.photo_url" :alt="activeLightboxProduct.name" class="mx-auto max-h-[55vh] w-full object-contain">
+            <img :src="activeLightboxProduct.photo_url" :alt="activeLightboxProduct.name" class="mx-auto max-h-[52vh] w-full object-contain">
           </div>
-          <div class="flex items-center justify-between text-xs text-[var(--text-body)]">
-            <span x-text="compactProductPriceSummary(activeLightboxProduct)"></span>
-            <strong class="tabular-nums text-[var(--text-primary)]" x-text="'Stok: ' + formatStockBreakdown(activeLightboxProduct)"></strong>
+          <div class="space-y-1 text-xs">
+            <div class="flex items-baseline justify-between gap-3">
+              <strong class="text-sm font-extrabold tabular-nums text-[var(--text-primary)]" x-text="primaryUnitPrice(activeLightboxProduct).priceText + primaryUnitPrice(activeLightboxProduct).unitText"></strong>
+              <strong :class="activeLightboxProduct.stock <= activeLightboxProduct.min_stock ? 'text-[var(--status-unpaid)]' : 'text-[var(--text-primary)]'" class="shrink-0 whitespace-nowrap tabular-nums" x-text="formatStockBreakdown(activeLightboxProduct)"></strong>
+            </div>
+            <div class="text-[var(--text-muted)]" x-text="compactProductPriceSummary(activeLightboxProduct)"></div>
           </div>
+          <button
+            type="button"
+            @click="const p = activeLightboxProduct; closeDialog('photoLightboxDialog'); openProductPopup(p)"
+            class="min-h-[42px] w-full rounded-full bg-[var(--canvas-subtle)] text-xs font-bold text-[var(--text-primary)] transition hover:opacity-85 active:scale-[0.99]"
+            x-text="role === 'OWNER' ? 'Buka Detail & Edit Barang' : 'Lihat Detail & Batch'">
+          </button>
         </div>
       </template>
     </dialog>
