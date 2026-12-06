@@ -711,3 +711,23 @@ test('Interactive game tutorial missions, feature flag, placement math, and prog
   assert.equal(app.isMissionCompleted('beranda-role'), true);
   assert.equal(app.isMissionCompleted('kasir-pencarian'), false);
 });
+
+test('deductFromBatchesFefo supports preferredBatchCode for both expiring and non-expiring products', () => {
+  const nonExpProd = {
+    id: 501,
+    track_expiry: false,
+    cost_price: 5000,
+    stock: 30,
+    batches: [
+      { code: 'OLD-501', expiry_date: '', remaining_qty: 10, unit_cost: 5000 },
+      { code: 'IN-9001', expiry_date: '', remaining_qty: 20, unit_cost: 6200 },
+    ],
+  };
+  // Cashier explicitly picks Stok Baru (IN-9001)
+  const res = deductFromBatchesFefo(nonExpProd, 5, new Date('2026-12-06T12:00:00+07:00'), 'IN-9001');
+  assert.equal(res.totalHpp, 31000);
+  assert.equal(res.allocations[0].code, 'IN-9001');
+  assert.equal(nonExpProd.batches[1].remaining_qty, 15);
+  assert.equal(nonExpProd.batches[0].remaining_qty, 10);
+  assert.equal(nonExpProd.stock, 25);
+});

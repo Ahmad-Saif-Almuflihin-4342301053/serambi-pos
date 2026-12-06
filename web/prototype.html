@@ -1757,6 +1757,23 @@
                           <button type="button" @click="stepCartQty(idx, 1)" aria-label="Tambah" class="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--canvas-surface)] text-sm font-bold">+</button>
                         </div>
                       </div>
+
+                      <!-- Batch Picker (Kasir pilih Stok Lama vs Stok Baru saat ada >1 batch aktif; ZERO HPP untuk STAFF!) -->
+                      <template x-if="sellableBatchesFor(item.product_id).length > 1">
+                        <div class="mt-2 flex flex-wrap items-center gap-1.5">
+                          <span class="text-[11px] font-medium text-[var(--text-muted)]">Ambil dari:</span>
+                          <template x-for="(b, bIdx) in sellableBatchesFor(item.product_id)" :key="b.code">
+                            <button
+                              type="button"
+                              @click="selectCartBatch(idx, b.code)"
+                              :aria-pressed="(item.selected_batch_code || sellableBatchesFor(item.product_id)[0]?.code) === b.code"
+                              :class="(item.selected_batch_code || sellableBatchesFor(item.product_id)[0]?.code) === b.code ? 'bg-[#163300] text-white' : 'bg-[var(--canvas-subtle)] text-[var(--text-body)]'"
+                              class="min-h-[28px] rounded-full px-2.5 text-[11px] font-semibold transition">
+                              <span x-text="(bIdx === 0 ? 'Stok Lama' : (bIdx === sellableBatchesFor(item.product_id).length - 1 ? 'Stok Baru' : 'Batch ' + (bIdx + 1))) + (b.expiry_date ? ' · Exp ' + formatShortDate(b.expiry_date) : '') + ' (' + b.remaining_qty + ')'"></span>
+                            </button>
+                          </template>
+                        </div>
+                      </template>
                     </li>
                   </template>
                 </ul>
