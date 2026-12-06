@@ -529,8 +529,12 @@ export const STORE_UNITS = Object.freeze([
   'PCS',
   'PAK',
   'BUNGKUS',
+  'SACHET',
+  'BTL',
+  'LEMBAR',
   'SLOP',
   'DUS',
+  'BOX',
   'RENTENG',
   'IKAT',
   'BAL',
@@ -539,6 +543,11 @@ export const STORE_UNITS = Object.freeze([
   'LUSIN',
   'SAK',
   'KG',
+  'GRAM',
+  'ONS',
+  'LITER',
+  'ML',
+  'METER',
 ]);
 
 export function parseAndValidateUnits(unitRows) {
