@@ -548,6 +548,8 @@ export function parseAndValidateUnits(unitRows) {
 
   const seen = new Set();
   const units = [];
+  const baseRow = unitRows.find((r) => roundQty(String(r.conversion ?? '1').replace(',', '.')) === 1);
+  const baseRetail = baseRow ? parseRupiahInput(baseRow.retail_price) : 0;
 
   for (let i = 0; i < unitRows.length; i += 1) {
     const row = unitRows[i];
@@ -567,7 +569,10 @@ export function parseAndValidateUnits(unitRows) {
       return { error: `Isi / konversi untuk satuan ${unitName} harus lebih dari 0.`, units: [], baseUnit: 'PCS' };
     }
 
-    const retail = parseRupiahInput(row.retail_price);
+    let retail = parseRupiahInput(row.retail_price);
+    if (retail <= 0 && conversion > 1 && baseRetail > 0) {
+      retail = Math.round(baseRetail * conversion);
+    }
     if (retail <= 0) {
       return { error: `Harga normal satuan ${unitName} wajib diisi > Rp 0.`, units: [], baseUnit: 'PCS' };
     }
@@ -2130,6 +2135,8 @@ export function createPosApp() {
     selectedCustomerId: 1,
     queueLabel: '',
     cart: [],
+    editingCartPriceIdx: null,
+    cartPriceInput: '',
     editingOrderId: null,
     searchQuery: '',
     stockSearchQuery: '',
@@ -3501,9 +3508,46 @@ export function createPosApp() {
       const unitObj = prod?.units?.find((u) => u.unit === item.unit);
       if (!prod || !unitObj) return;
       const pricing = this.unitPricingMeta(unitObj, item.qty);
-      item.unit_price = pricing.price;
-      item.price_reason = pricing.reason;
+      if (Number(item.custom_price_override || 0) > 0) {
+        item.unit_price = Number(item.custom_price_override);
+        item.price_reason = 'Harga Khusus';
+      } else {
+        item.unit_price = pricing.price;
+        item.price_reason = pricing.reason;
+      }
       item.unit_hpp = Math.round(Number(prod.cost_price || 0) * item.conversion);
+    },
+
+    startEditCartPrice(idx) {
+      if (this.role !== 'OWNER') return;
+      const item = this.cart[idx];
+      if (!item) return;
+      this.editingCartPriceIdx = idx;
+      this.cartPriceInput = String(item.unit_price || 0);
+    },
+
+    applyCartCustomPrice(idx) {
+      if (this.role !== 'OWNER') return;
+      const item = this.cart[idx];
+      if (!item) return;
+      const nextPrice = parseRupiahInput(this.cartPriceInput);
+      if (nextPrice > 0) {
+        item.custom_price_override = nextPrice;
+        this.recomputeCartItemPrice(item);
+        this.cart = [...this.cart];
+      }
+      this.editingCartPriceIdx = null;
+      this.cartPriceInput = '';
+    },
+
+    resetCartCustomPrice(idx) {
+      const item = this.cart[idx];
+      if (!item) return;
+      item.custom_price_override = 0;
+      this.recomputeCartItemPrice(item);
+      this.cart = [...this.cart];
+      this.editingCartPriceIdx = null;
+      this.cartPriceInput = '';
     },
 
     stepCartQty(index, delta) {
@@ -4548,12 +4592,17 @@ export function createPosApp() {
         if (unitCostPerBase > 0) {
           prod.cost_price = unitCostPerBase;
         }
-        // If Owner enters a new selling price, override the base unit retail_price immediately
+        // If Owner enters a new selling price, override the base unit AND auto-sync larger units (conversion > 1)
         if (customSellPrice > 0 && Array.isArray(prod.units)) {
           const baseUnitObj = prod.units.find((u) => Number(u.conversion) === 1) || prod.units[0];
           if (baseUnitObj) {
             baseUnitObj.retail_price = customSellPrice;
           }
+          prod.units.forEach((u) => {
+            if (Number(u.conversion) > 1) {
+              u.retail_price = Math.round(customSellPrice * Number(u.conversion));
+            }
+          });
         }
 
         this.products = [...this.products];
