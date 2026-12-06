@@ -651,36 +651,39 @@
 
               <ul class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
                 <template x-for="p in filteredProducts" :key="p.id">
-                  <li :class="p.is_active === false ? 'opacity-60' : ''" class="flex items-center justify-between gap-3 py-3.5">
-                    <div class="min-w-0 flex-1">
-                      <div class="flex items-center gap-2">
-                        <span class="text-sm font-bold text-[var(--text-primary)]" x-text="p.name"></span>
-                        <template x-if="p.is_active === false">
-                          <span class="rounded-full bg-[var(--canvas-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--text-muted)]">Diarsipkan</span>
-                        </template>
-                      </div>
-                      <div class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--text-muted)]">
-                        <span class="font-mono font-bold text-[var(--text-body)]" x-text="p.rack"></span>
-                        <template x-if="p.alias">
-                          <span class="font-medium text-[var(--text-muted)]" x-text="'· Spidol: ' + p.alias"></span>
-                        </template>
-                      </div>
-                      <div class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--text-body)]">
-                        <span x-text="productPriceSummary(p)"></span>
-                        <template x-if="role === 'OWNER'">
-                          <span class="font-semibold text-[#163300] dark:text-[#9FE870]" x-text="'· HPP ' + formatRp(p.cost_price)"></span>
-                        </template>
-                      </div>
-                    </div>
-                    <div class="shrink-0 text-right">
-                      <div :class="p.stock <= p.min_stock ? 'text-[var(--status-unpaid)]' : 'text-[var(--text-primary)]'" class="text-sm font-extrabold tabular-nums" x-text="p.stock + ' ' + p.base_unit"></div>
-                      <template x-if="role === 'OWNER'">
-                        <div class="mt-0.5 flex items-center justify-end gap-2.5">
-                          <button type="button" @click="openEditProductDialog(p)" class="text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)]">Edit</button>
-                          <button type="button" @click="openStockInDialog(p)" class="text-xs font-bold text-[#163300] dark:text-[#9FE870]">+ Stok</button>
+                  <li :class="p.is_active === false ? 'opacity-60' : ''">
+                    <button
+                      type="button"
+                      @click="openProductPopup(p)"
+                      class="flex min-h-[68px] w-full items-center justify-between gap-3 py-3.5 text-left transition hover:opacity-80 active:scale-[0.99]">
+                      <div class="min-w-0 flex-1">
+                        <div class="flex items-center gap-2">
+                          <span class="text-sm font-bold text-[var(--text-primary)]" x-text="p.name"></span>
+                          <template x-if="p.is_active === false">
+                            <span class="rounded-full bg-[var(--canvas-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--text-muted)]">Diarsipkan</span>
+                          </template>
                         </div>
-                      </template>
-                    </div>
+                        <div class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--text-muted)]">
+                          <span class="font-mono font-bold text-[var(--text-body)]" x-text="p.rack"></span>
+                          <template x-if="p.alias">
+                            <span class="font-medium text-[var(--text-muted)]" x-text="'· Spidol: ' + p.alias"></span>
+                          </template>
+                        </div>
+                        <div class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--text-body)]">
+                          <span x-text="productPriceSummary(p)"></span>
+                          <template x-if="role === 'OWNER'">
+                            <span class="font-semibold text-[#163300] dark:text-[#9FE870]" x-text="'· HPP ' + formatRp(p.cost_price)"></span>
+                          </template>
+                        </div>
+                      </div>
+                      <div class="flex shrink-0 items-center gap-2.5 text-right">
+                        <div>
+                          <div :class="p.stock <= p.min_stock ? 'text-[var(--status-unpaid)]' : 'text-[var(--text-primary)]'" class="text-sm font-extrabold tabular-nums" x-text="p.stock + ' ' + p.base_unit"></div>
+                          <div class="text-[11px] font-medium text-[var(--text-muted)]" x-text="role === 'OWNER' ? 'Ketuk edit' : 'Ketuk detail'"></div>
+                        </div>
+                        <span class="text-[var(--text-muted)]" aria-hidden="true">›</span>
+                      </div>
+                    </button>
                   </li>
                 </template>
               </ul>
@@ -1541,8 +1544,53 @@
       </template>
     </dialog>
 
+    <!-- Shared Unit Datalist (13 real units for plastics/baking/grocery store) -->
+    <datalist id="satuan-toko-list">
+      <template x-for="uName in storeUnits" :key="uName">
+        <option :value="uName"></option>
+      </template>
+    </datalist>
+
     <!-- ========================================================= -->
-    <!-- OWNER: TAMBAH BARANG BARU (Kode Spidol, Tanpa Foto Wajib) -->
+    <!-- STAFF: READ-ONLY DETAIL BARANG (ZERO HPP!)                -->
+    <!-- ========================================================= -->
+    <dialog x-ref="productDetailDialog" closedby="any" aria-labelledby="pd-title" class="wise-sheet">
+      <div class="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5">
+        <div class="min-w-0">
+          <h1 id="pd-title" class="truncate text-base font-bold" x-text="activeProductDetail?.name || 'Detail Barang'"></h1>
+          <p class="font-mono text-xs text-[var(--text-muted)]" x-text="(activeProductDetail?.rack || '') + (activeProductDetail?.alias ? ' · Spidol: ' + activeProductDetail.alias : '')"></p>
+        </div>
+        <button type="button" @click="closeDialog('productDetailDialog')" class="min-h-[36px] shrink-0 px-2 text-sm text-[var(--text-muted)]">Tutup</button>
+      </div>
+      <template x-if="activeProductDetail">
+        <div class="space-y-4 overflow-y-auto p-5 text-sm">
+          <div class="flex items-center justify-between rounded-2xl bg-[var(--canvas-subtle)] px-4 py-3 text-xs">
+            <span class="text-[var(--text-muted)]">Sisa Stok</span>
+            <strong :class="activeProductDetail.stock <= activeProductDetail.min_stock ? 'text-[var(--status-unpaid)]' : 'text-[var(--text-primary)]'" class="text-base tabular-nums" x-text="activeProductDetail.stock + ' ' + activeProductDetail.base_unit"></strong>
+          </div>
+
+          <div>
+            <h2 class="text-xs font-bold tracking-wide text-[var(--text-muted)] uppercase">Daftar Satuan &amp; Harga</h2>
+            <ul class="mt-2 divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
+              <template x-for="u in activeProductDetail.units" :key="u.unit">
+                <li class="flex items-center justify-between gap-3 py-2.5 text-xs">
+                  <div>
+                    <div class="font-bold text-[var(--text-primary)]" x-text="u.unit + ' (isi ' + u.conversion + ' ' + activeProductDetail.base_unit + ')'"></div>
+                    <template x-if="u.wholesale_price">
+                      <div class="text-[var(--status-paid)]" x-text="u.wholesale_min_qty ? 'Grosir ≥ ' + u.wholesale_min_qty + ' ' + u.unit + ': ' + formatRp(u.wholesale_price) : 'Harga Langganan: ' + formatRp(u.wholesale_price)"></div>
+                    </template>
+                  </div>
+                  <strong class="text-sm tabular-nums text-[var(--text-primary)]" x-text="formatRp(u.retail_price)"></strong>
+                </li>
+              </template>
+            </ul>
+          </div>
+        </div>
+      </template>
+    </dialog>
+
+    <!-- ========================================================= -->
+    <!-- OWNER: TAMBAH BARANG BARU (Multi-Satuan Dinamis)          -->
     <!-- ========================================================= -->
     <dialog x-ref="addProductDialog" closedby="any" aria-labelledby="addprod-title" class="wise-sheet">
       <div class="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5">
@@ -1550,76 +1598,84 @@
         <button type="button" @click="closeDialog('addProductDialog')" class="min-h-[36px] px-2 text-sm text-[var(--text-muted)]">Tutup</button>
       </div>
       <form @submit.prevent="submitAddProduct()" class="space-y-3.5 overflow-y-auto p-5">
-        <p class="text-xs text-[var(--text-muted)]">Foto produk tidak wajib — cukup nama, kode spidol (opsional), dan rak agar kasir cepat mencari.</p>
+        <p class="text-xs text-[var(--text-muted)]">Foto tidak wajib — isi nama, kode spidol (opsional), dan tambahkan satu atau beberapa satuan jual.</p>
         <div>
           <label for="ap-name" class="block text-xs font-medium text-[var(--text-muted)]">Nama Barang *</label>
-          <input id="ap-name" x-model="addProductForm.name" type="text" required placeholder="Contoh: Tepung Terigu Cakra 1kg" class="mt-1 min-h-[44px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3.5 text-sm font-semibold">
+          <input id="ap-name" x-model="addProductForm.name" type="text" required placeholder="Contoh: Cup Puding 150ml Kotak" class="mt-1 min-h-[44px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3.5 text-sm font-semibold">
         </div>
         <div class="grid grid-cols-2 gap-2.5">
           <div>
             <label for="ap-alias" class="block text-xs font-medium text-[var(--text-muted)]">Kode Spidol / Alias</label>
-            <input id="ap-alias" x-model="addProductForm.alias" type="text" placeholder="Contoh: cakra, ckr" class="mt-1 min-h-[44px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3.5 text-xs">
+            <input id="ap-alias" x-model="addProductForm.alias" type="text" placeholder="Contoh: cakra, 150ml" class="mt-1 min-h-[42px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3.5 text-xs">
           </div>
           <div>
             <label for="ap-rack" class="block text-xs font-medium text-[var(--text-muted)]">Lokasi Rak</label>
-            <input id="ap-rack" x-model="addProductForm.rack" type="text" placeholder="RAK A1" class="mt-1 min-h-[44px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3.5 text-xs font-mono uppercase">
+            <input id="ap-rack" x-model="addProductForm.rack" type="text" placeholder="RAK A1" class="mt-1 min-h-[42px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3.5 text-xs font-mono uppercase">
           </div>
         </div>
         <div class="grid grid-cols-3 gap-2">
           <div>
-            <label for="ap-unit" class="block text-xs font-medium text-[var(--text-muted)]">Satuan *</label>
-            <input id="ap-unit" x-model="addProductForm.unit_name" type="text" placeholder="PAK" class="mt-1 min-h-[44px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3 text-xs font-bold uppercase">
-          </div>
-          <div>
-            <label for="ap-price" class="block text-xs font-medium text-[var(--text-muted)]">Harga Jual *</label>
-            <input id="ap-price" x-model="addProductForm.retail_price" type="text" inputmode="numeric" required placeholder="15000" class="mt-1 min-h-[44px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3 text-xs font-bold tabular-nums">
-          </div>
-          <div>
             <label for="ap-cost" class="block text-xs font-medium text-[var(--text-muted)]">HPP (Modal)</label>
-            <input id="ap-cost" x-model="addProductForm.cost_price" type="text" inputmode="numeric" placeholder="12000" class="mt-1 min-h-[44px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3 text-xs tabular-nums">
+            <input id="ap-cost" x-model="addProductForm.cost_price" type="text" inputmode="numeric" placeholder="12000" class="mt-1 min-h-[42px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3 text-xs tabular-nums">
           </div>
-        </div>
-        <div class="grid grid-cols-2 gap-2.5">
           <div>
             <label for="ap-stock" class="block text-xs font-medium text-[var(--text-muted)]">Stok Awal</label>
-            <input id="ap-stock" x-model="addProductForm.stock" type="text" inputmode="decimal" class="mt-1 min-h-[42px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3.5 text-xs tabular-nums">
+            <input id="ap-stock" x-model="addProductForm.stock" type="text" inputmode="decimal" class="mt-1 min-h-[42px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3 text-xs tabular-nums">
           </div>
           <div>
-            <label for="ap-min" class="block text-xs font-medium text-[var(--text-muted)]">Batas Stok Menipis</label>
-            <input id="ap-min" x-model="addProductForm.min_stock" type="text" inputmode="decimal" class="mt-1 min-h-[42px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3.5 text-xs tabular-nums">
+            <label for="ap-min" class="block text-xs font-medium text-[var(--text-muted)]">Batas Menipis</label>
+            <input id="ap-min" x-model="addProductForm.min_stock" type="text" inputmode="decimal" class="mt-1 min-h-[42px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3 text-xs tabular-nums">
           </div>
         </div>
 
-        <!-- Optional Wholesale & 2nd Unit (Collapsible so form stays clean!) -->
-        <details class="rounded-2xl border border-[var(--border-subtle)] px-3.5 py-2.5 text-xs">
-          <summary class="cursor-pointer font-bold text-[var(--text-primary)]">+ Tambah Grosir / Satuan Kedua (opsional)</summary>
-          <div class="mt-3 space-y-3">
-            <div class="grid grid-cols-2 gap-2">
-              <div>
-                <label for="ap-wsmin" class="block text-[11px] text-[var(--text-muted)]">Min. Beli Grosir</label>
-                <input id="ap-wsmin" x-model="addProductForm.wholesale_min_qty" type="text" inputmode="decimal" placeholder="Misal: 10" class="mt-1 min-h-[40px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3 text-xs tabular-nums">
-              </div>
-              <div>
-                <label for="ap-wsprice" class="block text-[11px] text-[var(--text-muted)]">Harga Grosir</label>
-                <input id="ap-wsprice" x-model="addProductForm.wholesale_price" type="text" inputmode="numeric" placeholder="Misal: 13500" class="mt-1 min-h-[40px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3 text-xs tabular-nums">
-              </div>
-            </div>
-            <div class="grid grid-cols-3 gap-2 border-t border-[var(--border-subtle)] pt-3">
-              <div>
-                <label for="ap-u2n" class="block text-[11px] text-[var(--text-muted)]">Satuan ke-2</label>
-                <input id="ap-u2n" x-model="addProductForm.unit2_name" type="text" placeholder="DUS" class="mt-1 min-h-[40px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs uppercase">
-              </div>
-              <div>
-                <label for="ap-u2c" class="block text-[11px] text-[var(--text-muted)]">Isi</label>
-                <input id="ap-u2c" x-model="addProductForm.unit2_conversion" type="text" inputmode="decimal" placeholder="20" class="mt-1 min-h-[40px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs tabular-nums">
-              </div>
-              <div>
-                <label for="ap-u2p" class="block text-[11px] text-[var(--text-muted)]">Harga</label>
-                <input id="ap-u2p" x-model="addProductForm.unit2_price" type="text" inputmode="numeric" placeholder="260000" class="mt-1 min-h-[40px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs tabular-nums">
-              </div>
-            </div>
+        <!-- Dynamic Multi-Unit Editor (1, 2, 3, dst.) -->
+        <div class="space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-[var(--text-primary)]">Satuan &amp; Harga Jual</span>
+            <span class="text-[11px] text-[var(--text-muted)]">Pilih saran atau ketik bebas</span>
           </div>
-        </details>
+
+          <div class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
+            <template x-for="(u, idx) in addProductForm.units" :key="idx">
+              <div class="space-y-2.5 py-3">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-bold text-[#163300] dark:text-[#9FE870]" x-text="'Satuan ke-' + (idx + 1)"></span>
+                  <template x-if="addProductForm.units.length > 1">
+                    <button type="button" @click="removeUnitRowFrom(addProductForm, idx)" class="text-xs font-semibold text-[var(--status-unpaid)]">Hapus</button>
+                  </template>
+                </div>
+                <div class="grid grid-cols-3 gap-2">
+                  <div>
+                    <label :for="'ap-u-name-' + idx" class="block text-[11px] text-[var(--text-muted)]">Nama Satuan *</label>
+                    <input :id="'ap-u-name-' + idx" list="satuan-toko-list" x-model="u.unit" type="text" placeholder="PAK" class="mt-1 min-h-[40px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs font-bold uppercase">
+                  </div>
+                  <div>
+                    <label :for="'ap-u-conv-' + idx" class="block text-[11px] text-[var(--text-muted)]">Isi / Konversi *</label>
+                    <input :id="'ap-u-conv-' + idx" x-model="u.conversion" type="text" inputmode="decimal" placeholder="1" class="mt-1 min-h-[40px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs tabular-nums">
+                  </div>
+                  <div>
+                    <label :for="'ap-u-ret-' + idx" class="block text-[11px] text-[var(--text-muted)]">Harga Normal *</label>
+                    <input :id="'ap-u-ret-' + idx" x-model="u.retail_price" type="text" inputmode="numeric" placeholder="15000" class="mt-1 min-h-[40px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs font-bold tabular-nums">
+                  </div>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                  <div>
+                    <label :for="'ap-u-min-' + idx" class="block text-[11px] text-[var(--text-muted)]">Min. Beli Grosir (opsional)</label>
+                    <input :id="'ap-u-min-' + idx" x-model="u.wholesale_min_qty" type="text" inputmode="decimal" placeholder="Kosong = tanpa grosir" class="mt-1 min-h-[38px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs tabular-nums">
+                  </div>
+                  <div>
+                    <label :for="'ap-u-ws-' + idx" class="block text-[11px] text-[var(--text-muted)]">Harga Grosir (opsional)</label>
+                    <input :id="'ap-u-ws-' + idx" x-model="u.wholesale_price" type="text" inputmode="numeric" placeholder="Kosong = tanpa grosir" class="mt-1 min-h-[38px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs tabular-nums">
+                  </div>
+                </div>
+              </div>
+            </template>
+          </div>
+
+          <button type="button" @click="addUnitRowTo(addProductForm)" class="min-h-[40px] w-full rounded-full bg-[var(--wise-mint)] text-xs font-bold text-[#163300] dark:text-[#9FE870] active:scale-[0.98]">
+            + Tambah Satuan Lain (SLOP, DUS, IKAT, dll.)
+          </button>
+        </div>
 
         <template x-if="addProductForm.error">
           <p role="alert" class="text-xs font-semibold text-[var(--status-unpaid)]" x-text="addProductForm.error"></p>
@@ -1738,16 +1794,29 @@
       </form>
     </dialog>
 
-    <!-- Owner Complete Edit Product Dialog -->
+    <!-- Owner Complete Edit Product Dialog (Editable Multi-Unit + Quick +Stok) -->
     <dialog x-ref="editProductDialog" closedby="any" aria-labelledby="edit-prod-title" class="wise-sheet">
       <div class="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5">
         <div class="min-w-0">
           <h1 id="edit-prod-title" class="truncate text-base font-bold">Edit Barang</h1>
           <p class="truncate font-mono text-xs text-[var(--text-muted)]" x-text="editProductForm.sku"></p>
         </div>
-        <button type="button" @click="closeDialog('editProductDialog')" class="min-h-[36px] shrink-0 px-2 text-sm text-[var(--text-muted)]">Tutup</button>
+        <div class="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            @click="closeDialog('editProductDialog'); openStockInDialog(products.find(x => x.id === editProductForm.id))"
+            class="min-h-[34px] rounded-full bg-[var(--wise-mint)] px-3 text-xs font-bold text-[#163300] dark:text-[#9FE870]">
+            + Stok Masuk
+          </button>
+          <button type="button" @click="closeDialog('editProductDialog')" class="min-h-[36px] px-2 text-sm text-[var(--text-muted)]">Tutup</button>
+        </div>
       </div>
       <form @submit.prevent="submitEditProduct()" class="space-y-3.5 overflow-y-auto p-5">
+        <div class="flex items-center justify-between rounded-2xl bg-[var(--canvas-subtle)] px-4 py-2.5 text-xs">
+          <span class="text-[var(--text-muted)]">Sisa Stok Saat Ini</span>
+          <strong class="text-sm font-extrabold tabular-nums text-[var(--text-primary)]" x-text="editProductForm.stock + ' ' + editProductForm.base_unit"></strong>
+        </div>
+
         <div>
           <label for="ep-name" class="block text-xs font-medium text-[var(--text-muted)]">Nama Barang *</label>
           <input id="ep-name" x-model="editProductForm.name" type="text" required class="mt-1 min-h-[42px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3.5 text-sm font-semibold">
@@ -1773,27 +1842,51 @@
           </div>
         </div>
 
-        <p class="text-xs text-[var(--text-muted)]">Aturan grosir bersifat <strong>opsional</strong> (kosongkan jika tanpa grosir).</p>
-        <div class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
-          <template x-for="(u, idx) in editProductForm.units" :key="u.unit">
-            <div class="space-y-2.5 py-3">
-              <div class="text-xs font-bold tracking-wide text-[var(--text-primary)] uppercase" x-text="'Satuan: ' + u.unit + ' (isi ' + u.conversion + ')'"></div>
-              <div>
-                <label :for="'ep-ret-' + idx" class="block text-xs font-medium text-[var(--text-muted)]">Harga Normal (Rp) *</label>
-                <input :id="'ep-ret-' + idx" x-model="u.retail_price" type="text" inputmode="numeric" class="mt-1 min-h-[40px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3.5 text-sm font-bold tabular-nums">
-              </div>
-              <div class="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label :for="'ep-min-' + idx" class="block text-xs font-medium text-[var(--text-muted)]">Min. Beli Grosir</label>
-                  <input :id="'ep-min-' + idx" x-model="u.wholesale_min_qty" type="text" inputmode="decimal" placeholder="Kosong = tanpa grosir" class="mt-1 min-h-[40px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3 text-xs tabular-nums">
+        <div class="space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-[var(--text-primary)]">Satuan &amp; Harga Jual</span>
+            <span class="text-[11px] text-[var(--text-muted)]">Bisa edit satuan, isi &amp; tambah lagi</span>
+          </div>
+          <div class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
+            <template x-for="(u, idx) in editProductForm.units" :key="idx">
+              <div class="space-y-2.5 py-3">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-bold text-[#163300] dark:text-[#9FE870]" x-text="'Satuan ke-' + (idx + 1) + (Number(u.conversion) === 1 ? ' (Satuan Dasar Stok)' : '')"></span>
+                  <template x-if="editProductForm.units.length > 1">
+                    <button type="button" @click="removeUnitRowFrom(editProductForm, idx)" class="text-xs font-semibold text-[var(--status-unpaid)]">Hapus</button>
+                  </template>
                 </div>
-                <div>
-                  <label :for="'ep-ws-' + idx" class="block text-xs font-medium text-[var(--text-muted)]">Harga Grosir</label>
-                  <input :id="'ep-ws-' + idx" x-model="u.wholesale_price" type="text" inputmode="numeric" placeholder="Kosong = tanpa grosir" class="mt-1 min-h-[40px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3 text-xs tabular-nums">
+                <div class="grid grid-cols-3 gap-2">
+                  <div>
+                    <label :for="'ep-u-name-' + idx" class="block text-[11px] text-[var(--text-muted)]">Nama Satuan *</label>
+                    <input :id="'ep-u-name-' + idx" list="satuan-toko-list" x-model="u.unit" type="text" class="mt-1 min-h-[40px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs font-bold uppercase">
+                  </div>
+                  <div>
+                    <label :for="'ep-u-conv-' + idx" class="block text-[11px] text-[var(--text-muted)]">Isi / Konversi *</label>
+                    <input :id="'ep-u-conv-' + idx" x-model="u.conversion" type="text" inputmode="decimal" class="mt-1 min-h-[40px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs tabular-nums">
+                  </div>
+                  <div>
+                    <label :for="'ep-ret-' + idx" class="block text-[11px] text-[var(--text-muted)]">Harga Normal *</label>
+                    <input :id="'ep-ret-' + idx" x-model="u.retail_price" type="text" inputmode="numeric" class="mt-1 min-h-[40px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs font-bold tabular-nums">
+                  </div>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                  <div>
+                    <label :for="'ep-min-' + idx" class="block text-[11px] text-[var(--text-muted)]">Min. Beli Grosir</label>
+                    <input :id="'ep-min-' + idx" x-model="u.wholesale_min_qty" type="text" inputmode="decimal" placeholder="Kosong = tanpa grosir" class="mt-1 min-h-[38px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs tabular-nums">
+                  </div>
+                  <div>
+                    <label :for="'ep-ws-' + idx" class="block text-[11px] text-[var(--text-muted)]">Harga Grosir</label>
+                    <input :id="'ep-ws-' + idx" x-model="u.wholesale_price" type="text" inputmode="numeric" placeholder="Kosong = tanpa grosir" class="mt-1 min-h-[38px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs tabular-nums">
+                  </div>
                 </div>
               </div>
-            </div>
-          </template>
+            </template>
+          </div>
+
+          <button type="button" @click="addUnitRowTo(editProductForm)" class="min-h-[40px] w-full rounded-full bg-[var(--wise-mint)] text-xs font-bold text-[#163300] dark:text-[#9FE870] active:scale-[0.98]">
+            + Tambah Satuan Lain (ke-2, ke-3, dst.)
+          </button>
         </div>
 
         <div class="flex items-center justify-between py-1 text-xs">

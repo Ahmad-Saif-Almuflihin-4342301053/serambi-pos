@@ -23,6 +23,8 @@ import {
   filterOrdersByPeriod,
   buildProductSalesReport,
   buildSalesCsv,
+  parseAndValidateUnits,
+  STORE_UNITS,
 } from '../../web/static/js/app.js';
 
 test('quickTypeParser handles leading qty + unit + query', () => {
@@ -234,4 +236,30 @@ test('30-day dummy dataset aggregates consistently across today, 7d, and 30d + C
   assert.ok(csv.startsWith('\uFEFFPeriode,Kode SKU,Nama Barang'));
   assert.ok(csv.includes('Tepung Terigu Segitiga 1kg'));
   assert.ok(csv.includes('segitiga, sgt, terigu'));
+});
+
+test('parseAndValidateUnits supports editing unit names, 3+ units, and rejects duplicates', () => {
+  assert.ok(STORE_UNITS.includes('TUMPUK'));
+  assert.ok(STORE_UNITS.includes('SLOP'));
+
+  const ok = parseAndValidateUnits([
+    { unit: 'pcs', conversion: '1', retail_price: '400', wholesale_min_qty: '', wholesale_price: '' },
+    { unit: 'tumpuk', conversion: '25', retail_price: '9000', wholesale_min_qty: '', wholesale_price: '' },
+    { unit: 'dus', conversion: '500', retail_price: '165000', wholesale_min_qty: '3', wholesale_price: '160000' },
+  ]);
+  assert.equal(ok.error, '');
+  assert.equal(ok.baseUnit, 'PCS');
+  assert.equal(ok.units.length, 3);
+  assert.equal(ok.units[1].unit, 'TUMPUK');
+  assert.equal(ok.units[2].wholesale_price, 160000);
+
+  const dup = parseAndValidateUnits([
+    { unit: 'pak', conversion: '1', retail_price: '5000' },
+    { unit: 'PAK', conversion: '5', retail_price: '24000' },
+  ]);
+  assert.match(dup.error, /ganda/i);
+
+  const tumpukQuick = parseQuickType('2 tumpuk mika');
+  assert.equal(tumpukQuick.qty, 2);
+  assert.equal(tumpukQuick.unitHint, 'TUMPUK');
 });

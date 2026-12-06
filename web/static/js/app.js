@@ -17,6 +17,95 @@ import {
 const STORAGE_KEY = 'serambi_proto_state_v4';
 const SCHEME_KEY = 'serambi_color_scheme';
 
+// Full standard units verified from real store backup + KG for loose weight
+export const STORE_UNITS = Object.freeze([
+  'PCS',
+  'PAK',
+  'BUNGKUS',
+  'SLOP',
+  'DUS',
+  'RENTENG',
+  'IKAT',
+  'BAL',
+  'ROLL',
+  'TUMPUK',
+  'LUSIN',
+  'SAK',
+  'KG',
+]);
+
+export function parseAndValidateUnits(unitRows) {
+  if (!Array.isArray(unitRows) || unitRows.length === 0) {
+    return { error: 'Minimal harus ada 1 satuan jual.', units: [], baseUnit: 'PCS' };
+  }
+
+  const seen = new Set();
+  const units = [];
+
+  for (let i = 0; i < unitRows.length; i += 1) {
+    const row = unitRows[i];
+    const unitName = String(row.unit || '')
+      .trim()
+      .toUpperCase();
+    if (!unitName) {
+      return { error: `Nama satuan ke-${i + 1} wajib diisi (mis. PAK, DUS, SLOP).`, units: [], baseUnit: 'PCS' };
+    }
+    if (seen.has(unitName)) {
+      return { error: `Satuan "${unitName}" ganda. Gunakan nama satuan yang berbeda.`, units: [], baseUnit: 'PCS' };
+    }
+    seen.add(unitName);
+
+    const conversion = roundQty(String(row.conversion ?? '1').replace(',', '.'));
+    if (!Number.isFinite(conversion) || conversion <= 0) {
+      return { error: `Isi / konversi untuk satuan ${unitName} harus lebih dari 0.`, units: [], baseUnit: 'PCS' };
+    }
+
+    const retail = parseRupiahInput(row.retail_price);
+    if (retail <= 0) {
+      return { error: `Harga normal satuan ${unitName} wajib diisi > Rp 0.`, units: [], baseUnit: 'PCS' };
+    }
+
+    const wsMinRaw = String(row.wholesale_min_qty ?? '').trim();
+    const wsPriceRaw = String(row.wholesale_price ?? '').trim();
+    let wsMin = null;
+    let wsPrice = null;
+
+    if (wsMinRaw !== '' || wsPriceRaw !== '') {
+      wsPrice = parseRupiahInput(wsPriceRaw);
+      wsMin = wsMinRaw === '' ? null : roundQty(wsMinRaw.replace(',', '.'));
+      if (wsPrice <= 0 || wsPrice >= retail) {
+        return {
+          error: `Harga grosir ${unitName} harus lebih murah dari harga normal (Rp ${retail.toLocaleString('id-ID')}).`,
+          units: [],
+          baseUnit: 'PCS',
+        };
+      }
+      if (wsMin !== null && (!Number.isFinite(wsMin) || wsMin < 2)) {
+        return {
+          error: `Minimal beli grosir ${unitName} minimal 2 (atau kosongkan jika khusus langganan).`,
+          units: [],
+          baseUnit: 'PCS',
+        };
+      }
+    }
+
+    units.push({
+      unit: unitName,
+      conversion,
+      barcode: row.barcode || null,
+      retail_price: retail,
+      wholesale_min_qty: wsMin,
+      wholesale_price: wsPrice,
+    });
+  }
+
+  const baseUnitRow =
+    units.find((u) => u.conversion === 1) ||
+    [...units].sort((a, b) => a.conversion - b.conversion)[0];
+
+  return { error: '', units, baseUnit: baseUnitRow.unit };
+}
+
 function clone(obj) {
   return JSON.parse(JSON.stringify(obj));
 }
@@ -326,6 +415,7 @@ function attachDialogFallbacks() {
 export function createPosApp() {
   return {
     store: DUMMY_STORE,
+    storeUnits: STORE_UNITS,
     role: 'STAFF',
     activeTab: 'beranda', // 'beranda' | 'transaksi' | 'laci' | 'barang' | 'laporan'
     orderFilter: 'PENDING',
@@ -370,6 +460,7 @@ export function createPosApp() {
     // Detail modals
     activeOrderDetail: null,
     activeShiftDetail: null,
+    activeProductDetail: null,
 
     // Void modal
     voidTargetOrder: null,
@@ -382,31 +473,27 @@ export function createPosApp() {
     installmentMethod: 'CASH',
     installmentError: '',
 
-    // Owner: Add New Product modal
+    // Owner: Add New Product modal (dynamic multi-unit)
     addProductForm: {
       name: '',
       alias: '',
       rack: 'RAK A1',
-      unit_name: 'PAK',
-      retail_price: '',
       cost_price: '',
       stock: '10',
       min_stock: '5',
-      wholesale_min_qty: '',
-      wholesale_price: '',
-      unit2_name: '',
-      unit2_conversion: '',
-      unit2_price: '',
+      units: [],
       error: '',
     },
 
-    // Owner: Complete Edit Product modal (replaces Atur Harga)
+    // Owner: Complete Edit Product modal (dynamic multi-unit)
     editProductForm: {
       id: null,
       sku: '',
       name: '',
       alias: '',
       rack: '',
+      stock: 0,
+      base_unit: 'PAK',
       cost_price: '',
       min_stock: '',
       is_active: true,
@@ -1626,6 +1713,34 @@ export function createPosApp() {
       window.print();
     },
 
+    // --- Product Row Popup & Shared Dynamic Multi-Unit Helpers ---
+    openProductPopup(product) {
+      if (!product) return;
+      if (this.role === 'OWNER') {
+        this.openEditProductDialog(product);
+      } else {
+        this.activeProductDetail = product;
+        this.openDialog('productDetailDialog');
+      }
+    },
+
+    addUnitRowTo(form) {
+      if (!form || !Array.isArray(form.units)) return;
+      form.units.push({
+        unit: '',
+        conversion: '',
+        barcode: null,
+        retail_price: '',
+        wholesale_min_qty: '',
+        wholesale_price: '',
+      });
+    },
+
+    removeUnitRowFrom(form, idx) {
+      if (!form || !Array.isArray(form.units) || form.units.length <= 1) return;
+      form.units.splice(idx, 1);
+    },
+
     // --- Owner: Add New Product ---
     openAddProductDialog() {
       if (this.role !== 'OWNER') return;
@@ -1633,16 +1748,19 @@ export function createPosApp() {
         name: '',
         alias: '',
         rack: 'RAK A1',
-        unit_name: 'PAK',
-        retail_price: '',
         cost_price: '',
         stock: '10',
         min_stock: '5',
-        wholesale_min_qty: '',
-        wholesale_price: '',
-        unit2_name: '',
-        unit2_conversion: '',
-        unit2_price: '',
+        units: [
+          {
+            unit: 'PAK',
+            conversion: '1',
+            barcode: null,
+            retail_price: '',
+            wholesale_min_qty: '',
+            wholesale_price: '',
+          },
+        ],
         error: '',
       };
       this.openDialog('addProductDialog');
@@ -1654,61 +1772,19 @@ export function createPosApp() {
       f.error = '';
 
       const name = f.name.trim();
-      const unitName = (f.unit_name || 'PCS').trim().toUpperCase();
-      const retail = parseRupiahInput(f.retail_price);
       const cost = parseRupiahInput(f.cost_price);
       const stock = Math.max(0, roundQty(String(f.stock || '0').replace(',', '.')));
       const minStock = Math.max(0, roundQty(String(f.min_stock || '0').replace(',', '.')));
 
-      if (!name || retail <= 0) {
-        f.error = 'Nama barang dan Harga Normal (> Rp 0) wajib diisi.';
+      if (!name) {
+        f.error = 'Nama barang wajib diisi.';
         return;
       }
 
-      let wsMin = null;
-      let wsPrice = null;
-      if (String(f.wholesale_min_qty || '').trim() !== '' || String(f.wholesale_price || '').trim() !== '') {
-        wsPrice = parseRupiahInput(f.wholesale_price);
-        wsMin = String(f.wholesale_min_qty || '').trim() === ''
-          ? null
-          : roundQty(String(f.wholesale_min_qty).replace(',', '.'));
-        if (wsPrice <= 0 || wsPrice >= retail) {
-          f.error = 'Harga grosir harus lebih murah dari harga normal.';
-          return;
-        }
-        if (wsMin !== null && (!Number.isFinite(wsMin) || wsMin < 2)) {
-          f.error = 'Minimal beli grosir minimal 2.';
-          return;
-        }
-      }
-
-      const units = [
-        {
-          unit: unitName,
-          conversion: 1,
-          barcode: null,
-          retail_price: retail,
-          wholesale_min_qty: wsMin,
-          wholesale_price: wsPrice,
-        },
-      ];
-
-      if (f.unit2_name.trim() !== '' || String(f.unit2_price || '').trim() !== '') {
-        const u2Name = f.unit2_name.trim().toUpperCase();
-        const u2Conv = roundQty(String(f.unit2_conversion || '0').replace(',', '.'));
-        const u2Price = parseRupiahInput(f.unit2_price);
-        if (!u2Name || u2Conv <= 1 || u2Price <= 0) {
-          f.error = 'Untuk satuan kedua, isi nama satuan (mis. DUS), isi (> 1), dan harga jualnya.';
-          return;
-        }
-        units.push({
-          unit: u2Name,
-          conversion: u2Conv,
-          barcode: null,
-          retail_price: u2Price,
-          wholesale_min_qty: null,
-          wholesale_price: null,
-        });
+      const parsedUnits = parseAndValidateUnits(f.units);
+      if (parsedUnits.error) {
+        f.error = parsedUnits.error;
+        return;
       }
 
       const nextId = Math.max(0, ...this.products.map((p) => p.id)) + 1;
@@ -1724,14 +1800,14 @@ export function createPosApp() {
         alias: f.alias.trim(),
         name,
         rack: (f.rack || 'RAK A1').trim().toUpperCase(),
-        base_unit: unitName,
+        base_unit: parsedUnits.baseUnit,
         stock,
         min_stock: minStock,
         cost_price: cost,
         track_expiry: false,
         is_active: true,
         batches: [],
-        units,
+        units: parsedUnits.units,
       };
 
       this.products = [newProd, ...this.products];
@@ -1739,7 +1815,7 @@ export function createPosApp() {
       this.pushToast(`Barang "${newProd.name}" berhasil ditambahkan.`);
     },
 
-    // --- Owner: Complete Edit Product (replaces Atur Harga) ---
+    // --- Owner: Complete Edit Product (Editable units, conversions, add/remove unit) ---
     openEditProductDialog(product) {
       if (this.role !== 'OWNER' || !product) return;
       this.editProductForm = {
@@ -1748,12 +1824,14 @@ export function createPosApp() {
         name: product.name,
         alias: product.alias || '',
         rack: product.rack || 'RAK A1',
+        stock: product.stock,
+        base_unit: product.base_unit,
         cost_price: String(product.cost_price ?? 0),
         min_stock: String(product.min_stock ?? 0),
         is_active: product.is_active !== false,
         units: product.units.map((u) => ({
           unit: u.unit,
-          conversion: u.conversion,
+          conversion: String(u.conversion ?? 1),
           barcode: u.barcode || null,
           retail_price: String(u.retail_price ?? ''),
           wholesale_min_qty: u.wholesale_min_qty ? String(u.wholesale_min_qty) : '',
@@ -1780,39 +1858,10 @@ export function createPosApp() {
         return;
       }
 
-      const updatedUnits = [];
-      for (const row of f.units) {
-        const retail = parseRupiahInput(row.retail_price);
-        if (retail <= 0) {
-          f.error = `Harga normal satuan ${row.unit} wajib diisi > 0.`;
-          return;
-        }
-        const wsMinRaw = String(row.wholesale_min_qty || '').trim();
-        const wsPriceRaw = String(row.wholesale_price || '').trim();
-        let wsMin = null;
-        let wsPrice = null;
-
-        if (wsMinRaw !== '' || wsPriceRaw !== '') {
-          wsPrice = parseRupiahInput(wsPriceRaw);
-          wsMin = wsMinRaw === '' ? null : roundQty(wsMinRaw.replace(',', '.'));
-          if (wsPrice <= 0 || wsPrice >= retail) {
-            f.error = `Harga grosir ${row.unit} harus lebih murah dari harga normal (${this.formatRp(retail)}).`;
-            return;
-          }
-          if (wsMin !== null && (!Number.isFinite(wsMin) || wsMin < 2)) {
-            f.error = `Minimal beli grosir ${row.unit} minimal 2 (atau kosongkan jika khusus langganan).`;
-            return;
-          }
-        }
-
-        updatedUnits.push({
-          unit: row.unit,
-          conversion: row.conversion,
-          barcode: row.barcode,
-          retail_price: retail,
-          wholesale_min_qty: wsMin,
-          wholesale_price: wsPrice,
-        });
+      const parsedUnits = parseAndValidateUnits(f.units);
+      if (parsedUnits.error) {
+        f.error = parsedUnits.error;
+        return;
       }
 
       prod.name = name;
@@ -1821,7 +1870,8 @@ export function createPosApp() {
       prod.cost_price = cost;
       prod.min_stock = minStock;
       prod.is_active = f.is_active;
-      prod.units = updatedUnits;
+      prod.base_unit = parsedUnits.baseUnit;
+      prod.units = parsedUnits.units;
 
       this.products = [...this.products];
       this.repriceCart();
