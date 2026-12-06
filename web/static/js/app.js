@@ -3471,9 +3471,7 @@ export function createPosApp() {
       const pricing = this.unitPricingMeta(unitObj, item.qty);
       item.unit = unitObj.unit;
       item.conversion = unitObj.conversion;
-      item.unit_price = pricing.price;
-      item.price_reason = pricing.reason;
-      item.unit_hpp = Math.round((prod?.cost_price || 0) * unitObj.conversion);
+      this.recomputeCartItemPrice(item);
       this.cart = [...this.cart];
     },
 
@@ -3495,7 +3493,20 @@ export function createPosApp() {
       const item = this.cart[index];
       if (!item) return;
       item.selected_batch_code = batchCode;
+      this.recomputeCartItemPrice(item);
       this.cart = [...this.cart];
+    },
+
+    recomputeCartItemPrice(item) {
+      const prod = this.products.find((p) => p.id === item.product_id);
+      const unitObj = prod?.units?.find((u) => u.unit === item.unit);
+      if (!prod || !unitObj) return;
+      const pricing = this.unitPricingMeta(unitObj, item.qty);
+      const batch = (prod.batches || []).find((b) => b.code === item.selected_batch_code);
+      const baseDelta = batch ? Number(batch.unit_cost || 0) - Number(prod.cost_price || 0) : 0;
+      item.unit_price = Math.max(0, Math.round(pricing.price + baseDelta * item.conversion));
+      item.price_reason = pricing.reason;
+      item.unit_hpp = Math.round((batch ? Number(batch.unit_cost || 0) : Number(prod.cost_price || 0)) * item.conversion);
     },
 
     stepCartQty(index, delta) {
