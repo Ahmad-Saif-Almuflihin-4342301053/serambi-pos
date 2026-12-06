@@ -764,8 +764,20 @@ test('Stock-in DUS-to-PCS conversion & latest HPP/price override work for all pr
   assert.equal(prod.stock, 200);
   assert.equal(prod.cost_price, 400);
   assert.equal(prod.units.find((u) => u.unit === 'PCS').retail_price, 500);
+  assert.equal(prod.units.find((u) => u.unit === 'SLOP').retail_price, 25000);
+  assert.equal(prod.units.find((u) => u.unit === 'DUS').retail_price, 500000);
 
-  // Cart always uses latest retail price & latest HPP
+  // parseAndValidateUnits auto-computes empty retail_price for conversion > 1 from base unit
+  const autoUnits = parseAndValidateUnits([
+    { unit: 'PCS', conversion: '1', retail_price: '500', wholesale_min_qty: '', wholesale_price: '' },
+    { unit: 'SLOP', conversion: '50', retail_price: '', wholesale_min_qty: '', wholesale_price: '' },
+    { unit: 'DUS', conversion: '1000', retail_price: '', wholesale_min_qty: '', wholesale_price: '' },
+  ]);
+  assert.equal(autoUnits.error, '');
+  assert.equal(autoUnits.units.find((u) => u.unit === 'SLOP').retail_price, 25000);
+  assert.equal(autoUnits.units.find((u) => u.unit === 'DUS').retail_price, 500000);
+
+  // Cart always uses latest retail price & latest HPP, and Owner can override SPPG custom price per transaction
   const item = {
     product_id: prod.id,
     unit: 'PCS',
@@ -775,7 +787,20 @@ test('Stock-in DUS-to-PCS conversion & latest HPP/price override work for all pr
     unit_hpp: 260,
     price_reason: 'Normal',
   };
+  app.cart = [item];
   app.recomputeCartItemPrice(item);
   assert.equal(item.unit_price, 500);
   assert.equal(item.unit_hpp, 400);
+
+  // Owner overrides price for SPPG without mutating master catalog
+  app.startEditCartPrice(0);
+  app.cartPriceInput = '650';
+  app.applyCartCustomPrice(0);
+  assert.equal(app.cart[0].unit_price, 650);
+  assert.equal(app.cart[0].price_reason, 'Harga Khusus');
+  assert.equal(prod.units.find((u) => u.unit === 'PCS').retail_price, 500);
+
+  // Reset returns to normal catalog price
+  app.resetCartCustomPrice(0);
+  assert.equal(app.cart[0].unit_price, 500);
 });
