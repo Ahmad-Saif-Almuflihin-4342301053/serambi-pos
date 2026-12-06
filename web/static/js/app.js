@@ -855,6 +855,17 @@ export function createPosApp() {
 
     // Transient UI & modal states
     isSubmitting: false,
+    directThermalPrint: true,
+    isPrintingThermal: false,
+    thermalPrinterStatus: {
+      checked: false,
+      bridgeOnline: false,
+      ready: false,
+      code: '',
+      device: '/dev/rfcomm0',
+      message: '',
+      hint: '',
+    },
     toasts: [],
     liveMessage: '',
 
@@ -997,6 +1008,7 @@ export function createPosApp() {
       this.$watch('stockWriteOffs', () => this.saveState());
       this.$watch('priceAlerts', () => this.saveState());
       this.$watch('catalogViewMode', () => this.saveState());
+      this.$watch('directThermalPrint', () => this.saveState());
     },
 
     loadState() {
@@ -1007,6 +1019,7 @@ export function createPosApp() {
           this.role = s.role === 'OWNER' ? 'OWNER' : 'STAFF';
           this.activeTab = s.activeTab || 'beranda';
           this.catalogViewMode = s.catalogViewMode === 'grid' ? 'grid' : 'list';
+          this.directThermalPrint = s.directThermalPrint !== false;
           this.selectedCustomerId = s.selectedCustomerId || 1;
           this.queueLabel = s.queueLabel || '';
           this.cart = Array.isArray(s.cart) ? s.cart : [];
@@ -1043,6 +1056,7 @@ export function createPosApp() {
             role: this.role,
             activeTab: this.activeTab,
             catalogViewMode: this.catalogViewMode,
+            directThermalPrint: this.directThermalPrint,
             selectedCustomerId: this.selectedCustomerId,
             queueLabel: this.queueLabel,
             cart: this.cart,
@@ -1222,6 +1236,9 @@ export function createPosApp() {
         const dlg = this.$refs[refName];
         if (dlg && !dlg.open) dlg.showModal();
       });
+      if (refName === 'profileDialog' || refName === 'receiptDialog') {
+        this.checkThermalPrinterStatus();
+      }
     },
 
     closeDialog(refName) {
@@ -2436,8 +2453,136 @@ export function createPosApp() {
       return phone ? `https://wa.me/${phone}?text=${text}` : `https://wa.me/?text=${text}`;
     },
 
-    printThermal() {
-      window.print();
+    toggleDirectThermalPrint() {
+      this.directThermalPrint = !this.directThermalPrint;
+      this.pushToast(
+        this.directThermalPrint
+          ? 'Cetak langsung Bluetooth ESC/POS aktif.'
+          : 'Cetak dialihkan ke dialog print browser.'
+      );
+    },
+
+    async checkThermalPrinterStatus() {
+      if (typeof window === 'undefined' || window.location.protocol === 'file:') {
+        this.thermalPrinterStatus = {
+          checked: true,
+          bridgeOnline: false,
+          ready: false,
+          code: 'FILE_PROTOCOL',
+          device: '/dev/rfcomm0',
+          message: 'Mode file lokal (cetak lewat dialog browser).',
+          hint: '',
+        };
+        return;
+      }
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 2500);
+      try {
+        const res = await fetch('/api/print/status', { signal: ctrl.signal, cache: 'no-store' });
+        if (!res.ok) {
+          this.thermalPrinterStatus = {
+            checked: true,
+            bridgeOnline: false,
+            ready: false,
+            code: 'NO_BRIDGE',
+            device: '/dev/rfcomm0',
+            message: 'Server statis biasa (fallback dialog print browser).',
+            hint: 'Jalankan: python3 scripts/serve_pos.py',
+          };
+          return;
+        }
+        const data = await res.json();
+        this.thermalPrinterStatus = {
+          checked: true,
+          bridgeOnline: true,
+          ready: Boolean(data.ready),
+          code: data.code || '',
+          device: data.device || '/dev/rfcomm0',
+          message: data.message || '',
+          hint: data.hint || '',
+        };
+      } catch {
+        this.thermalPrinterStatus = {
+          checked: true,
+          bridgeOnline: false,
+          ready: false,
+          code: 'OFFLINE',
+          device: '/dev/rfcomm0',
+          message: 'Bridge printer lokal tidak aktif (pakai dialog print browser).',
+          hint: 'Jalankan: python3 scripts/serve_pos.py',
+        };
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+
+    async sendThermalPrintPayload(payload, { allowBrowserFallback = true } = {}) {
+      if (this.isPrintingThermal) return false;
+      this.isPrintingThermal = true;
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 8000);
+
+      try {
+        const res = await fetch('/api/print/thermal', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: ctrl.signal,
+        });
+
+        if (res.status === 404 || res.status === 405 || res.status === 501) {
+          if (allowBrowserFallback) {
+            window.print();
+            return true;
+          }
+          this.pushToast('Bridge printer belum berjalan. Jalankan: python3 scripts/serve_pos.py');
+          return false;
+        }
+
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) {
+          this.pushToast(data.message || 'Struk tercetak di printer 58mm.');
+          return true;
+        }
+
+        await this.checkThermalPrinterStatus();
+        const detail = data.hint ? `${data.message} (${data.hint})` : data.message || 'Gagal mencetak ke printer 58mm.';
+        this.pushToast(detail);
+        return false;
+      } catch (err) {
+        if (err?.name === 'AbortError') {
+          this.pushToast('Printer 58mm tidak merespons (timeout 8 detik). Cek daya & koneksi Bluetooth.');
+          return false;
+        }
+        if (allowBrowserFallback) {
+          window.print();
+          return true;
+        }
+        this.pushToast('Bridge printer lokal tidak terjangkau.');
+        return false;
+      } finally {
+        clearTimeout(timer);
+        this.isPrintingThermal = false;
+      }
+    },
+
+    async printThermal() {
+      if (!this.directThermalPrint || !this.activeReceiptOrder) {
+        window.print();
+        return;
+      }
+      await this.sendThermalPrintPayload(
+        { store: this.store, order: this.activeReceiptOrder },
+        { allowBrowserFallback: true }
+      );
+    },
+
+    async testPrintThermal() {
+      await this.sendThermalPrintPayload(
+        { test: true, store_name: this.store.name },
+        { allowBrowserFallback: false }
+      );
+      await this.checkThermalPrinterStatus();
     },
 
     // --- Product Row Popup & Shared Dynamic Multi-Unit Helpers ---
