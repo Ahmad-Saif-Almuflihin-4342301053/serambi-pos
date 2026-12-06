@@ -18,6 +18,164 @@ import {
 
 const STORAGE_KEY = 'serambi_proto_state_v6';
 const SCHEME_KEY = 'serambi_color_scheme';
+const TOUR_STORAGE_KEY = 'serambi_tour_done_v1';
+
+export function isInteractiveTutorialEnabled(searchStr) {
+  const q =
+    typeof searchStr === 'string'
+      ? searchStr
+      : typeof window !== 'undefined'
+        ? window.location.search
+        : '';
+  return !/(?:^|[?&])tutorial=(?:0|false|off)(?:&|$)/i.test(q);
+}
+
+export const TUTORIAL_MISSIONS = Object.freeze([
+  {
+    id: 'kasir-cepat',
+    title: 'Kasir Cepat',
+    subtitle: 'Bikin transaksi sampai halaman bayar',
+    requiresOwner: false,
+    steps: [
+      {
+        selector: '[data-tour="new-tx"]',
+        title: 'Mulai Transaksi Baru',
+        body: 'Ketuk tombol hijau ini untuk membuka layar kasir.',
+      },
+      {
+        selector: '[data-tour="quick-add-first"]',
+        title: 'Pilih Barang Pertama',
+        body: 'Ketuk barang pertama untuk langsung masuk keranjang.',
+      },
+      {
+        selector: '[data-tour="go-pay"]',
+        title: 'Masuk Halaman Bayar',
+        body: 'Ketuk Lanjut Bayar untuk melihat opsi Tunai, QRIS, & Piutang.',
+      },
+    ],
+  },
+  {
+    id: 'cek-barang',
+    title: 'Cari & Foto Barang',
+    subtitle: 'Ubah ke Grid Foto & perbesar gambar',
+    requiresOwner: false,
+    steps: [
+      {
+        selector: '[data-tour="nav-barang"]',
+        title: 'Buka Menu Barang',
+        body: 'Ketuk Barang untuk melihat katalog stok & rak.',
+      },
+      {
+        selector: '[data-tour="toggle-grid"]',
+        title: 'Pindah ke Mode Grid Foto',
+        body: 'Ketuk Grid untuk melihat katalog bergambar cepat.',
+      },
+      {
+        selector: '[data-tour="first-product-photo"]',
+        title: 'Perbesar Foto Barang',
+        body: 'Ketuk foto untuk buka panel detail — di HP bisa digeser penuh ke atas!',
+      },
+    ],
+  },
+  {
+    id: 'laci-kas',
+    title: 'Pantau Laci Kas',
+    subtitle: 'Buka laci & catat pengeluaran kas',
+    requiresOwner: false,
+    steps: [
+      {
+        selector: '[data-tour="nav-laci"]',
+        title: 'Buka Laci Kas',
+        body: 'Ketuk Laci Kas untuk memantau uang tunai shift hari ini.',
+      },
+      {
+        selector: '[data-tour="btn-cashout"]',
+        title: 'Buka Form Kas Keluar',
+        body: 'Ketuk − Kas Keluar tiap ambil uang laci untuk operasional.',
+      },
+      {
+        selector: '[data-tour="close-cashout"]',
+        title: 'Tutup Panel',
+        body: 'Di HP panel ini juga bisa ditarik penuh atau digeser tutup. Ketuk Tutup.',
+      },
+    ],
+  },
+  {
+    id: 'laporan-owner',
+    title: 'Baca Laporan Owner',
+    subtitle: 'Bedah omzet, laba bersih & produk',
+    requiresOwner: true,
+    steps: [
+      {
+        selector: '[data-tour="nav-laporan"]',
+        title: 'Buka Laporan Owner',
+        body: 'Ketuk Laporan untuk melihat analitik keuangan & stok.',
+      },
+      {
+        selector: '[data-tour="chart-bar-first"]',
+        title: 'Ketuk Batang Grafik',
+        body: 'Ketuk batang pertama untuk melihat omzet minggu tersebut.',
+      },
+      {
+        selector: '[data-tour="profit-accordion"]',
+        title: 'Buka Rincian Laba Bersih',
+        body: 'Ketuk baris ini untuk melihat potongan HPP & biaya operasional.',
+      },
+      {
+        selector: '[data-tour="subtab-produk"]',
+        title: 'Cek Produk & Stok',
+        body: 'Ketuk Produk & Stok untuk melihat Top 5 Terlaris & peringatan rak.',
+      },
+    ],
+  },
+]);
+
+export function computeTourCardPlacement({
+  targetRect,
+  viewportWidth = 360,
+  viewportHeight = 760,
+  cardWidth = 312,
+  cardHeight = 164,
+  pad = 12,
+} = {}) {
+  const vw = Math.max(300, Number(viewportWidth || 360));
+  const vh = Math.max(400, Number(viewportHeight || 760));
+  const cw = Math.min(Number(cardWidth || 312), vw - pad * 2);
+  const ch = Math.max(110, Number(cardHeight || 164));
+  const pointerGap = 44;
+
+  const r = targetRect || { left: vw / 2 - 40, top: vh / 2 - 20, right: vw / 2 + 40, bottom: vh / 2 + 20, width: 80, height: 40 };
+  const centerX = r.left + r.width / 2;
+  const spaceBelow = vh - r.bottom;
+  const spaceAbove = r.top;
+  const placeBelow = spaceBelow >= ch + pointerGap + pad || spaceBelow >= spaceAbove;
+
+  const rawLeft = centerX - cw / 2;
+  const left = Math.round(Math.max(pad, Math.min(rawLeft, vw - cw - pad)));
+
+  let top;
+  let pointerTop;
+  let pointerDir;
+  if (placeBelow) {
+    pointerDir = 'up';
+    pointerTop = Math.round(Math.min(vh - ch - 46, r.bottom + 10));
+    top = Math.round(Math.min(vh - ch - pad, Math.max(r.bottom + pointerGap, pointerTop + 36)));
+  } else {
+    pointerDir = 'down';
+    pointerTop = Math.round(Math.max(ch + pad + 6, r.top - 44));
+    top = Math.round(Math.max(pad, Math.min(r.top - ch - pointerGap, pointerTop - ch - 8)));
+  }
+
+  const pointerLeft = Math.round(Math.max(pad + 6, Math.min(centerX - 17, vw - pad - 40)));
+  return {
+    top,
+    left,
+    placement: placeBelow ? 'below' : 'above',
+    pointerTop,
+    pointerLeft,
+    pointerDir,
+  };
+}
 
 // Full standard units verified from real store backup + KG for loose weight
 export const STORE_UNITS = Object.freeze([
@@ -1023,6 +1181,452 @@ function attachSwipeableBottomSheets(announce) {
   }
 }
 
+function findVisibleTourTarget(selector) {
+  if (typeof document === 'undefined' || !selector) return null;
+  const nodes = document.querySelectorAll(selector);
+  for (const el of nodes) {
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) return el;
+  }
+  return null;
+}
+
+function attachMobileDrawer(app) {
+  const drawer = document.getElementById('mobileDrawer');
+  if (!drawer || drawer.dataset.drawerBound) return;
+  drawer.dataset.drawerBound = '1';
+
+  const scroller = drawer.querySelector('.wise-drawer-scroller');
+  const sheet = drawer.querySelector('.wise-drawer-sheet');
+  if (!scroller || !sheet) return;
+
+  let openingGuard = false;
+  let guardTimer = null;
+
+  const updateFallbackBackdrop = () => {
+    const sheetW = Math.max(1, sheet.offsetWidth);
+    const ratio = Math.max(0, Math.min(1, 1 - scroller.scrollLeft / sheetW));
+    drawer.style.setProperty('--drawer-backdrop', String(ratio));
+  };
+
+  if (!CSS.supports('animation-timeline: scroll()')) {
+    scroller.addEventListener('scroll', updateFallbackBackdrop, { passive: true });
+  }
+
+  const finalizeClose = () => {
+    if (drawer.open) drawer.close();
+    app.mobileDrawerOpen = false;
+    drawer.style.setProperty('--drawer-backdrop', '0');
+  };
+
+  const visibleThreshold = 1 / Math.max(320, window.innerWidth || 360);
+  const observer = new IntersectionObserver(
+    (entries) => {
+      if (!drawer.open || openingGuard) return;
+      const entry = entries[entries.length - 1];
+      if (!entry) return;
+      if (entry.intersectionRatio < visibleThreshold) {
+        finalizeClose();
+      } else if (entry.intersectionRatio >= 0.98) {
+        app.mobileDrawerOpen = true;
+      }
+    },
+    { root: drawer, threshold: [visibleThreshold, 0.98] }
+  );
+  observer.observe(sheet);
+
+  drawer.addEventListener('click', (e) => {
+    if (!sheet.contains(e.target)) app.closeMobileDrawer(false);
+  });
+
+  drawer.addEventListener('cancel', (e) => {
+    if (e.cancelable) {
+      e.preventDefault();
+      app.closeMobileDrawer(false);
+    }
+  });
+
+  drawer.addEventListener('close', () => {
+    app.mobileDrawerOpen = false;
+  });
+
+  app._openDrawerEl = async () => {
+    if (drawer.open) return;
+    openingGuard = true;
+    clearTimeout(guardTimer);
+    drawer.showModal();
+    app.mobileDrawerOpen = true;
+
+    if (!CSS.supports('scroll-initial-target', 'nearest')) {
+      scroller.scrollTo({ left: scroller.offsetWidth, behavior: 'instant' });
+      updateFallbackBackdrop();
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    }
+    scroller.scrollTo({ left: 0, behavior: 'auto' });
+    if (!CSS.supports('animation-timeline: scroll()')) {
+      drawer.style.setProperty('--drawer-backdrop', '1');
+    }
+    guardTimer = setTimeout(() => {
+      openingGuard = false;
+    }, 260);
+  };
+
+  app._closeDrawerEl = (instant = false) => {
+    if (!drawer.open) {
+      app.mobileDrawerOpen = false;
+      return;
+    }
+    openingGuard = false;
+    if (instant) {
+      finalizeClose();
+      return;
+    }
+    scroller.scrollTo({ left: scroller.offsetWidth, behavior: 'auto' });
+    // Safety fallback if smooth scroll doesn't trigger intersection quickly
+    setTimeout(() => {
+      if (drawer.open && scroller.scrollLeft >= sheet.offsetWidth - 4) finalizeClose();
+    }, 360);
+  };
+}
+
+function createTourController(app) {
+  let root = null;
+  let masks = null;
+  let ring = null;
+  let pointer = null;
+  let card = null;
+  let mission = null;
+  let stepIndex = 0;
+  let activeTarget = null;
+  let syncTimer = null;
+  let advancing = false;
+  let completedScreen = false;
+
+  const ensureDom = () => {
+    if (root) return;
+    root = document.createElement('div');
+    root.id = 'wise-tour-root';
+    root.setAttribute('popover', 'manual');
+    root.setAttribute('role', 'dialog');
+    root.setAttribute('aria-labelledby', 'wise-tour-title');
+    root.className = 'wise-tour-host';
+
+    const makeMask = () => {
+      const m = document.createElement('div');
+      m.className = 'wise-tour-mask';
+      m.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (ring && !completedScreen) {
+          ring.classList.remove('is-nudged');
+          void ring.offsetWidth;
+          ring.classList.add('is-nudged');
+        }
+      });
+      return m;
+    };
+
+    masks = { top: makeMask(), bottom: makeMask(), left: makeMask(), right: makeMask() };
+    ring = document.createElement('div');
+    ring.className = 'wise-tour-ring';
+    pointer = document.createElement('div');
+    pointer.className = 'wise-tour-pointer';
+    pointer.setAttribute('aria-hidden', 'true');
+    card = document.createElement('div');
+    card.className = 'wise-tour-card';
+
+    root.append(masks.top, masks.bottom, masks.left, masks.right, ring, pointer, card);
+    document.body.appendChild(root);
+  };
+
+  const mountAboveTopDialog = () => {
+    ensureDom();
+    const openDialogs = [...document.querySelectorAll('dialog[open]')].filter(
+      (d) => d.id !== 'mobileDrawer'
+    );
+    const parent = openDialogs.length > 0 ? openDialogs[openDialogs.length - 1] : document.body;
+    if (root.parentElement !== parent) {
+      if (root.matches?.(':popover-open')) {
+        try {
+          root.hidePopover();
+        } catch {}
+      }
+      parent.appendChild(root);
+    }
+    if (typeof root.showPopover === 'function') {
+      if (!root.matches(':popover-open')) {
+        try {
+          root.showPopover();
+        } catch {}
+      }
+    } else {
+      root.style.display = 'block';
+    }
+  };
+
+  const hideRoot = () => {
+    if (!root) return;
+    if (typeof root.hidePopover === 'function') {
+      if (root.matches(':popover-open')) {
+        try {
+          root.hidePopover();
+        } catch {}
+      }
+    } else {
+      root.style.display = 'none';
+    }
+    if (root.parentElement !== document.body) {
+      document.body.appendChild(root);
+    }
+  };
+
+  const positionSpotlight = () => {
+    if (!mission || completedScreen || !activeTarget || !root) return;
+    if (!document.contains(activeTarget)) {
+      activeTarget = findVisibleTourTarget(mission.steps[stepIndex]?.selector);
+      if (!activeTarget) return;
+    }
+    const raw = activeTarget.getBoundingClientRect();
+    if (raw.width === 0 || raw.height === 0) return;
+
+    const vw = window.innerWidth || 360;
+    const vh = window.innerHeight || 760;
+    const pad = 6;
+    const top = Math.max(0, Math.round(raw.top - pad));
+    const left = Math.max(0, Math.round(raw.left - pad));
+    const right = Math.min(vw, Math.round(raw.right + pad));
+    const bottom = Math.min(vh, Math.round(raw.bottom + pad));
+    const width = Math.max(16, right - left);
+    const height = Math.max(16, bottom - top);
+
+    masks.top.style.cssText = `top:0;left:0;width:${vw}px;height:${top}px;`;
+    masks.bottom.style.cssText = `top:${bottom}px;left:0;width:${vw}px;height:${Math.max(0, vh - bottom)}px;`;
+    masks.left.style.cssText = `top:${top}px;left:0;width:${left}px;height:${height}px;`;
+    masks.right.style.cssText = `top:${top}px;left:${right}px;width:${Math.max(0, vw - right)}px;height:${height}px;`;
+
+    ring.style.display = 'block';
+    ring.style.cssText = `display:block;top:${top}px;left:${left}px;width:${width}px;height:${height}px;`;
+
+    const cardRect = card.getBoundingClientRect();
+    const pos = computeTourCardPlacement({
+      targetRect: { top, left, right, bottom, width, height },
+      viewportWidth: vw,
+      viewportHeight: vh,
+      cardWidth: Math.min(312, vw - 24),
+      cardHeight: cardRect.height || 168,
+    });
+
+    pointer.style.display = 'flex';
+    pointer.style.top = `${pos.pointerTop}px`;
+    pointer.style.left = `${pos.pointerLeft}px`;
+    pointer.innerHTML =
+      pos.pointerDir === 'up'
+        ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>'
+        : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>';
+
+    card.style.top = `${pos.top}px`;
+    card.style.left = `${pos.left}px`;
+    card.style.transform = '';
+  };
+
+  const renderStepCard = () => {
+    const step = mission.steps[stepIndex];
+    const dots = mission.steps
+      .map(
+        (_, i) =>
+          `<span style="display:inline-block;width:${i === stepIndex ? 16 : 6}px;height:6px;border-radius:999px;background:${i <= stepIndex ? '#9FE870' : 'var(--border-strong)'};transition:all 200ms;"></span>`
+      )
+      .join('');
+
+    card.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
+        <span style="display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:700;color:#163300;background:#9FE870;padding:3px 10px;border-radius:999px;">
+          ${mission.title} · ${stepIndex + 1}/${mission.steps.length}
+        </span>
+        <button type="button" data-tour-exit style="font-size:12px;font-weight:600;color:var(--text-muted);background:transparent;border:0;padding:4px 6px;cursor:pointer;">Keluar</button>
+      </div>
+      <h2 id="wise-tour-title" style="font-size:15px;font-weight:800;line-height:1.3;color:var(--text-primary);margin:0;">${step.title}</h2>
+      <p style="font-size:12px;line-height:1.45;color:var(--text-body);margin:5px 0 12px;">${step.body}</p>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <div style="display:flex;align-items:center;gap:4px;">${dots}</div>
+        <span style="font-size:11px;font-weight:700;color:var(--status-paid);">Ketuk area bercahaya</span>
+      </div>
+    `;
+    card.querySelector('[data-tour-exit]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      stop();
+    });
+  };
+
+  const renderCompleteCard = () => {
+    completedScreen = true;
+    activeTarget = null;
+    mountAboveTopDialog();
+
+    const vw = window.innerWidth || 360;
+    const vh = window.innerHeight || 760;
+    masks.top.style.cssText = `top:0;left:0;width:${vw}px;height:${vh}px;background:rgba(14,15,12,0.62);`;
+    masks.bottom.style.cssText = 'display:none;';
+    masks.left.style.cssText = 'display:none;';
+    masks.right.style.cssText = 'display:none;';
+    ring.style.display = 'none';
+    pointer.style.display = 'none';
+
+    const doneCount = app.completedMissionCount;
+    const totalCount = TUTORIAL_MISSIONS.length;
+    card.style.top = '50%';
+    card.style.left = '50%';
+    card.style.transform = 'translate(-50%, -50%)';
+    card.innerHTML = `
+      <div style="text-align:center;padding:4px 2px;">
+        <div style="width:44px;height:44px;margin:0 auto 10px;border-radius:999px;background:#EAF4E2;color:#163300;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:800;">✓</div>
+        <h2 id="wise-tour-title" style="font-size:16px;font-weight:800;color:var(--text-primary);margin:0;">Misi Selesai!</h2>
+        <p style="font-size:12px;line-height:1.45;color:var(--text-muted);margin:6px 0 14px;">
+          Kamu menuntaskan <strong>${mission.title}</strong> (${doneCount}/${totalCount} misi selesai).
+        </p>
+        <div style="display:flex;gap:8px;">
+          <button type="button" data-tour-more style="flex:1;min-height:40px;border-radius:999px;border:0;background:var(--canvas-subtle);color:var(--text-primary);font-size:12px;font-weight:700;cursor:pointer;">Misi Lain</button>
+          <button type="button" data-tour-done style="flex:1;min-height:40px;border-radius:999px;border:0;background:#9FE870;color:#163300;font-size:12px;font-weight:700;cursor:pointer;">Selesai</button>
+        </div>
+      </div>
+    `;
+    card.querySelector('[data-tour-done]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      stop();
+    });
+    card.querySelector('[data-tour-more]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      stop();
+      for (const dlg of document.querySelectorAll('dialog[open]')) dlg.close();
+      if (window.innerWidth < 1024) app.openMobileDrawer();
+      else app.sidebarTourOpen = true;
+    });
+    card.querySelector('[data-tour-done]')?.focus?.();
+  };
+
+  const activateStep = (attempt = 0) => {
+    if (!mission || completedScreen) return;
+    const step = mission.steps[stepIndex];
+    if (!step) {
+      app.markMissionCompleted(mission.id);
+      renderCompleteCard();
+      return;
+    }
+
+    const found = findVisibleTourTarget(step.selector);
+    if (!found) {
+      if (attempt < 18) {
+        requestAnimationFrame(() => activateStep(attempt + 1));
+      } else {
+        app.pushToast('Target langkah tidak tersedia saat ini — tutorial ditutup.');
+        stop();
+      }
+      return;
+    }
+
+    activeTarget = found;
+    found.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+    mountAboveTopDialog();
+    renderStepCard();
+    positionSpotlight();
+    setTimeout(positionSpotlight, 240);
+  };
+
+  const onDocClick = (e) => {
+    if (!mission || completedScreen || advancing || !activeTarget) return;
+    if (activeTarget.contains(e.target)) {
+      advancing = true;
+      setTimeout(() => {
+        advancing = false;
+        if (!mission) return;
+        stepIndex += 1;
+        if (stepIndex >= mission.steps.length) {
+          app.markMissionCompleted(mission.id);
+          renderCompleteCard();
+        } else {
+          activateStep(0);
+        }
+      }, 150);
+    }
+  };
+
+  const onKeyDown = (e) => {
+    if (e.key === 'Escape' && mission) {
+      e.stopPropagation();
+      stop();
+    }
+  };
+
+  const onViewportChange = () => {
+    if (mission && !completedScreen) positionSpotlight();
+  };
+
+  const stop = () => {
+    mission = null;
+    activeTarget = null;
+    completedScreen = false;
+    advancing = false;
+    clearInterval(syncTimer);
+    syncTimer = null;
+    document.removeEventListener('click', onDocClick, true);
+    window.removeEventListener('keydown', onKeyDown, true);
+    window.removeEventListener('resize', onViewportChange);
+    window.removeEventListener('scroll', onViewportChange, true);
+    hideRoot();
+  };
+
+  const start = (missionId) => {
+    if (!app.tutorialEnabled) return;
+    const found = TUTORIAL_MISSIONS.find((m) => m.id === missionId);
+    if (!found) return;
+
+    stop();
+    app.closeMobileDrawer(true);
+    for (const dlg of document.querySelectorAll('dialog[open]')) dlg.close();
+
+    // Clean predictable starting context for each mission
+    if (found.requiresOwner && app.role !== 'OWNER') {
+      app.role = 'OWNER';
+    }
+    app.activeTab = 'beranda';
+    if (found.id === 'kasir-cepat') {
+      app.cart = [];
+      app.searchQuery = '';
+      app.txStep = 1;
+    } else if (found.id === 'cek-barang') {
+      app.stockSearchQuery = '';
+      app.stockStatusFilter = 'ALL';
+      app.rackFilter = 'ALL';
+      app.catalogViewMode = 'list';
+    } else if (found.id === 'laci-kas') {
+      if (!app.shift || app.shift.status !== 'OPEN') {
+        app.shift = clone(DUMMY_INITIAL_SHIFT);
+      }
+    } else if (found.id === 'laporan-owner') {
+      app.reportSubTab = 'keuangan';
+      app.reportPeriod = '30d';
+      app.selectedChartBarIndex = null;
+      app.showProfitBreakdown = false;
+    }
+
+    mission = found;
+    stepIndex = 0;
+    completedScreen = false;
+    document.addEventListener('click', onDocClick, true);
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('resize', onViewportChange);
+    window.addEventListener('scroll', onViewportChange, true);
+    syncTimer = setInterval(onViewportChange, 180);
+
+    app.$nextTick(() => {
+      requestAnimationFrame(() => activateStep(0));
+    });
+  };
+
+  return { start, stop };
+}
+
 function attachDialogFallbacks() {
   for (const dlg of document.querySelectorAll('dialog[closedby="any"]')) {
     if (dlg.dataset.fallbackBound) continue;
@@ -1216,15 +1820,26 @@ export function createPosApp() {
     qrisSettingsInput: '',
     qrisSettingsError: '',
     quickCustomerForm: { name: '', phone_wa: '', default_tier: 'RETAIL' },
+    tutorialEnabled: isInteractiveTutorialEnabled(),
+    tutorialMissions: TUTORIAL_MISSIONS,
+    completedMissions: [],
+    sidebarTourOpen: false,
+    mobileDrawerOpen: false,
+    _tour: null,
+    _openDrawerEl: null,
+    _closeDrawerEl: null,
 
     init() {
       this.loadState();
+      this.loadTourProgress();
       this.syncColorScheme();
+      this._tour = createTourController(this);
       this.$nextTick(() => {
         attachDialogFallbacks();
         attachSwipeableBottomSheets((msg) => {
           this.liveMessage = msg;
         });
+        attachMobileDrawer(this);
       });
 
       window.addEventListener('storage', (e) => {
@@ -1505,6 +2120,50 @@ export function createPosApp() {
     closeDialog(refName) {
       const dlg = this.$refs[refName];
       if (dlg && dlg.open) dlg.close();
+    },
+
+    openMobileDrawer() {
+      if (typeof this._openDrawerEl === 'function') this._openDrawerEl();
+    },
+
+    closeMobileDrawer(instant = false) {
+      if (typeof this._closeDrawerEl === 'function') this._closeDrawerEl(instant);
+    },
+
+    loadTourProgress() {
+      try {
+        const raw = localStorage.getItem(TOUR_STORAGE_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        this.completedMissions = Array.isArray(parsed) ? parsed : [];
+      } catch {
+        this.completedMissions = [];
+      }
+    },
+
+    markMissionCompleted(missionId) {
+      if (!missionId || this.completedMissions.includes(missionId)) return;
+      this.completedMissions = [...this.completedMissions, missionId];
+      try {
+        localStorage.setItem(TOUR_STORAGE_KEY, JSON.stringify(this.completedMissions));
+      } catch {}
+    },
+
+    isMissionCompleted(missionId) {
+      return this.completedMissions.includes(missionId);
+    },
+
+    get completedMissionCount() {
+      return this.completedMissions.length;
+    },
+
+    startTutorialMission(missionId) {
+      if (!this.tutorialEnabled) return;
+      if (!this._tour) this._tour = createTourController(this);
+      this._tour.start(missionId);
+    },
+
+    stopTutorial() {
+      this._tour?.stop();
     },
 
     withSubmitLock(fn) {

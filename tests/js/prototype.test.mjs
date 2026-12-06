@@ -40,6 +40,9 @@ import {
   createPosApp,
   formatCompactItemCount,
   resolveSheetGestureOutcome,
+  isInteractiveTutorialEnabled,
+  TUTORIAL_MISSIONS,
+  computeTourCardPlacement,
 } from '../../web/static/js/app.js';
 
 test('quickTypeParser handles leading qty + unit + query', () => {
@@ -633,4 +636,53 @@ test('formatCompactItemCount and resolveSheetGestureOutcome handle minimalist co
   assert.equal(resolveSheetGestureOutcome({ isExpanded: true, deltaY: 80, velocityY: 0.2, viewportHeight: 760 }), 'half');
   assert.equal(resolveSheetGestureOutcome({ isExpanded: true, deltaY: 300, velocityY: 0.4, viewportHeight: 760 }), 'close');
   assert.equal(resolveSheetGestureOutcome({ isExpanded: true, deltaY: 60, velocityY: 1.3, viewportHeight: 760 }), 'close');
+});
+
+test('Interactive game tutorial missions, feature flag, placement math, and progress tracking work accurately', () => {
+  assert.equal(isInteractiveTutorialEnabled(''), true);
+  assert.equal(isInteractiveTutorialEnabled('?tutorial=1'), true);
+  assert.equal(isInteractiveTutorialEnabled('?tutorial=0'), false);
+  assert.equal(isInteractiveTutorialEnabled('?a=1&tutorial=off'), false);
+
+  assert.equal(TUTORIAL_MISSIONS.length, 4);
+  for (const m of TUTORIAL_MISSIONS) {
+    assert.ok(m.steps.length >= 3 && m.steps.length <= 4, `Mission ${m.id} should be short (3-4 steps)`);
+    assert.ok(m.steps.every((s) => s.selector.startsWith('[data-tour=') && s.title && s.body));
+  }
+  assert.equal(TUTORIAL_MISSIONS.find((m) => m.id === 'laporan-owner')?.requiresOwner, true);
+
+  // Top target -> card placed below, pointer pointing UP at target
+  const below = computeTourCardPlacement({
+    targetRect: { left: 20, top: 80, right: 180, bottom: 126, width: 160, height: 46 },
+    viewportWidth: 360,
+    viewportHeight: 760,
+    cardWidth: 312,
+    cardHeight: 164,
+  });
+  assert.equal(below.placement, 'below');
+  assert.equal(below.pointerDir, 'up');
+  assert.ok(below.left >= 12 && below.left + 312 <= 360 - 12);
+  assert.ok(below.top > 126);
+
+  // Bottom nav target -> card placed above, pointer pointing DOWN at target
+  const above = computeTourCardPlacement({
+    targetRect: { left: 260, top: 704, right: 340, bottom: 754, width: 80, height: 50 },
+    viewportWidth: 360,
+    viewportHeight: 760,
+    cardWidth: 312,
+    cardHeight: 164,
+  });
+  assert.equal(above.placement, 'above');
+  assert.equal(above.pointerDir, 'down');
+  assert.ok(above.left >= 12 && above.left + 312 <= 360 - 12);
+  assert.ok(above.top + 164 < 704);
+
+  // Mission completion dedup
+  const app = createPosApp();
+  assert.equal(app.completedMissionCount, 0);
+  app.markMissionCompleted('kasir-cepat');
+  app.markMissionCompleted('kasir-cepat');
+  assert.equal(app.completedMissionCount, 1);
+  assert.equal(app.isMissionCompleted('kasir-cepat'), true);
+  assert.equal(app.isMissionCompleted('cek-barang'), false);
 });

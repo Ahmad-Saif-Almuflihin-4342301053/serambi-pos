@@ -316,6 +316,201 @@ dialog::backdrop {
   gap: 0.5rem;
 }
 
+/* ========================================================= */
+/* MOBILE NAVIGATION DRAWER (Scroll-Snap + Backdrop Fade)    */
+/* ========================================================= */
+dialog.wise-drawer {
+  --drawer-width: min(20rem, 84dvw, 100dvw - 24px);
+  --drawer-backdrop: 0;
+  inset: 0;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  overflow: visible;
+}
+
+dialog.wise-drawer::backdrop {
+  background: rgba(14, 15, 12, 1);
+  opacity: calc(var(--drawer-backdrop) * 0.52);
+}
+
+.wise-drawer-scroller {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--drawer-width) 100%;
+  overflow-x: scroll;
+  overscroll-behavior: none;
+  scrollbar-width: none;
+  scroll-snap-type: x mandatory;
+}
+
+.wise-drawer-scroller::-webkit-scrollbar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .wise-drawer-scroller {
+    scroll-behavior: smooth;
+  }
+}
+
+.wise-drawer-scroller::after {
+  content: "";
+  scroll-snap-align: end;
+  scroll-initial-target: nearest;
+}
+
+.wise-drawer-sheet {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 100svh;
+  background-color: var(--canvas-surface);
+  color: var(--text-primary);
+  border-right: 1px solid var(--border-subtle);
+  overflow-y: auto;
+  scroll-snap-align: start;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+}
+
+@supports (animation-timeline: scroll()) {
+  dialog.wise-drawer {
+    timeline-scope: --wise-drawer-fade;
+    animation: wise-fade-drawer-backdrop linear both;
+    animation-timeline: --wise-drawer-fade;
+  }
+
+  .wise-drawer-scroller {
+    scroll-timeline: --wise-drawer-fade x;
+  }
+
+  @property --drawer-backdrop {
+    syntax: "<number>";
+    inherits: true;
+    initial-value: 0;
+  }
+
+  @keyframes wise-fade-drawer-backdrop {
+    0% { --drawer-backdrop: 1; }
+    100% { --drawer-backdrop: 0; }
+  }
+}
+
+/* ========================================================= */
+/* GAME-STYLE INTERACTIVE TUTORIAL SPOTLIGHT (Top Layer)     */
+/* ========================================================= */
+.wise-tour-host {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.wise-tour-host:not(:popover-open) {
+  display: none;
+}
+
+.wise-tour-mask {
+  position: fixed;
+  background: transparent;
+  pointer-events: auto;
+}
+
+.wise-tour-ring {
+  position: fixed;
+  border: 3px solid #9FE870;
+  border-radius: 18px;
+  pointer-events: none;
+  box-shadow: 0 0 0 4px rgba(159, 232, 112, 0.25), 0 0 0 9999px rgba(14, 15, 12, 0.62);
+  transition: top 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    left 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.wise-tour-ring::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  border-radius: 20px;
+  border: 2px solid #9FE870;
+  animation: wise-tour-pulse 1.5s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.wise-tour-ring.is-nudged {
+  animation: wise-tour-nudge 320ms ease-in-out;
+}
+
+@keyframes wise-tour-pulse {
+  0% { transform: scale(1); opacity: 0.9; }
+  70% { transform: scale(1.08); opacity: 0; }
+  100% { transform: scale(1.08); opacity: 0; }
+}
+
+@keyframes wise-tour-nudge {
+  0%, 100% { transform: scale(1); }
+  35% { transform: scale(1.06); }
+  70% { transform: scale(0.98); }
+}
+
+.wise-tour-pointer {
+  position: fixed;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9999px;
+  background: #9FE870;
+  color: #163300;
+  box-shadow: 0 6px 18px rgba(22, 51, 0, 0.35);
+  pointer-events: none;
+  animation: wise-tour-bounce 1s ease-in-out infinite;
+  transition: top 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    left 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes wise-tour-bounce {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+
+.wise-tour-card {
+  position: fixed;
+  width: min(312px, calc(100vw - 24px));
+  border-radius: 20px;
+  border: 1px solid rgba(159, 232, 112, 0.35);
+  background-color: var(--canvas-surface);
+  color: var(--text-primary);
+  box-shadow: 0 18px 42px rgba(14, 15, 12, 0.32);
+  padding: 16px;
+  pointer-events: auto;
+  transition: top 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    left 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wise-tour-ring::after,
+  .wise-tour-pointer {
+    animation: none;
+  }
+}
+
 /* 58mm Thermal Receipt Print Layout */
 .print-only {
   display: none;
