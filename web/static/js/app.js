@@ -413,9 +413,9 @@ export const TUTORIAL_MISSIONS = Object.freeze([
       },
       {
         mode: 'info',
-        selector: '[data-tour="customers-dialog-body"]',
-        title: 'Atur Markup % atau Harga per Barang',
-        body: 'Pilih pelanggan (mis. SPPG Dapur Sehat) lalu atur Markup % otomatis atau harga khusus barang tertentu. Begitu kasir memilih pelanggan itu di transaksi, semua harga otomatis menyesuaikan!',
+        selector: '[data-tour="customers-page-editor"]',
+        title: 'Atur Pola Harga & Harga per Barang',
+        body: 'Pilih pelanggan (mis. SPPG Dapur Sehat), pilih pola harga (Normal / Grosir / Naikkan +% / Diskon -%), atau pasang harga khusus per barang sambil melihat patokan Harga Normal & HPP-nya.',
       },
     ],
   },
@@ -2199,13 +2199,14 @@ export function createPosApp() {
     selectedCustomerId: 1,
     queueLabel: '',
     cart: [],
-    // Owner: Customer & Custom Pricing manager (from Sidebar/Drawer)
+    // Owner: Customer & Custom Pricing full page (opened from Sidebar/Drawer)
+    customerSearchQuery: '',
     selectedEditCustomerId: null,
     customerPriceForm: {
       name: '',
       phone_wa: '',
-      default_tier: 'RETAIL',
-      price_markup_pct: '0',
+      pricing_mode: 'NORMAL', // NORMAL | WHOLESALE | MARKUP | DISCOUNT
+      percent_value: '10',
       custom_prices: {},
       add_product_id: '',
       add_unit: '',
@@ -3588,12 +3589,14 @@ export function createPosApp() {
       item.unit_hpp = Math.round(Number(prod.cost_price || 0) * item.conversion);
     },
 
-    // --- Owner: Customer & Custom Pricing Manager (Sidebar/Drawer) ---
-    openCustomersDialog(customerId = null) {
+    // --- Owner: Customer & Custom Pricing Full Page (Sidebar/Drawer) ---
+    openCustomersPage(customerId = null) {
       if (this.role !== 'OWNER') return;
+      this.activeTab = 'pelanggan';
       const editable = this.customers.filter((c) => c.id !== 1);
       const target =
         editable.find((c) => c.id === Number(customerId)) ||
+        editable.find((c) => c.id === Number(this.selectedEditCustomerId)) ||
         editable.find((c) => c.code === 'SPPG-DAPUR') ||
         editable[0] ||
         null;
@@ -3602,19 +3605,41 @@ export function createPosApp() {
       } else {
         this.selectedEditCustomerId = null;
       }
-      this.openDialog('customersDialog');
+    },
+
+    openCustomersDialog(customerId = null) {
+      this.openCustomersPage(customerId);
+    },
+
+    get filteredEditableCustomers() {
+      const q = String(this.customerSearchQuery || '').trim().toLowerCase();
+      return this.customers
+        .filter((c) => c.id !== 1)
+        .filter((c) => !q || String(c.name || '').toLowerCase().includes(q) || String(c.phone_wa || '').includes(q));
     },
 
     selectEditCustomer(customerId) {
       const c = this.customers.find((x) => x.id === Number(customerId));
       if (!c) return;
       const firstProd = this.products[0];
+      const pct = Number(c.price_markup_pct || 0);
+      let mode = 'NORMAL';
+      let pctVal = '10';
+      if (pct > 0) {
+        mode = 'MARKUP';
+        pctVal = String(pct);
+      } else if (pct < 0) {
+        mode = 'DISCOUNT';
+        pctVal = String(Math.abs(pct));
+      } else if (c.default_tier === 'WHOLESALE') {
+        mode = 'WHOLESALE';
+      }
       this.selectedEditCustomerId = c.id;
       this.customerPriceForm = {
         name: c.name || '',
         phone_wa: c.phone_wa || '',
-        default_tier: c.default_tier || 'RETAIL',
-        price_markup_pct: String(c.price_markup_pct ?? 0),
+        pricing_mode: mode,
+        percent_value: pctVal,
         custom_prices: { ...(c.custom_prices || {}) },
         add_product_id: firstProd ? String(firstProd.id) : '',
         add_unit: firstProd?.units?.[0]?.unit || '',
@@ -3625,6 +3650,49 @@ export function createPosApp() {
 
     get customerPriceSelectedProduct() {
       return this.products.find((p) => p.id === Number(this.customerPriceForm.add_product_id)) || null;
+    },
+
+    get customerPriceSelectedUnitObj() {
+      const prod = this.customerPriceSelectedProduct;
+      if (!prod || !Array.isArray(prod.units)) return null;
+      return prod.units.find((u) => u.unit === this.customerPriceForm.add_unit) || prod.units[0] || null;
+    },
+
+    get customerPriceSignedPct() {
+      const raw = Math.abs(Number(String(this.customerPriceForm.percent_value || '0').replace(/[^\d.,]/g, '').replace(',', '.')));
+      const safe = Number.isFinite(raw) ? raw : 0;
+      if (this.customerPriceForm.pricing_mode === 'MARKUP') return safe;
+      if (this.customerPriceForm.pricing_mode === 'DISCOUNT') return -Math.min(99, safe);
+      return 0;
+    },
+
+    get customerPriceReference() {
+      const prod = this.customerPriceSelectedProduct;
+      const unitObj = this.customerPriceSelectedUnitObj;
+      if (!prod || !unitObj) {
+        return { normalPrice: 0, hppPrice: 0, modePrice: 0, customInputPrice: 0, deltaFromNormal: 0, profit: 0, isBelowHpp: false };
+      }
+      const normalPrice = Math.max(0, Number(unitObj.retail_price || 0));
+      const hppPrice = Math.round(Number(prod.cost_price || 0) * Number(unitObj.conversion || 1));
+      const signedPct = this.customerPriceSignedPct;
+      let modePrice = normalPrice;
+      if (signedPct !== 0 && normalPrice > 0) {
+        const raw = normalPrice * (1 + signedPct / 100);
+        modePrice = normalPrice >= 1000 ? Math.round(raw / 100) * 100 : Math.round(raw);
+      } else if (this.customerPriceForm.pricing_mode === 'WHOLESALE' && Number(unitObj.wholesale_price || 0) > 0) {
+        modePrice = Number(unitObj.wholesale_price);
+      }
+      const customInputPrice = parseRupiahInput(this.customerPriceForm.add_price);
+      const effective = customInputPrice > 0 ? customInputPrice : modePrice;
+      return {
+        normalPrice,
+        hppPrice,
+        modePrice,
+        customInputPrice,
+        deltaFromNormal: effective - normalPrice,
+        profit: effective - hppPrice,
+        isBelowHpp: customInputPrice > 0 && customInputPrice < hppPrice,
+      };
     },
 
     onCustomerPriceProductChange() {
@@ -3641,12 +3709,17 @@ export function createPosApp() {
           const [pidStr, unit] = key.split(':');
           const prod = this.products.find((p) => p.id === Number(pidStr));
           const unitObj = prod?.units?.find((u) => u.unit === unit);
+          const normalPrice = Number(unitObj?.retail_price || 0);
+          const hppPrice = Math.round(Number(prod?.cost_price || 0) * Number(unitObj?.conversion || 1));
+          const customPrice = Number(price || 0);
           return {
             key,
             productName: prod?.name || `Barang #${pidStr}`,
             unit: unit || 'PCS',
-            normalPrice: Number(unitObj?.retail_price || 0),
-            customPrice: Number(price || 0),
+            normalPrice,
+            hppPrice,
+            customPrice,
+            profit: customPrice - hppPrice,
           };
         })
         .filter((e) => e.customPrice > 0);
@@ -3658,7 +3731,7 @@ export function createPosApp() {
       const price = parseRupiahInput(this.customerPriceForm.add_price);
       this.customerPriceForm.error = '';
       if (!pid || !unit || price <= 0) {
-        this.customerPriceForm.error = 'Pilih barang, satuan, dan isi harga khusus > Rp 0.';
+        this.customerPriceForm.error = 'Isi angka harga khusus (> Rp 0) terlebih dulu sebelum klik Pasang Harga.';
         return;
       }
       this.customerPriceForm.custom_prices = {
@@ -3683,17 +3756,23 @@ export function createPosApp() {
         this.customerPriceForm.error = 'Nama pelanggan wajib diisi.';
         return;
       }
-      const pct = Number(String(this.customerPriceForm.price_markup_pct || '0').replace(',', '.'));
+      const mode = this.customerPriceForm.pricing_mode || 'NORMAL';
+      const signedPct = this.customerPriceSignedPct;
       c.name = name;
       c.phone_wa = String(this.customerPriceForm.phone_wa || '').replace(/[^\d]/g, '');
-      c.default_tier = this.customerPriceForm.default_tier || 'RETAIL';
-      c.price_markup_pct = Number.isFinite(pct) ? pct : 0;
+      c.price_markup_pct = signedPct;
+      c.default_tier =
+        mode === 'WHOLESALE'
+          ? 'WHOLESALE'
+          : signedPct !== 0 || Object.keys(this.customerPriceForm.custom_prices || {}).length > 0
+            ? 'CUSTOM'
+            : 'RETAIL';
       c.custom_prices = { ...(this.customerPriceForm.custom_prices || {}) };
 
       this.customers = [...this.customers];
       this.repriceCart();
       this.saveState();
-      this.pushToast(`Harga khusus "${c.name}" disimpan.`);
+      this.pushToast(`Pengaturan harga "${c.name}" disimpan.`);
     },
 
     customerPricingBadge(c) {
@@ -3701,7 +3780,8 @@ export function createPosApp() {
       const count = Object.keys(c.custom_prices || {}).length;
       const pct = Number(c.price_markup_pct || 0);
       const parts = [];
-      if (pct !== 0) parts.push(`${pct > 0 ? '+' : ''}${pct}%`);
+      if (pct > 0) parts.push(`Naik +${pct}%`);
+      else if (pct < 0) parts.push(`Diskon ${pct}%`);
       if (count > 0) parts.push(`${count} barang`);
       if (parts.length > 0) return parts.join(' · ');
       return c.default_tier === 'WHOLESALE' ? 'Grosir' : 'Normal';
@@ -3760,7 +3840,7 @@ export function createPosApp() {
       };
       this.customers = [...this.customers, cust];
       this.onCustomerSelect(cust.id);
-      if (this.$refs?.customersDialog?.open) {
+      if (this.activeTab === 'pelanggan') {
         this.selectEditCustomer(cust.id);
       }
       this.quickCustomerForm = { name: '', phone_wa: '', default_tier: 'RETAIL' };

@@ -147,8 +147,10 @@
             <button
               type="button"
               data-tour="sidebar-customers-btn"
-              @click="openCustomersDialog()"
-              class="flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3.5 text-sm font-medium text-[var(--text-body)] transition hover:bg-[var(--canvas-subtle)]">
+              @click="openCustomersPage()"
+              :aria-current="activeTab === 'pelanggan' ? 'page' : false"
+              :class="activeTab === 'pelanggan' ? 'bg-[var(--wise-mint)] font-bold text-[#163300] dark:text-[#9FE870]' : 'font-medium text-[var(--text-body)] hover:bg-[var(--canvas-subtle)]'"
+              class="flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3.5 text-sm transition">
               <svg class="h-5 w-5" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
               <span class="truncate">Pelanggan &amp; Harga</span>
             </button>
@@ -268,13 +270,14 @@
                 <button
                   type="button"
                   data-tour="sidebar-customers-btn"
-                  @click="closeMobileDrawer(true); openCustomersDialog()"
-                  class="flex min-h-[46px] w-full items-center justify-between gap-2.5 rounded-2xl bg-[var(--canvas-subtle)] px-3.5 text-left transition active:scale-[0.99]">
+                  @click="closeMobileDrawer(true); openCustomersPage()"
+                  :class="activeTab === 'pelanggan' ? 'bg-[var(--wise-mint)]' : 'bg-[var(--canvas-subtle)]'"
+                  class="flex min-h-[46px] w-full items-center justify-between gap-2.5 rounded-2xl px-3.5 text-left transition active:scale-[0.99]">
                   <span class="flex items-center gap-2.5">
                     <svg class="h-4 w-4 text-[#163300] dark:text-[#9FE870]" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
                     <span>
                       <span class="block text-xs font-bold text-[var(--text-primary)]">Pelanggan &amp; Harga Khusus</span>
-                      <span class="block text-[10px] text-[var(--text-muted)]">Atur markup SPPG &amp; harga per barang</span>
+                      <span class="block text-[10px] text-[var(--text-muted)]">Atur harga SPPG, diskon &amp; harga per barang</span>
                     </span>
                   </span>
                   <span class="text-sm text-[var(--text-muted)]" aria-hidden="true">›</span>
@@ -1543,6 +1546,253 @@
                   </div>
                 </div>
               </template>
+            </section>
+          </template>
+
+          <!-- ======================================================= -->
+          <!-- TAB 6: PELANGGAN & HARGA KHUSUS (OWNER, FROM SIDEBAR)   -->
+          <!-- ======================================================= -->
+          <template x-if="role === 'OWNER' && activeTab === 'pelanggan'">
+            <section class="space-y-6" aria-label="Pelanggan dan Harga Khusus">
+              <!-- Header (Same clean rhythm as Barang & Laporan) -->
+              <div class="flex items-center justify-between gap-3">
+                <div class="min-w-0">
+                  <h1 class="text-2xl font-extrabold tracking-tight text-[var(--text-primary)]">Pelanggan &amp; Harga</h1>
+                  <p class="text-xs text-[var(--text-muted)]">Harga otomatis berubah saat pelanggan dipilih di kasir</p>
+                </div>
+                <button
+                  type="button"
+                  @click="openDialog('customerDialog')"
+                  class="min-h-[40px] shrink-0 rounded-full bg-[#9FE870] px-4 text-xs font-bold text-[#163300] active:scale-[0.98]">
+                  + Pelanggan
+                </button>
+              </div>
+
+              <!-- Master-Detail Open Canvas -->
+              <div class="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start lg:gap-8">
+                <!-- Left Column: Daftar Pelanggan -->
+                <div class="space-y-3 lg:col-span-5">
+                  <div class="relative">
+                    <input
+                      type="search"
+                      x-model="customerSearchQuery"
+                      placeholder="Cari nama pelanggan (mis. SPPG)..."
+                      aria-label="Cari pelanggan"
+                      class="min-h-[44px] w-full rounded-2xl bg-[var(--canvas-subtle)] px-4 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-subtle)]">
+                  </div>
+
+                  <div class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
+                    <template x-for="c in filteredEditableCustomers" :key="'cust-row-' + c.id">
+                      <button
+                        type="button"
+                        @click="selectEditCustomer(c.id)"
+                        :aria-pressed="selectedEditCustomerId === c.id"
+                        :class="selectedEditCustomerId === c.id ? 'border-l-2 border-[#163300] bg-[var(--wise-mint)]/50 dark:border-[#9FE870]' : 'border-l-2 border-transparent hover:bg-[var(--canvas-subtle)]'"
+                        class="flex w-full items-center justify-between gap-3 px-3 py-3 text-left transition">
+                        <div class="min-w-0">
+                          <div class="truncate text-sm font-bold text-[var(--text-primary)]" x-text="c.name"></div>
+                          <div class="truncate text-xs text-[var(--text-muted)]" x-text="c.phone_wa ? c.phone_wa : 'Tanpa nomor WA'"></div>
+                        </div>
+                        <span
+                          class="shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold"
+                          :class="Number(c.price_markup_pct || 0) > 0 ? 'bg-[#163300] text-[#9FE870]' : Number(c.price_markup_pct || 0) < 0 ? 'bg-[var(--wise-mint)] text-[#163300] dark:text-[#9FE870]' : 'bg-[var(--canvas-subtle)] text-[var(--text-muted)]'"
+                          x-text="customerPricingBadge(c)">
+                        </span>
+                      </button>
+                    </template>
+                    <template x-if="filteredEditableCustomers.length === 0">
+                      <div class="py-8 text-center text-xs text-[var(--text-muted)]">Belum ada pelanggan yang cocok.</div>
+                    </template>
+                  </div>
+                </div>
+
+                <!-- Right Column: Pengaturan Harga Pelanggan Terpilih -->
+                <div data-tour="customers-page-editor" class="lg:col-span-7">
+                  <template x-if="selectedEditCustomerId">
+                    <form @submit.prevent="saveCustomerCustomPricing()" class="space-y-6 border-t border-[var(--border-subtle)] pt-5 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-8">
+                      <!-- 1. Profil Pelanggan -->
+                      <div class="space-y-3">
+                        <div class="text-xs font-bold tracking-wide text-[var(--text-muted)] uppercase">1. Profil Pelanggan</div>
+                        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          <div>
+                            <label for="cm-name" class="block text-xs font-medium text-[var(--text-muted)]">Nama Pelanggan *</label>
+                            <input id="cm-name" x-model="customerPriceForm.name" type="text" required class="mt-1 min-h-[44px] w-full rounded-2xl bg-[var(--canvas-subtle)] px-3.5 text-sm font-bold">
+                          </div>
+                          <div>
+                            <label for="cm-wa" class="block text-xs font-medium text-[var(--text-muted)]">Nomor WhatsApp</label>
+                            <input id="cm-wa" x-model="customerPriceForm.phone_wa" type="tel" placeholder="628..." class="mt-1 min-h-[44px] w-full rounded-2xl bg-[var(--canvas-subtle)] px-3.5 text-sm tabular-nums">
+                          </div>
+                        </div>
+                      </div>
+
+                      <!-- 2. Pola Harga Semua Barang (4 Clear Choices) -->
+                      <div class="space-y-3 border-t border-[var(--border-subtle)] pt-5">
+                        <div>
+                          <div class="text-xs font-bold tracking-wide text-[var(--text-muted)] uppercase">2. Pola Harga Semua Barang</div>
+                          <p class="mt-0.5 text-xs text-[var(--text-muted)]">Pilih apakah pelanggan ini dapat harga normal, grosir, dinaikkan (mis. SPPG), atau diskon.</p>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-2 sm:grid-cols-4" role="group" aria-label="Pilih pola harga pelanggan">
+                          <button
+                            type="button"
+                            @click="customerPriceForm.pricing_mode = 'NORMAL'"
+                            :aria-pressed="customerPriceForm.pricing_mode === 'NORMAL'"
+                            :class="customerPriceForm.pricing_mode === 'NORMAL' ? 'bg-[#163300] text-white font-bold' : 'bg-[var(--canvas-subtle)] text-[var(--text-body)] font-medium'"
+                            class="min-h-[42px] rounded-2xl px-3 text-xs transition">
+                            Normal
+                          </button>
+                          <button
+                            type="button"
+                            @click="customerPriceForm.pricing_mode = 'WHOLESALE'"
+                            :aria-pressed="customerPriceForm.pricing_mode === 'WHOLESALE'"
+                            :class="customerPriceForm.pricing_mode === 'WHOLESALE' ? 'bg-[#163300] text-white font-bold' : 'bg-[var(--canvas-subtle)] text-[var(--text-body)] font-medium'"
+                            class="min-h-[42px] rounded-2xl px-3 text-xs transition">
+                            Harga Grosir
+                          </button>
+                          <button
+                            type="button"
+                            @click="customerPriceForm.pricing_mode = 'MARKUP'"
+                            :aria-pressed="customerPriceForm.pricing_mode === 'MARKUP'"
+                            :class="customerPriceForm.pricing_mode === 'MARKUP' ? 'bg-[#163300] text-white font-bold' : 'bg-[var(--canvas-subtle)] text-[var(--text-body)] font-medium'"
+                            class="min-h-[42px] rounded-2xl px-3 text-xs transition">
+                            Naikkan (+%)
+                          </button>
+                          <button
+                            type="button"
+                            @click="customerPriceForm.pricing_mode = 'DISCOUNT'"
+                            :aria-pressed="customerPriceForm.pricing_mode === 'DISCOUNT'"
+                            :class="customerPriceForm.pricing_mode === 'DISCOUNT' ? 'bg-[#163300] text-white font-bold' : 'bg-[var(--canvas-subtle)] text-[var(--text-body)] font-medium'"
+                            class="min-h-[42px] rounded-2xl px-3 text-xs transition">
+                            Diskon (−%)
+                          </button>
+                        </div>
+
+                        <template x-if="customerPriceForm.pricing_mode === 'MARKUP' || customerPriceForm.pricing_mode === 'DISCOUNT'">
+                          <div class="space-y-2 rounded-2xl bg-[var(--canvas-subtle)] p-3.5">
+                            <div class="flex items-center justify-between gap-3">
+                              <label for="cm-pct" class="text-xs font-semibold text-[var(--text-primary)]" x-text="customerPriceForm.pricing_mode === 'MARKUP' ? 'Persentase Kenaikan Harga' : 'Persentase Diskon Harga'"></label>
+                              <div class="flex items-center gap-1.5">
+                                <span class="text-xs font-bold text-[var(--text-muted)]" x-text="customerPriceForm.pricing_mode === 'MARKUP' ? '+' : '−'"></span>
+                                <input
+                                  id="cm-pct"
+                                  x-model="customerPriceForm.percent_value"
+                                  type="text"
+                                  inputmode="decimal"
+                                  placeholder="10"
+                                  class="min-h-[38px] w-20 rounded-xl bg-[var(--canvas-surface)] px-3 text-right text-sm font-extrabold tabular-nums">
+                                <span class="text-xs font-bold text-[var(--text-muted)]">%</span>
+                              </div>
+                            </div>
+                            <p class="text-[11px] text-[var(--text-muted)]">
+                              Contoh: barang harga normal <strong class="tabular-nums text-[var(--text-primary)]">Rp 10.000</strong> → otomatis jadi
+                              <strong class="tabular-nums text-[#163300] dark:text-[#9FE870]" x-text="formatRp(Math.max(0, Math.round(10000 * (1 + customerPriceSignedPct / 100) / 100) * 100))"></strong>
+                            </p>
+                          </div>
+                        </template>
+                      </div>
+
+                      <!-- 3. Harga Khusus Barang Tertentu (Dengan Referensi Harga Normal & HPP Asli!) -->
+                      <div class="space-y-3 border-t border-[var(--border-subtle)] pt-5">
+                        <div class="flex items-center justify-between gap-2">
+                          <div>
+                            <div class="text-xs font-bold tracking-wide text-[var(--text-muted)] uppercase">3. Harga Khusus Barang Tertentu (Opsional)</div>
+                            <p class="mt-0.5 text-xs text-[var(--text-muted)]">Timpa harga untuk barang spesifik (prioritas lebih tinggi dari aturan % di atas).</p>
+                          </div>
+                          <span class="shrink-0 text-xs font-bold text-[var(--text-muted)] tabular-nums" x-text="customerCustomPriceEntries.length + ' barang'"></span>
+                        </div>
+
+                        <div class="space-y-2.5">
+                          <!-- Baris 1: Pilih Barang & Satuan (Lapang, tidak terpotong!) -->
+                          <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
+                            <div class="sm:col-span-8">
+                              <label for="cm-prod" class="block text-[11px] font-medium text-[var(--text-muted)]">Barang</label>
+                              <select id="cm-prod" x-model="customerPriceForm.add_product_id" @change="onCustomerPriceProductChange()" class="mt-1 min-h-[44px] w-full rounded-2xl bg-[var(--canvas-subtle)] px-3 text-xs font-semibold">
+                                <template x-for="p in products" :key="'cm-p-' + p.id">
+                                  <option :value="p.id" x-text="p.name + ' (' + p.rack + ')'"></option>
+                                </template>
+                              </select>
+                            </div>
+                            <div class="sm:col-span-4">
+                              <label for="cm-unit" class="block text-[11px] font-medium text-[var(--text-muted)]">Satuan</label>
+                              <select id="cm-unit" x-model="customerPriceForm.add_unit" class="mt-1 min-h-[44px] w-full rounded-2xl bg-[var(--canvas-subtle)] px-3 text-xs font-bold">
+                                <template x-for="u in (customerPriceSelectedProduct?.units || [])" :key="'cm-u-' + u.unit">
+                                  <option :value="u.unit" x-text="u.unit"></option>
+                                </template>
+                              </select>
+                            </div>
+                          </div>
+
+                          <!-- Baris 2: Strip Referensi Harga Normal & HPP Asli -->
+                          <div class="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[var(--canvas-subtle)] px-3.5 py-2.5 text-xs">
+                            <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                              <span class="text-[var(--text-muted)]">Harga Normal: <strong class="tabular-nums text-[var(--text-primary)]" x-text="formatRp(customerPriceReference.normalPrice)"></strong></span>
+                              <span class="text-[var(--text-muted)]">HPP: <strong class="tabular-nums text-[var(--text-primary)]" x-text="formatRp(customerPriceReference.hppPrice)"></strong></span>
+                            </div>
+                            <template x-if="customerPriceSignedPct !== 0">
+                              <span class="font-semibold tabular-nums text-[#163300] dark:text-[#9FE870]" x-text="'Dengan pola ' + (customerPriceSignedPct > 0 ? '+' : '') + customerPriceSignedPct + '%: ' + formatRp(customerPriceReference.modePrice)"></span>
+                            </template>
+                          </div>
+
+                          <!-- Baris 3: Input Harga Khusus + Preview Margin + Tombol Pasang -->
+                          <div class="flex items-end gap-2.5">
+                            <div class="min-w-0 flex-1">
+                              <label for="cm-custom-price" class="block text-[11px] font-medium text-[var(--text-muted)]" x-text="'Harga Khusus untuk ' + (customerPriceForm.name || 'Pelanggan') + ' (Rp)'"></label>
+                              <input
+                                id="cm-custom-price"
+                                x-model="customerPriceForm.add_price"
+                                type="text"
+                                inputmode="numeric"
+                                :placeholder="'Misal ' + Math.round(customerPriceReference.normalPrice * 1.1 / 100) * 100"
+                                class="mt-1 min-h-[44px] w-full rounded-2xl bg-[var(--canvas-subtle)] px-3.5 text-sm font-bold tabular-nums">
+                            </div>
+                            <button
+                              type="button"
+                              @click="addCustomerCustomPriceEntry()"
+                              class="min-h-[44px] shrink-0 rounded-full bg-[var(--wise-mint)] px-4 text-xs font-bold text-[#163300] dark:text-[#9FE870] active:scale-[0.98]">
+                              + Pasang Harga
+                            </button>
+                          </div>
+
+                          <template x-if="customerPriceReference.customInputPrice > 0">
+                            <p
+                              class="text-xs font-semibold tabular-nums"
+                              :class="customerPriceReference.isBelowHpp ? 'text-[var(--status-unpaid)]' : 'text-[var(--status-paid)]'"
+                              x-text="customerPriceReference.isBelowHpp ? 'Peringatan: Harga ini di bawah HPP (' + formatRp(customerPriceReference.hppPrice) + ')!' : ((customerPriceReference.deltaFromNormal >= 0 ? '+' : '') + formatRp(customerPriceReference.deltaFromNormal) + ' dari normal · Estimasi laba ' + formatRp(customerPriceReference.profit) + '/' + (customerPriceForm.add_unit || 'unit'))">
+                            </p>
+                          </template>
+                        </div>
+
+                        <!-- Daftar Harga Khusus Terpasang -->
+                        <template x-if="customerCustomPriceEntries.length > 0">
+                          <ul class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
+                            <template x-for="entry in customerCustomPriceEntries" :key="entry.key">
+                              <li class="flex items-center justify-between gap-3 py-2.5 text-xs">
+                                <div class="min-w-0">
+                                  <div class="truncate font-bold text-[var(--text-primary)]" x-text="entry.productName + ' (' + entry.unit + ')'"></div>
+                                  <div class="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                                    Normal <span class="tabular-nums" x-text="formatRp(entry.normalPrice)"></span> · HPP <span class="tabular-nums" x-text="formatRp(entry.hppPrice)"></span> →
+                                    <strong class="tabular-nums text-[#163300] dark:text-[#9FE870]" x-text="formatRp(entry.customPrice)"></strong>
+                                    <span class="tabular-nums" x-text="' (Laba ' + formatRp(entry.profit) + ')'"></span>
+                                  </div>
+                                </div>
+                                <button type="button" @click="removeCustomerCustomPriceEntry(entry.key)" class="shrink-0 font-semibold text-[var(--status-unpaid)]">Hapus</button>
+                              </li>
+                            </template>
+                          </ul>
+                        </template>
+                      </div>
+
+                      <template x-if="customerPriceForm.error">
+                        <p role="alert" class="text-xs font-semibold text-[var(--status-unpaid)]" x-text="customerPriceForm.error"></p>
+                      </template>
+
+                      <button type="submit" class="min-h-[48px] w-full rounded-full bg-[#9FE870] text-sm font-bold text-[#163300] active:scale-[0.99]">
+                        Simpan Perubahan Pelanggan
+                      </button>
+                    </form>
+                  </template>
+                </div>
+              </div>
             </section>
           </template>
 
@@ -3029,118 +3279,6 @@
         </template>
         <button type="submit" :disabled="isSubmitting" class="min-h-[48px] w-full rounded-full bg-[#9FE870] text-sm font-bold text-[#163300]">Simpan Stok Masuk</button>
       </form>
-    </dialog>
-
-    <!-- Owner: Pelanggan & Harga Khusus Dialog (SPPG / Instansi / Langganan, opened from Sidebar) -->
-    <dialog x-ref="customersDialog" closedby="any" aria-labelledby="cust-mgr-title" class="wise-sheet">
-      <div class="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5">
-        <div class="min-w-0">
-          <h1 id="cust-mgr-title" class="truncate text-base font-bold">Pelanggan &amp; Harga Khusus</h1>
-          <p class="truncate text-xs text-[var(--text-muted)]">Harga otomatis berubah saat pelanggan dipilih di kasir</p>
-        </div>
-        <div class="flex shrink-0 items-center gap-2">
-          <button type="button" @click="openDialog('customerDialog')" class="min-h-[34px] rounded-full bg-[var(--wise-mint)] px-3 text-xs font-bold text-[#163300] dark:text-[#9FE870]">+ Baru</button>
-          <button type="button" @click="closeDialog('customersDialog')" class="min-h-[36px] px-2 text-sm text-[var(--text-muted)]">Tutup</button>
-        </div>
-      </div>
-
-      <div data-tour="customers-dialog-body" class="space-y-4 overflow-y-auto p-5">
-        <!-- Customer Picker Chips -->
-        <div class="space-y-1.5">
-          <div class="text-xs font-semibold text-[var(--text-muted)]">Pilih Pelanggan</div>
-          <div class="no-scrollbar flex gap-2 overflow-x-auto pb-1">
-            <template x-for="c in customers.filter(x => x.id !== 1)" :key="c.id">
-              <button
-                type="button"
-                @click="selectEditCustomer(c.id)"
-                :aria-pressed="selectedEditCustomerId === c.id"
-                :class="selectedEditCustomerId === c.id ? 'bg-[#163300] text-white' : 'bg-[var(--canvas-subtle)] text-[var(--text-body)]'"
-                class="min-h-[36px] shrink-0 rounded-full px-3.5 text-xs font-semibold transition">
-                <span x-text="c.name"></span>
-                <span class="ml-1 opacity-75" x-text="'· ' + customerPricingBadge(c)"></span>
-              </button>
-            </template>
-          </div>
-        </div>
-
-        <template x-if="selectedEditCustomerId">
-          <form @submit.prevent="saveCustomerCustomPricing()" class="space-y-4 border-t border-[var(--border-subtle)] pt-4">
-            <div class="grid grid-cols-2 gap-2.5">
-              <div>
-                <label for="cm-name" class="block text-xs font-medium text-[var(--text-muted)]">Nama Pelanggan *</label>
-                <input id="cm-name" x-model="customerPriceForm.name" type="text" required class="mt-1 min-h-[42px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3 text-xs font-bold">
-              </div>
-              <div>
-                <label for="cm-wa" class="block text-xs font-medium text-[var(--text-muted)]">WhatsApp</label>
-                <input id="cm-wa" x-model="customerPriceForm.phone_wa" type="tel" placeholder="628..." class="mt-1 min-h-[42px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3 text-xs tabular-nums">
-              </div>
-            </div>
-
-            <div class="grid grid-cols-2 gap-2.5">
-              <div>
-                <label for="cm-markup" class="block text-xs font-medium text-[var(--text-muted)]">Markup / Diskon Semua Barang (%)</label>
-                <input id="cm-markup" x-model="customerPriceForm.price_markup_pct" type="text" inputmode="decimal" placeholder="0 (mis. 10 = +10%)" class="mt-1 min-h-[42px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3 text-xs font-bold tabular-nums">
-                <p class="mt-1 text-[10px] text-[var(--text-muted)]">Contoh: <strong>10</strong> = up +10% (SPPG), <strong>0</strong> = normal</p>
-              </div>
-              <div>
-                <label for="cm-tier" class="block text-xs font-medium text-[var(--text-muted)]">Tier Bawaan</label>
-                <select id="cm-tier" x-model="customerPriceForm.default_tier" class="mt-1 min-h-[42px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3 text-xs font-semibold">
-                  <option value="CUSTOM">Harga Khusus (SPPG/Instansi)</option>
-                  <option value="WHOLESALE">Harga Grosir Langganan</option>
-                  <option value="RETAIL">Harga Normal</option>
-                </select>
-              </div>
-            </div>
-
-            <!-- Per-Product Specific Custom Prices -->
-            <div class="space-y-2.5 border-t border-[var(--border-subtle)] pt-3.5">
-              <div class="flex items-center justify-between">
-                <span class="text-xs font-bold text-[var(--text-primary)]">Harga Khusus per Barang (Opsional)</span>
-                <span class="text-[11px] text-[var(--text-muted)]" x-text="customerCustomPriceEntries.length + ' barang'"></span>
-              </div>
-
-              <div class="grid grid-cols-1 gap-2 sm:grid-cols-12">
-                <select x-model="customerPriceForm.add_product_id" @change="onCustomerPriceProductChange()" aria-label="Pilih barang" class="min-h-[40px] rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs font-semibold sm:col-span-5">
-                  <template x-for="p in products" :key="'cm-p-' + p.id">
-                    <option :value="p.id" x-text="p.name"></option>
-                  </template>
-                </select>
-                <div class="grid grid-cols-3 gap-1.5 sm:col-span-7">
-                  <select x-model="customerPriceForm.add_unit" aria-label="Pilih satuan" class="min-h-[40px] rounded-xl bg-[var(--canvas-subtle)] px-2 text-xs font-bold">
-                    <template x-for="u in (customerPriceSelectedProduct?.units || [])" :key="'cm-u-' + u.unit">
-                      <option :value="u.unit" x-text="u.unit"></option>
-                    </template>
-                  </select>
-                  <input x-model="customerPriceForm.add_price" type="text" inputmode="numeric" placeholder="Rp khusus" class="min-h-[40px] rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs font-bold tabular-nums">
-                  <button type="button" @click="addCustomerCustomPriceEntry()" class="min-h-[40px] rounded-full bg-[var(--wise-mint)] px-3 text-xs font-bold text-[#163300] dark:text-[#9FE870]">+ Tambah</button>
-                </div>
-              </div>
-
-              <template x-if="customerCustomPriceEntries.length > 0">
-                <ul class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
-                  <template x-for="entry in customerCustomPriceEntries" :key="entry.key">
-                    <li class="flex items-center justify-between gap-2 py-2 text-xs">
-                      <div class="min-w-0">
-                        <div class="truncate font-semibold text-[var(--text-primary)]" x-text="entry.productName + ' (' + entry.unit + ')'"></div>
-                        <div class="text-[11px] text-[var(--text-muted)]">
-                          Normal <span class="tabular-nums" x-text="formatRp(entry.normalPrice)"></span> → Khusus <strong class="tabular-nums text-[#163300] dark:text-[#9FE870]" x-text="formatRp(entry.customPrice)"></strong>
-                        </div>
-                      </div>
-                      <button type="button" @click="removeCustomerCustomPriceEntry(entry.key)" class="shrink-0 text-[11px] font-semibold text-[var(--status-unpaid)]">Hapus</button>
-                    </li>
-                  </template>
-                </ul>
-              </template>
-            </div>
-
-            <template x-if="customerPriceForm.error">
-              <p role="alert" class="text-xs font-semibold text-[var(--status-unpaid)]" x-text="customerPriceForm.error"></p>
-            </template>
-
-            <button type="submit" class="min-h-[48px] w-full rounded-full bg-[#9FE870] text-sm font-bold text-[#163300]">Simpan Harga Pelanggan</button>
-          </form>
-        </template>
-      </div>
     </dialog>
 
     <!-- Owner Report Drilldown Dialog (Period-Aware + Search + Pagination + Export CSV) -->
