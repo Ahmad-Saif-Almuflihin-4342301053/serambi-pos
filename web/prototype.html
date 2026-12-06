@@ -1760,7 +1760,7 @@
 
                       <!-- Batch Picker (Kasir pilih Stok Lama vs Stok Baru saat ada >1 batch aktif; ZERO HPP untuk STAFF!) -->
                       <template x-if="sellableBatchesFor(item.product_id).length > 1">
-                        <div class="mt-2 flex flex-wrap items-center gap-1.5">
+                        <div data-tour="cart-batch-picker" class="mt-2 flex flex-wrap items-center gap-1.5">
                           <span class="text-[11px] font-medium text-[var(--text-muted)]">Ambil dari:</span>
                           <template x-for="(b, bIdx) in sellableBatchesFor(item.product_id)" :key="b.code">
                             <button
