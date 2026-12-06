@@ -520,7 +520,7 @@
           </template>
 
           <!-- ===================================================== -->
-          <!-- KAMAR 3: LACI KAS (Kamar Sendiri + Histori Shift!)    -->
+          <!-- KAMAR 3: LACI KAS (Selaras Beranda + 2-Kolom Desktop) -->
           <!-- ===================================================== -->
           <template x-if="activeTab === 'laci'">
             <section aria-labelledby="h-laci" class="space-y-5">
@@ -528,206 +528,215 @@
                 <h1 id="h-laci" class="text-[26px] font-extrabold tracking-tight text-[var(--text-primary)]">Laci Kas</h1>
               </div>
 
-              <!-- KEADAAN 1: Laci Sedang Buka (1 Kartu Status + 2 Pil Aksi Bersih) -->
-              <template x-if="shift && shift.status === 'OPEN'">
-                <div class="space-y-5">
-                  <div class="wise-hero-card rounded-[22px] p-5 text-white">
-                    <div class="flex items-start justify-between gap-2">
-                      <div>
-                        <div class="text-xs text-white/75">Shift Aktif · Dibuka <span x-text="formatTimeHm(shift.opened_at)"></span></div>
-                        <div class="mt-0.5 text-lg font-extrabold" x-text="'PIC ' + shift.pic_name"></div>
-                      </div>
-                      <span class="rounded-full bg-white/15 px-3 py-1 text-[11px] font-semibold text-[#9FE870]">Aktif</span>
-                    </div>
-
-                    <div class="mt-4 flex flex-wrap items-baseline gap-5">
-                      <div>
-                        <div class="text-xl font-extrabold tabular-nums whitespace-nowrap" x-text="formatRp(shift.opening_cash)"></div>
-                        <div class="mt-0.5 text-[11px] text-white/70">Modal Receh Awal</div>
-                      </div>
-                      <template x-if="role === 'OWNER'">
-                        <div class="flex items-baseline gap-5">
-                          <div class="h-7 w-px bg-white/15"></div>
-                          <div>
-                            <div class="text-xl font-extrabold text-[#9FE870] tabular-nums whitespace-nowrap" x-text="formatRp(shift.expected_cash)"></div>
-                            <div class="mt-0.5 text-[11px] text-white/70">Seharusnya di Laci</div>
-                          </div>
+              <div class="space-y-6 lg:grid lg:grid-cols-12 lg:items-start lg:gap-8 lg:space-y-0">
+                <!-- KOLOM KIRI (7/12): Shift Aktif / Status Laci + QRIS + Kas Keluar -->
+                <div class="space-y-5 lg:col-span-7">
+                  <!-- KEADAAN 1: Laci Sedang Buka (1 Hero Dominan + 3 Sub-Metrik Ringkas, Persis Gaya Beranda) -->
+                  <template x-if="shift && shift.status === 'OPEN'">
+                    <div class="space-y-5">
+                      <div class="wise-hero-card rounded-[22px] p-5 text-white">
+                        <div class="flex items-center justify-between gap-2">
+                          <span class="text-xs font-medium text-white/75" x-text="role === 'OWNER' ? 'Seharusnya di Laci' : 'Modal Awal Shift'"></span>
+                          <span class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold text-[#9FE870]">
+                            <span class="h-1.5 w-1.5 rounded-full bg-[#9FE870]" aria-hidden="true"></span>
+                            <span x-text="shift.pic_name + ' · ' + formatTimeHm(shift.opened_at)"></span>
+                          </span>
                         </div>
-                      </template>
-                      <template x-if="role === 'STAFF'">
-                        <div class="flex items-baseline gap-5">
-                          <div class="h-7 w-px bg-white/15"></div>
-                          <div>
-                            <div class="text-sm font-bold text-white tabular-nums" x-text="shiftBreakdown(shift).cashOrders.length + ' nota tunai · ' + todaySummary.todayQrisCount + ' QRIS'"></div>
-                            <div class="mt-0.5 text-[11px] text-white/70" x-text="'Kas keluar ' + formatRp(shiftCashOutTotal(shift))"></div>
-                          </div>
-                        </div>
-                      </template>
-                    </div>
 
-                    <div class="mt-5 flex flex-wrap gap-2.5">
-                      <button
-                        type="button"
-                        @click="openCashOutDialog()"
-                        class="min-h-[42px] rounded-full bg-white/15 px-4 text-xs font-bold text-white transition hover:bg-white/25 active:scale-[0.98]">
-                        − Catat Kas Keluar
-                      </button>
-                      <button
-                        type="button"
-                        @click="openCloseShiftDialog()"
-                        class="min-h-[42px] rounded-full bg-[#9FE870] px-5 text-xs font-bold text-[#163300] transition hover:bg-[#8FE05E] active:scale-[0.98]">
-                        Tutup Laci
-                      </button>
-                    </div>
-                  </div>
+                        <!-- OWNER: 1 Hero Dominan + 3 Sub-Metrik Ringkas (Zero Duplikasi Rumus!) -->
+                        <template x-if="role === 'OWNER'">
+                          <div class="mt-2 space-y-4">
+                            <div class="text-3xl leading-none font-extrabold tabular-nums whitespace-nowrap" x-text="formatRp(shift.expected_cash)"></div>
 
-                  <!-- OWNER: Rumus Transparan Laci + QRIS Rekening Terpisah -->
-                  <template x-if="role === 'OWNER'">
-                    <div class="space-y-3">
-                      <div class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)] text-xs">
-                        <div class="flex items-center justify-between py-2.5">
-                          <span class="text-[var(--text-muted)]">Modal Awal</span>
-                          <strong class="tabular-nums text-[var(--text-primary)]" x-text="formatRp(shift.opening_cash)"></strong>
-                        </div>
-                        <div class="flex items-center justify-between py-2.5">
-                          <span class="text-[var(--text-muted)]">+ Tunai Masuk</span>
-                          <strong class="tabular-nums text-[var(--status-paid)]" x-text="'+' + formatRp(shiftBreakdown(shift).cashInTotal)"></strong>
-                        </div>
-                        <div class="flex items-center justify-between py-2.5">
-                          <span class="text-[var(--text-muted)]">− Kas Keluar</span>
-                          <strong class="tabular-nums text-[var(--status-unpaid)]" x-text="'−' + formatRp(shiftCashOutTotal(shift))"></strong>
-                        </div>
-                        <div class="flex items-center justify-between py-2.5 font-bold">
-                          <span class="text-[var(--text-primary)]">= Seharusnya di Laci</span>
-                          <strong class="text-sm tabular-nums text-[var(--text-primary)]" x-text="formatRp(shift.expected_cash)"></strong>
-                        </div>
-                      </div>
-
-                      <div class="flex items-center justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-surface)] px-4 py-3 text-xs">
-                        <div>
-                          <div class="font-bold text-[var(--text-primary)]">QRIS Hari Ini</div>
-                          <div class="text-[var(--text-muted)]">Di luar laci tunai</div>
-                        </div>
-                        <strong class="text-sm font-extrabold tabular-nums text-[var(--status-verify)]" x-text="formatRp(shiftBreakdown(shift).qrisInTotal)"></strong>
-                      </div>
-                    </div>
-                  </template>
-
-                  <!-- Kas Keluar Hari Ini -->
-                  <div class="space-y-2">
-                    <div class="flex items-center justify-between">
-                      <h2 class="text-sm font-bold text-[var(--text-primary)]">Kas Keluar Hari Ini</h2>
-                      <span class="text-xs font-semibold text-[var(--text-muted)] tabular-nums" x-text="shift.movements.length + ' catatan · ' + formatRp(shiftCashOutTotal(shift))"></span>
-                    </div>
-                    <template x-if="shift.movements.length === 0">
-                      <p class="border-y border-[var(--border-subtle)] py-5 text-center text-xs text-[var(--text-muted)]">Belum ada kas keluar hari ini.</p>
-                    </template>
-                    <ul class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]" x-show="shift.movements.length > 0">
-                      <template x-for="m in shift.movements" :key="m.id">
-                        <li class="flex items-center justify-between gap-3 py-3 text-sm">
-                          <div class="min-w-0">
-                            <div class="font-semibold text-[var(--text-primary)]" x-text="m.notes"></div>
-                            <div class="text-xs text-[var(--text-muted)]" x-text="formatTimeHm(m.created_at) + ' · ' + m.actor + ' · ' + m.proof_label"></div>
-                          </div>
-                          <strong class="shrink-0 tabular-nums text-[var(--status-unpaid)]" x-text="'−' + formatRp(m.amount)"></strong>
-                        </li>
-                      </template>
-                    </ul>
-                  </div>
-                </div>
-              </template>
-
-              <!-- KEADAAN 2: Laci Belum Dibuka / Terkunci Setelah Tutup -->
-              <template x-if="!shift || shift.status === 'CLOSED'">
-                <div class="space-y-4">
-                  <template x-if="lastClosedSummary">
-                    <div class="border-y border-[var(--border-subtle)] py-3.5 pl-3.5" style="border-left: 3px solid var(--status-paid);">
-                      <div class="text-sm font-bold text-[var(--text-primary)]">Laci Ditutup · <span x-text="lastClosedSummary.pic_name"></span></div>
-                      <template x-if="role === 'STAFF'">
-                        <p class="mt-1 text-xs text-[var(--text-body)]">
-                          Setoran fisik <strong x-text="formatRp(lastClosedSummary.actual_cash)"></strong> sudah tercatat &amp; laporan terkirim ke Owner.
-                        </p>
-                      </template>
-                      <template x-if="role === 'OWNER'">
-                        <div class="mt-2 grid grid-cols-3 gap-2 text-xs">
-                          <div><span class="text-[var(--text-muted)]">Sistem</span><div class="font-bold tabular-nums" x-text="formatRp(lastClosedSummary.expected_cash)"></div></div>
-                          <div><span class="text-[var(--text-muted)]">Fisik</span><div class="font-bold tabular-nums" x-text="formatRp(lastClosedSummary.actual_cash)"></div></div>
-                          <div><span class="text-[var(--text-muted)]">Selisih</span><div :class="lastClosedSummary.variance < 0 ? 'text-[var(--status-unpaid)]' : 'text-[var(--status-paid)]'" class="font-bold tabular-nums" x-text="lastClosedSummary.variance === 0 ? 'PAS' : formatRp(lastClosedSummary.variance)"></div></div>
-                        </div>
-                      </template>
-                    </div>
-                  </template>
-
-                  <div class="rounded-[22px] border border-[var(--border-subtle)] bg-[var(--canvas-surface)] p-5 text-center space-y-3">
-                    <template x-if="shiftLockedForStaffToday">
-                      <div class="space-y-2">
-                        <p class="text-sm font-bold text-[var(--text-primary)]">Laci hari ini sudah ditutup</p>
-                        <p class="text-xs text-[var(--text-muted)]">Setelah tutup shift, hanya <strong>Owner</strong> yang dapat membuka ulang laci di hari yang sama.</p>
-                      </div>
-                    </template>
-                    <template x-if="!shiftLockedForStaffToday">
-                      <div class="space-y-3">
-                        <p class="text-sm font-semibold text-[var(--text-primary)]" x-text="shift?.status === 'CLOSED' && role === 'OWNER' ? 'Laci sudah ditutup hari ini' : 'Laci kasir belum dibuka hari ini'"></p>
-                        <p class="text-xs text-[var(--text-muted)]">Buka shift dan catat modal uang receh awal sebelum mulai transaksi tunai.</p>
-                        <button type="button" @click="openOpenShiftDialog()" class="min-h-[46px] rounded-full bg-[#9FE870] px-6 text-sm font-bold text-[#163300] active:scale-[0.98]" x-text="shift?.status === 'CLOSED' && role === 'OWNER' ? 'Buka Ulang Laci (Owner)' : 'Buka Laci Hari Ini'"></button>
-                      </div>
-                    </template>
-                  </div>
-                </div>
-              </template>
-
-              <!-- HISTORI SHIFT LACI (Owner: Rincian Selisih, Staff: Read-Only Netral Tanpa Selisih!) -->
-              <template x-if="role === 'OWNER'">
-                <div class="space-y-2 pt-2">
-                  <div class="flex items-center justify-between">
-                    <h2 class="text-sm font-bold text-[var(--text-primary)]">Histori Shift Laci</h2>
-                    <span class="text-xs text-[var(--text-muted)]">Ketuk untuk rincian</span>
-                  </div>
-                  <ul class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
-                    <template x-for="sh in shiftHistory" :key="sh.id">
-                      <li>
-                        <button
-                          type="button"
-                          @click="openShiftDetail(sh)"
-                          class="flex min-h-[64px] w-full items-center justify-between gap-3 py-3 pl-3 text-left transition hover:opacity-80"
-                          :style="'border-left: 3px solid ' + (sh.variance === 0 ? 'var(--status-paid)' : 'var(--status-unpaid)')">
-                          <div class="min-w-0">
-                            <div class="text-sm font-bold text-[var(--text-primary)]" x-text="formatShortDate(sh.closed_at || sh.opened_at) + ' · ' + sh.pic_name"></div>
-                            <div class="text-xs text-[var(--text-muted)]" x-text="formatTimeHm(sh.opened_at) + '–' + formatTimeHm(sh.closed_at) + ' · Kas keluar ' + formatRp(shiftCashOutTotal(sh))"></div>
-                          </div>
-                          <div class="flex shrink-0 items-center gap-2 text-right">
-                            <div>
-                              <div class="text-sm font-extrabold tabular-nums text-[var(--text-primary)]" x-text="formatRp(sh.actual_cash)"></div>
-                              <div :class="sh.variance === 0 ? 'text-[var(--status-paid)]' : 'text-[var(--status-unpaid)]'" class="text-[11px] font-bold tabular-nums" x-text="sh.variance === 0 ? 'PAS' : 'Selisih ' + formatRp(sh.variance)"></div>
+                            <div class="flex items-baseline gap-3.5 sm:gap-5">
+                              <div class="min-w-0">
+                                <div class="text-sm sm:text-base font-bold tabular-nums whitespace-nowrap" x-text="'Rp ' + formatCompactRp(shift.opening_cash)"></div>
+                                <div class="mt-0.5 text-[11px] whitespace-nowrap text-white/70">Modal Awal</div>
+                              </div>
+                              <div class="h-7 w-px shrink-0 bg-white/15"></div>
+                              <div class="min-w-0">
+                                <div class="text-sm sm:text-base font-bold text-[#9FE870] tabular-nums whitespace-nowrap" x-text="'+Rp ' + formatCompactRp(shiftBreakdown(shift).cashInTotal)"></div>
+                                <div class="mt-0.5 text-[11px] whitespace-nowrap text-white/70">Tunai Masuk</div>
+                              </div>
+                              <div class="h-7 w-px shrink-0 bg-white/15"></div>
+                              <div class="min-w-0">
+                                <div class="text-sm sm:text-base font-bold tabular-nums whitespace-nowrap" x-text="shiftCashOutTotal(shift) > 0 ? '−Rp ' + formatCompactRp(shiftCashOutTotal(shift)) : 'Rp 0'"></div>
+                                <div class="mt-0.5 text-[11px] whitespace-nowrap text-white/70">Kas Keluar</div>
+                              </div>
                             </div>
-                            <span class="text-[var(--text-muted)]" aria-hidden="true">›</span>
                           </div>
-                        </button>
-                      </li>
-                    </template>
-                  </ul>
-                </div>
-              </template>
+                        </template>
 
-              <template x-if="role === 'STAFF' && shiftHistory.length > 0">
-                <div class="space-y-2 pt-2">
-                  <div class="flex items-center justify-between">
-                    <h2 class="text-sm font-bold text-[var(--text-primary)]">Shift Sebelumnya</h2>
-                    <span class="text-xs text-[var(--text-muted)]">Rekap setoran</span>
-                  </div>
-                  <ul class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
-                    <template x-for="sh in shiftHistory" :key="sh.id">
-                      <li class="flex min-h-[58px] items-center justify-between gap-3 py-3 pl-3" style="border-left: 3px solid var(--status-paid);">
-                        <div class="min-w-0">
-                          <div class="text-sm font-bold text-[var(--text-primary)]" x-text="formatShortDate(sh.closed_at || sh.opened_at) + ' · ' + sh.pic_name"></div>
-                          <div class="text-xs text-[var(--text-muted)]" x-text="formatTimeHm(sh.opened_at) + '–' + formatTimeHm(sh.closed_at) + ' · Kas keluar ' + formatRp(shiftCashOutTotal(sh))"></div>
+                        <!-- STAFF: Blind Count (Hanya Modal Awal + Aktivitas, Zero Bocoran Saldo Laci!) -->
+                        <template x-if="role === 'STAFF'">
+                          <div class="mt-2 space-y-4">
+                            <div class="text-3xl leading-none font-extrabold tabular-nums whitespace-nowrap" x-text="formatRp(shift.opening_cash)"></div>
+
+                            <div class="flex items-baseline gap-3.5 sm:gap-5">
+                              <div class="min-w-0">
+                                <div class="text-sm sm:text-base font-bold tabular-nums whitespace-nowrap" x-text="shiftBreakdown(shift).cashOrders.length + ' nota'"></div>
+                                <div class="mt-0.5 text-[11px] whitespace-nowrap text-white/70">Tunai</div>
+                              </div>
+                              <div class="h-7 w-px shrink-0 bg-white/15"></div>
+                              <div class="min-w-0">
+                                <div class="text-sm sm:text-base font-bold tabular-nums whitespace-nowrap" x-text="todaySummary.todayQrisCount + ' nota'"></div>
+                                <div class="mt-0.5 text-[11px] whitespace-nowrap text-white/70">QRIS</div>
+                              </div>
+                              <div class="h-7 w-px shrink-0 bg-white/15"></div>
+                              <div class="min-w-0">
+                                <div class="text-sm sm:text-base font-bold tabular-nums whitespace-nowrap" x-text="'Rp ' + formatCompactRp(shiftCashOutTotal(shift))"></div>
+                                <div class="mt-0.5 text-[11px] whitespace-nowrap text-white/70">Kas Keluar</div>
+                              </div>
+                            </div>
+                          </div>
+                        </template>
+
+                        <div class="mt-5 flex flex-wrap gap-2.5">
+                          <button
+                            type="button"
+                            @click="openCashOutDialog()"
+                            class="min-h-[42px] rounded-full bg-white/15 px-4 text-xs font-bold text-white transition hover:bg-white/25 active:scale-[0.98]">
+                            − Kas Keluar
+                          </button>
+                          <button
+                            type="button"
+                            @click="openCloseShiftDialog()"
+                            class="min-h-[42px] rounded-full bg-[#9FE870] px-5 text-xs font-bold text-[#163300] transition hover:bg-[#8FE05E] active:scale-[0.98]">
+                            Tutup Laci
+                          </button>
                         </div>
-                        <span class="shrink-0 rounded-full bg-[var(--canvas-subtle)] px-3 py-1 text-[11px] font-semibold text-[var(--status-paid)]">Sudah Disetor</span>
-                      </li>
-                    </template>
-                  </ul>
+                      </div>
+
+                      <!-- OWNER: Catatan Terpisah QRIS Hari Ini (Open Canvas 3px Accent, Tanpa Kotak Tambahan) -->
+                      <template x-if="role === 'OWNER'">
+                        <div class="flex items-center justify-between gap-3 border-y border-[var(--border-subtle)] py-3 pl-3 text-xs" style="border-left: 3px solid var(--status-verify);">
+                          <div class="min-w-0">
+                            <div class="font-bold text-[var(--text-primary)]">QRIS Hari Ini</div>
+                            <div class="text-[var(--text-muted)]">Di luar laci tunai</div>
+                          </div>
+                          <strong class="shrink-0 whitespace-nowrap text-sm font-extrabold tabular-nums text-[var(--status-verify)]" x-text="formatRp(shiftBreakdown(shift).qrisInTotal)"></strong>
+                        </div>
+                      </template>
+
+                      <!-- Kas Keluar Hari Ini -->
+                      <div class="space-y-2">
+                        <div class="flex items-center justify-between">
+                          <h2 class="text-sm font-bold text-[var(--text-primary)]">Kas Keluar Hari Ini</h2>
+                          <span class="text-xs font-semibold text-[var(--text-muted)] tabular-nums" x-text="shift.movements.length > 1 ? shift.movements.length + ' catatan · ' + formatRp(shiftCashOutTotal(shift)) : shift.movements.length + ' catatan'"></span>
+                        </div>
+                        <template x-if="shift.movements.length === 0">
+                          <p class="border-y border-[var(--border-subtle)] py-5 text-center text-xs text-[var(--text-muted)]">Belum ada kas keluar hari ini.</p>
+                        </template>
+                        <ul class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]" x-show="shift.movements.length > 0">
+                          <template x-for="m in shift.movements" :key="m.id">
+                            <li class="flex items-center justify-between gap-3 py-3 text-sm">
+                              <div class="min-w-0">
+                                <div class="font-semibold text-[var(--text-primary)]" x-text="m.notes"></div>
+                                <div class="truncate text-xs text-[var(--text-muted)]" x-text="formatTimeHm(m.created_at) + ' · ' + m.actor + (m.proof_label ? ' · Ada foto' : '')"></div>
+                              </div>
+                              <strong class="shrink-0 whitespace-nowrap tabular-nums text-[var(--status-unpaid)]" x-text="'−' + formatRp(m.amount)"></strong>
+                            </li>
+                          </template>
+                        </ul>
+                      </div>
+                    </div>
+                  </template>
+
+                  <!-- KEADAAN 2: Laci Belum Dibuka / Terkunci Setelah Tutup -->
+                  <template x-if="!shift || shift.status === 'CLOSED'">
+                    <div class="space-y-4">
+                      <template x-if="lastClosedSummary">
+                        <div class="border-y border-[var(--border-subtle)] py-3.5 pl-3.5" style="border-left: 3px solid var(--status-paid);">
+                          <div class="text-sm font-bold text-[var(--text-primary)]">Laci Ditutup · <span x-text="lastClosedSummary.pic_name"></span></div>
+                          <template x-if="role === 'STAFF'">
+                            <p class="mt-1 text-xs text-[var(--text-body)]">
+                              Setoran fisik <strong x-text="formatRp(lastClosedSummary.actual_cash)"></strong> sudah tercatat &amp; terkirim ke Owner.
+                            </p>
+                          </template>
+                          <template x-if="role === 'OWNER'">
+                            <div class="mt-2 grid grid-cols-3 gap-2 text-xs">
+                              <div><span class="text-[var(--text-muted)]">Sistem</span><div class="font-bold tabular-nums" x-text="formatRp(lastClosedSummary.expected_cash)"></div></div>
+                              <div><span class="text-[var(--text-muted)]">Fisik</span><div class="font-bold tabular-nums" x-text="formatRp(lastClosedSummary.actual_cash)"></div></div>
+                              <div><span class="text-[var(--text-muted)]">Selisih</span><div :class="lastClosedSummary.variance < 0 ? 'text-[var(--status-unpaid)]' : 'text-[var(--status-paid)]'" class="font-bold tabular-nums" x-text="lastClosedSummary.variance === 0 ? 'PAS' : formatRp(lastClosedSummary.variance)"></div></div>
+                            </div>
+                          </template>
+                        </div>
+                      </template>
+
+                      <div class="rounded-[22px] border border-[var(--border-subtle)] bg-[var(--canvas-surface)] p-5 text-center space-y-3">
+                        <template x-if="shiftLockedForStaffToday">
+                          <div class="space-y-2">
+                            <p class="text-sm font-bold text-[var(--text-primary)]">Laci hari ini sudah ditutup</p>
+                            <p class="text-xs text-[var(--text-muted)]">Hanya <strong>Owner</strong> yang dapat membuka ulang laci di hari yang sama.</p>
+                          </div>
+                        </template>
+                        <template x-if="!shiftLockedForStaffToday">
+                          <div class="space-y-3">
+                            <p class="text-sm font-semibold text-[var(--text-primary)]" x-text="shift?.status === 'CLOSED' && role === 'OWNER' ? 'Laci sudah ditutup hari ini' : 'Laci kasir belum dibuka hari ini'"></p>
+                            <p class="text-xs text-[var(--text-muted)]">Catat modal receh awal sebelum mulai transaksi tunai.</p>
+                            <button type="button" @click="openOpenShiftDialog()" class="min-h-[46px] rounded-full bg-[#9FE870] px-6 text-sm font-bold text-[#163300] active:scale-[0.98]" x-text="shift?.status === 'CLOSED' && role === 'OWNER' ? 'Buka Ulang Laci (Owner)' : 'Buka Laci Hari Ini'"></button>
+                          </div>
+                        </template>
+                      </div>
+                    </div>
+                  </template>
                 </div>
-              </template>
+
+                <!-- KOLOM KANAN (5/12): HISTORI SHIFT (Owner: Selisih, Staff: Netral) -->
+                <div class="lg:col-span-5">
+                  <template x-if="role === 'OWNER'">
+                    <div class="space-y-2">
+                      <div class="flex items-center justify-between">
+                        <h2 class="text-sm font-bold text-[var(--text-primary)]">Histori Shift</h2>
+                        <span class="text-xs font-semibold text-[var(--text-muted)] tabular-nums" x-text="shiftHistory.length + ' shift'"></span>
+                      </div>
+                      <ul class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
+                        <template x-for="sh in shiftHistory" :key="sh.id">
+                          <li>
+                            <button
+                              type="button"
+                              @click="openShiftDetail(sh)"
+                              class="flex min-h-[60px] w-full items-center justify-between gap-3 py-3 pl-3 text-left transition hover:opacity-80"
+                              :style="'border-left: 3px solid ' + (sh.variance === 0 ? 'var(--status-paid)' : 'var(--status-unpaid)')">
+                              <div class="min-w-0">
+                                <div class="truncate text-sm font-bold text-[var(--text-primary)]" x-text="formatShortDate(sh.closed_at || sh.opened_at) + ' · ' + sh.pic_name"></div>
+                                <div class="truncate text-xs text-[var(--text-muted)]" x-text="formatTimeHm(sh.opened_at) + '–' + formatTimeHm(sh.closed_at) + ' · Keluar Rp ' + formatCompactRp(shiftCashOutTotal(sh))"></div>
+                              </div>
+                              <div class="flex shrink-0 items-center gap-2 text-right whitespace-nowrap">
+                                <div>
+                                  <div class="text-sm font-extrabold tabular-nums text-[var(--text-primary)]" x-text="formatRp(sh.actual_cash)"></div>
+                                  <div :class="sh.variance === 0 ? 'text-[var(--status-paid)]' : 'text-[var(--status-unpaid)]'" class="text-[11px] font-bold tabular-nums" x-text="sh.variance === 0 ? 'PAS' : 'Selisih ' + formatRp(sh.variance)"></div>
+                                </div>
+                                <span class="text-[var(--text-muted)]" aria-hidden="true">›</span>
+                              </div>
+                            </button>
+                          </li>
+                        </template>
+                      </ul>
+                    </div>
+                  </template>
+
+                  <template x-if="role === 'STAFF' && shiftHistory.length > 0">
+                    <div class="space-y-2">
+                      <div class="flex items-center justify-between">
+                        <h2 class="text-sm font-bold text-[var(--text-primary)]">Shift Sebelumnya</h2>
+                        <span class="text-xs font-semibold text-[var(--text-muted)] tabular-nums" x-text="shiftHistory.length + ' shift'"></span>
+                      </div>
+                      <ul class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
+                        <template x-for="sh in shiftHistory" :key="sh.id">
+                          <li class="flex min-h-[58px] items-center justify-between gap-3 py-3 pl-3" style="border-left: 3px solid var(--status-paid);">
+                            <div class="min-w-0">
+                              <div class="truncate text-sm font-bold text-[var(--text-primary)]" x-text="formatShortDate(sh.closed_at || sh.opened_at) + ' · ' + sh.pic_name"></div>
+                              <div class="truncate text-xs text-[var(--text-muted)]" x-text="formatTimeHm(sh.opened_at) + '–' + formatTimeHm(sh.closed_at) + ' · Keluar Rp ' + formatCompactRp(shiftCashOutTotal(sh))"></div>
+                            </div>
+                            <span class="shrink-0 rounded-full bg-[var(--canvas-subtle)] px-3 py-1 text-[11px] font-semibold text-[var(--status-paid)]">Disetor</span>
+                          </li>
+                        </template>
+                      </ul>
+                    </div>
+                  </template>
+                </div>
+              </div>
             </section>
           </template>
 
@@ -2080,7 +2089,7 @@
                     </template>
                     <div class="min-w-0">
                       <div class="truncate text-xs font-semibold text-[var(--text-primary)]" x-text="m.notes"></div>
-                      <div class="text-[11px] text-[var(--text-muted)]" x-text="formatTimeHm(m.created_at) + ' · ' + m.proof_label"></div>
+                      <div class="text-[11px] text-[var(--text-muted)]" x-text="formatTimeHm(m.created_at) + (m.proof_label ? ' · Ada foto nota' : '')"></div>
                     </div>
                   </div>
                   <strong class="shrink-0 text-xs tabular-nums text-[var(--status-unpaid)]" x-text="'−' + formatRp(m.amount)"></strong>
