@@ -1,0 +1,261 @@
+@import "tailwindcss";
+@source "../prototype.html";
+@source "../static/js/app.js";
+
+:root {
+  color-scheme: light dark;
+  --wise-forest: #163300;
+  --wise-forest-mid: #234B07;
+  --wise-lime: #9FE870;
+  --wise-lime-hover: #8FE05E;
+  --wise-mint: #EAF4E2;
+  --wise-mint-hover: #DFECCF;
+
+  --canvas-bg: #FFFFFF;
+  --canvas-desktop: #F6F7F5;
+  --canvas-surface: #FFFFFF;
+  --canvas-subtle: #F2F4F2;
+  --border-subtle: #ECEEEB;
+  --border-strong: #DCE0DA;
+  --text-primary: #0E0F0C;
+  --text-body: #454745;
+  --text-muted: #6A6C6A;
+  --text-subtle: #8E938C;
+
+  --status-paid: #163300;
+  --status-pending: #B45309;
+  --status-verify: #0369A1;
+  --status-unpaid: #BE123C;
+  --status-void: #6A6C6A;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    --canvas-bg: #0F172A;
+    --canvas-desktop: #0B1220;
+    --canvas-surface: #1E293B;
+    --canvas-subtle: #293548;
+    --border-subtle: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --text-primary: #F8FAFC;
+    --text-body: #CBD5E1;
+    --text-muted: #94A3B8;
+    --text-subtle: #64748B;
+    --wise-mint: rgba(159, 232, 112, 0.16);
+    --wise-mint-hover: rgba(159, 232, 112, 0.24);
+    --status-paid: #9FE870;
+    --status-pending: #FBBF24;
+    --status-verify: #38BDF8;
+    --status-unpaid: #FB7185;
+    --status-void: #94A3B8;
+  }
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+  --canvas-bg: #0F172A;
+  --canvas-desktop: #0B1220;
+  --canvas-surface: #1E293B;
+  --canvas-subtle: #293548;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --text-primary: #F8FAFC;
+  --text-body: #CBD5E1;
+  --text-muted: #94A3B8;
+  --text-subtle: #64748B;
+  --wise-mint: rgba(159, 232, 112, 0.16);
+  --wise-mint-hover: rgba(159, 232, 112, 0.24);
+  --status-paid: #9FE870;
+  --status-pending: #FBBF24;
+  --status-verify: #38BDF8;
+  --status-unpaid: #FB7185;
+  --status-void: #94A3B8;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+}
+
+html, body {
+  background-color: var(--canvas-bg);
+  color: var(--text-primary);
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (min-width: 1024px) {
+  body {
+    background-color: var(--canvas-desktop);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+input, textarea, select {
+  font-size: max(1rem, 1em);
+}
+
+:where(a:any-link, button, input, select, textarea):focus-visible {
+  outline: 3px solid var(--wise-lime);
+  outline-offset: 2px;
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+.wise-hero-card {
+  background: linear-gradient(135deg, #163300 0%, #244D08 60%, #1B3B05 100%);
+}
+
+/* Wise-style Full-Screen on Mobile, Centered 520px Modal on Desktop */
+dialog.wise-modal {
+  margin: 0;
+  width: 100%;
+  max-width: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+  border: none;
+  border-radius: 0;
+  background-color: var(--canvas-surface);
+  color: var(--text-primary);
+  padding: 0;
+}
+
+@media (min-width: 1024px) {
+  dialog.wise-modal {
+    margin: auto;
+    width: 100%;
+    max-width: 34rem;
+    height: auto;
+    max-height: 88dvh;
+    border: 1px solid var(--border-subtle);
+    border-radius: 1.5rem;
+  }
+}
+
+dialog.wise-modal[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Compact Sheet for Quick Actions */
+dialog.wise-sheet {
+  margin: auto auto 0 auto;
+  width: 100%;
+  max-width: 32rem;
+  max-height: 88dvh;
+  border: 1px solid var(--border-subtle);
+  border-bottom: none;
+  border-radius: 1.5rem 1.5rem 0 0;
+  background-color: var(--canvas-surface);
+  color: var(--text-primary);
+  padding: 0;
+}
+
+@media (min-width: 1024px) {
+  dialog.wise-sheet {
+    margin: auto;
+    border-bottom: 1px solid var(--border-subtle);
+    border-radius: 1.5rem;
+  }
+}
+
+dialog.wise-sheet[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background: rgba(14, 15, 12, 0.48);
+  backdrop-filter: blur(2px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+@keyframes gentle-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-4px); }
+  75% { transform: translateX(4px); }
+}
+
+.animate-shake {
+  animation: gentle-shake 0.25s ease-in-out;
+}
+
+[x-cloak] {
+  display: none !important;
+}
+
+/* Top-layer toast host so toasts stay visible ABOVE <dialog>.showModal() */
+.wise-toast-host {
+  position: fixed;
+  inset: auto 0 5rem 0;
+  margin: 0 auto;
+  width: 100%;
+  max-width: 28rem;
+  padding: 0 1rem;
+  border: none;
+  background: transparent;
+  overflow: visible;
+  pointer-events: none;
+}
+
+@media (min-width: 1024px) {
+  .wise-toast-host {
+    bottom: 1.5rem;
+  }
+}
+
+.wise-toast-host:popover-open {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* 58mm Thermal Receipt Print Layout */
+.print-only {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: 58mm auto;
+    margin: 2mm;
+  }
+  body > *:not(.print-only) {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+    width: 54mm;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+    line-height: 1.35;
+    color: #000000;
+    background: #FFFFFF;
+  }
+}

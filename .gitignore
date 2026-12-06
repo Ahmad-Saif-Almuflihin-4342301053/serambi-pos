@@ -1,0 +1,27 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Database Dumps, Private Backups & Real Store Data (NEVER commit!)
+*.i4bu
+*.sql
+*.dump
+*.csv
+storage/private/
+
+# Build Artifacts & Dependencies
+node_modules/
+dist/
+bin/
+*.exe
+*.out
+*.log

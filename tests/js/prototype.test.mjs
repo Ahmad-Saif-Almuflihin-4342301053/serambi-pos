@@ -1,0 +1,548 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { parseQuickType, matchCatalog } from '../../web/static/js/quickTypeParser.js';
+import {
+  crc16Ccitt,
+  parseTlv,
+  validateQrisPayload,
+  generateDynamicQris,
+  extractQrisMeta,
+} from '../../web/static/js/qrisEmvco.js';
+import {
+  DUMMY_PRODUCTS,
+  DUMMY_STORE,
+  DUMMY_CUSTOMERS,
+  DUMMY_INITIAL_ORDERS,
+  DUMMY_SHIFT_HISTORY,
+} from '../../web/static/js/mockData.js';
+import {
+  resolveUnitPrice,
+  orderDisplayTitle,
+  orderDisplaySubtitle,
+  toLocalDateKey,
+  filterOrdersByPeriod,
+  buildProductSalesReport,
+  buildSalesCsv,
+  buildShiftCashCsv,
+  computeFinancialSummary,
+  productNearestExpiryDays,
+  sortBatchesFefo,
+  formatStockBreakdown,
+  formatUnitPriceBreakdown,
+  formatBatchAllocations,
+  computeStockInConversion,
+  parseAndValidateBatches,
+  deductFromBatchesFefo,
+  restoreToBatches,
+  parseAndValidateUnits,
+  STORE_UNITS,
+} from '../../web/static/js/app.js';
+
+test('quickTypeParser handles leading qty + unit + query', () => {
+  const res = parseQuickType('2 dus cup');
+  assert.equal(res.qty, 2);
+  assert.equal(res.unitHint, 'DUS');
+  assert.equal(res.query, 'cup');
+});
+
+test('quickTypeParser handles trailing qty + unit', () => {
+  const res = parseQuickType('cup 2 dus');
+  assert.equal(res.qty, 2);
+  assert.equal(res.unitHint, 'DUS');
+  assert.equal(res.query, 'cup');
+});
+
+test('quickTypeParser resolves Indonesian unit aliases (renceng, bks, lsn, ktg)', () => {
+  const renceng = parseQuickType('3 renceng kopi');
+  assert.deepEqual({ qty: renceng.qty, unit: renceng.unitHint, q: renceng.query }, {
+    qty: 3,
+    unit: 'RENTENG',
+    q: 'kopi',
+  });
+
+  const bks = parseQuickType('2 bks rokok');
+  assert.equal(bks.unitHint, 'BUNGKUS');
+  assert.equal(bks.qty, 2);
+
+  const lsn = parseQuickType('1 lsn tisu');
+  assert.equal(lsn.unitHint, 'LUSIN');
+
+  const ktg = parseQuickType('4 ktg plastik');
+  assert.equal(ktg.unitHint, 'PAK');
+});
+
+test('quickTypeParser handles decimal quantities (dot and comma)', () => {
+  const dotRes = parseQuickType('0.5 kg gula');
+  assert.equal(dotRes.qty, 0.5);
+  assert.equal(dotRes.unitHint, 'KG');
+  assert.equal(dotRes.query, 'gula');
+
+  const commaRes = parseQuickType('1,5 kg gula');
+  assert.equal(commaRes.qty, 1.5);
+  assert.equal(commaRes.unitHint, 'KG');
+  assert.equal(commaRes.query, 'gula');
+});
+
+test('quickTypeParser handles multiplier syntax (3x mika) and bare SKU codes', () => {
+  const mul = parseQuickType('3x mika');
+  assert.equal(mul.qty, 3);
+  assert.equal(mul.unitHint, null);
+  assert.equal(mul.query, 'mika');
+
+  const sku = parseQuickType('MIKA-2C');
+  assert.equal(sku.qty, 1);
+  assert.equal(sku.unitHint, null);
+  assert.equal(sku.query, 'MIKA-2C');
+});
+
+test('matchCatalog selects matching product, unit, and qty cleanly', () => {
+  const dusMatch = matchCatalog(DUMMY_PRODUCTS, '2 dus cup');
+  assert.ok(dusMatch.length > 0);
+  assert.equal(dusMatch[0].product.sku, 'CUP-120ML');
+  assert.equal(dusMatch[0].selectedUnit.unit, 'DUS');
+  assert.equal(dusMatch[0].qty, 2);
+  assert.equal(dusMatch[0].unitMatched, true);
+
+  const exactSku = matchCatalog(DUMMY_PRODUCTS, 'MIKA-2C');
+  assert.equal(exactSku[0].product.sku, 'MIKA-2C');
+  assert.equal(exactSku[0].selectedUnit.unit, 'PAK');
+  assert.equal(exactSku[0].qty, 1);
+
+  const barcodeHit = matchCatalog(DUMMY_PRODUCTS, '8990001000012');
+  assert.equal(barcodeHit[0].product.sku, 'CUP-120ML');
+  assert.equal(barcodeHit[0].selectedUnit.unit, 'DUS');
+});
+
+test('matchCatalog preserves numeric product codes like 120ml or 18 VINS without treating leading digits as qty', () => {
+  const synthetic = [
+    ...DUMMY_PRODUCTS,
+    {
+      id: 99,
+      sku: '18 VINS',
+      name: 'Mika 18 Vins',
+      rack: 'RAK A1',
+      base_unit: 'PAK',
+      units: [{ unit: 'PAK', conversion: 1, barcode: null, retail_price: 5000, wholesale_price: 4500 }],
+    },
+  ];
+  const res120 = matchCatalog(synthetic, '120ml');
+  assert.equal(res120[0].product.sku, 'CUP-120ML');
+  assert.equal(res120[0].qty, 1);
+
+  const res18 = matchCatalog(synthetic, '18 vins');
+  assert.equal(res18[0].product.sku, '18 VINS');
+  assert.equal(res18[0].qty, 1);
+});
+
+test('qrisEmvco CRC16-CCITT matches official EMVCo test vector', () => {
+  // Known standard EMVCo CRC16-CCITT test vector over "123456789" -> "29B1"
+  assert.equal(crc16Ccitt('123456789'), '29B1');
+});
+
+test('qrisEmvco validates dummy static QRIS and converts to valid dynamic QRIS', () => {
+  const staticCheck = validateQrisPayload(DUMMY_STORE.staticQris);
+  assert.equal(staticCheck.valid, true, staticCheck.error);
+
+  const dyn = generateDynamicQris(DUMMY_STORE.staticQris, 15000);
+  const dynCheck = validateQrisPayload(dyn);
+  assert.equal(dynCheck.valid, true, dynCheck.error);
+
+  const tags = parseTlv(dyn);
+  const tag01 = tags.find((t) => t.tag === '01');
+  const tag54 = tags.find((t) => t.tag === '54');
+  const tag63 = tags.find((t) => t.tag === '63');
+
+  assert.equal(tag01?.value, '12');
+  assert.equal(tag54?.value, '15000');
+  assert.equal(tag54?.length, 5);
+  assert.ok(dyn.includes('5405150005802ID'));
+  assert.equal(tag63?.value, crc16Ccitt(dyn.slice(0, -4)));
+
+  const meta = extractQrisMeta(dyn);
+  assert.equal(meta.merchantName, 'TOKO SERAMBI BERKAH');
+  assert.equal(meta.isDynamic, true);
+  assert.equal(meta.amount, 15000);
+});
+
+test('qrisEmvco rejects zero/negative amounts and corrupted payloads', () => {
+  assert.throws(() => generateDynamicQris(DUMMY_STORE.staticQris, 0));
+  assert.throws(() => generateDynamicQris(DUMMY_STORE.staticQris, -5000));
+  assert.throws(() => generateDynamicQris(DUMMY_STORE.staticQris.slice(0, -4) + '0000', 10000));
+});
+
+test('resolveUnitPrice supports optional wholesale min_qty, unit-only pricing, and single-price items', () => {
+  const retailCust = DUMMY_CUSTOMERS[0]; // Pembeli Umum (RETAIL)
+  const b2bCust = DUMMY_CUSTOMERS[1]; // Dapur Melati (WHOLESALE)
+
+  // 1. Multi-unit without wholesale discount (Cup Puding DUS/SLOP/PCS)
+  const cup = DUMMY_PRODUCTS.find((p) => p.sku === 'CUP-120ML');
+  const cupDus = cup.units.find((u) => u.unit === 'DUS');
+  assert.deepEqual(resolveUnitPrice(cupDus, 1, retailCust), { price: 315000, isWholesale: false, reason: '' });
+  assert.deepEqual(resolveUnitPrice(cupDus, 5, b2bCust), { price: 315000, isWholesale: false, reason: '' });
+
+  // 2. Single-price item without wholesale discount (Mika 2C)
+  const mika = DUMMY_PRODUCTS.find((p) => p.sku === 'MIKA-2C');
+  assert.deepEqual(resolveUnitPrice(mika.units[0], 20, b2bCust), { price: 42000, isWholesale: false, reason: '' });
+
+  // 3. Optional wholesale min_qty (Plastik PP 1kg: >= 10 PAK -> Rp 6.800)
+  const plastik = DUMMY_PRODUCTS.find((p) => p.sku === 'PLK-BOYO-1KG');
+  const plastikPak = plastik.units.find((u) => u.unit === 'PAK');
+  assert.deepEqual(resolveUnitPrice(plastikPak, 9, retailCust), { price: 7500, isWholesale: false, reason: '' });
+  assert.deepEqual(resolveUnitPrice(plastikPak, 10, retailCust), {
+    price: 6800,
+    isWholesale: true,
+    reason: 'Grosir ≥ 10 PAK',
+  });
+  assert.deepEqual(resolveUnitPrice(plastikPak, 1, b2bCust), {
+    price: 6800,
+    isWholesale: true,
+    reason: 'Harga Langganan',
+  });
+});
+
+test('matchCatalog matches handwritten marker-code aliases like segitiga and boyo', () => {
+  const sgt = matchCatalog(DUMMY_PRODUCTS, 'segitiga');
+  assert.ok(sgt.length > 0);
+  assert.equal(sgt[0].product.sku, 'TPG-SGT-1KG');
+  assert.equal(sgt[0].qty, 1);
+
+  const sgtQty = matchCatalog(DUMMY_PRODUCTS, '5 kg segitiga');
+  assert.equal(sgtQty[0].product.sku, 'TPG-SGT-1KG');
+  assert.equal(sgtQty[0].selectedUnit.unit, 'KG');
+  assert.equal(sgtQty[0].qty, 5);
+
+  const boyo = matchCatalog(DUMMY_PRODUCTS, 'boyo 1kg');
+  assert.equal(boyo[0].product.sku, 'PLK-BOYO-1KG');
+});
+
+test('orderDisplayTitle shows named customer first and queue_label for Pembeli Umum', () => {
+  const b2bOrder = { customer_name: 'Dapur Melati', queue_label: 'Order WA Pagi' };
+  assert.equal(orderDisplayTitle(b2bOrder), 'Dapur Melati');
+  assert.equal(orderDisplaySubtitle(b2bOrder), 'Order WA Pagi');
+
+  const umumNamedQueue = { customer_name: 'Pembeli Umum', queue_label: 'Ibu Kerudung Biru' };
+  assert.equal(orderDisplayTitle(umumNamedQueue), 'Ibu Kerudung Biru');
+  assert.equal(orderDisplaySubtitle(umumNamedQueue), 'Pembeli Umum');
+});
+
+test('30-day dummy dataset aggregates consistently across today, 7d, and 30d + CSV export', () => {
+  assert.ok(DUMMY_PRODUCTS.length >= 25, 'Expected >= 25 products for pagination demo');
+  assert.ok(DUMMY_INITIAL_ORDERS.length >= 25, 'Expected 1 month of dummy orders');
+  assert.ok(DUMMY_SHIFT_HISTORY.length >= 4, 'Expected multi-day shift history');
+
+  const todayOrders = filterOrdersByPeriod(DUMMY_INITIAL_ORDERS, 'today');
+  const weekOrders = filterOrdersByPeriod(DUMMY_INITIAL_ORDERS, '7d');
+  const monthOrders = filterOrdersByPeriod(DUMMY_INITIAL_ORDERS, '30d');
+
+  assert.ok(todayOrders.length < weekOrders.length);
+  assert.ok(weekOrders.length < monthOrders.length);
+
+  const monthReport = buildProductSalesReport(DUMMY_PRODUCTS, DUMMY_INITIAL_ORDERS, '30d');
+  const soldItems = monthReport.filter((r) => r.qty_sold > 0);
+  const unsoldItems = monthReport.filter((r) => r.qty_sold === 0);
+  assert.ok(soldItems.length >= 20, `Expected >= 20 sold items in 30d, got ${soldItems.length}`);
+  assert.ok(unsoldItems.length >= 2, 'Expected at least 2 dead-stock/slow items');
+
+  const csv = buildSalesCsv(monthReport, 'Bulan Ini');
+  assert.ok(csv.startsWith('\uFEFFPeriode,Kode SKU,Nama Barang'));
+  assert.ok(csv.includes('Tepung Terigu Segitiga 1kg'));
+  assert.ok(csv.includes('segitiga, sgt, terigu'));
+});
+
+test('parseAndValidateUnits supports editing unit names, 3+ units, and rejects duplicates', () => {
+  assert.ok(STORE_UNITS.includes('TUMPUK'));
+  assert.ok(STORE_UNITS.includes('SLOP'));
+
+  const ok = parseAndValidateUnits([
+    { unit: 'pcs', conversion: '1', retail_price: '400', wholesale_min_qty: '', wholesale_price: '' },
+    { unit: 'tumpuk', conversion: '25', retail_price: '9000', wholesale_min_qty: '', wholesale_price: '' },
+    { unit: 'dus', conversion: '500', retail_price: '165000', wholesale_min_qty: '3', wholesale_price: '160000' },
+  ]);
+  assert.equal(ok.error, '');
+  assert.equal(ok.baseUnit, 'PCS');
+  assert.equal(ok.units.length, 3);
+  assert.equal(ok.units[1].unit, 'TUMPUK');
+  assert.equal(ok.units[2].wholesale_price, 160000);
+
+  const dup = parseAndValidateUnits([
+    { unit: 'pak', conversion: '1', retail_price: '5000' },
+    { unit: 'PAK', conversion: '5', retail_price: '24000' },
+  ]);
+  assert.match(dup.error, /ganda/i);
+
+  const tumpukQuick = parseQuickType('2 tumpuk mika');
+  assert.equal(tumpukQuick.qty, 2);
+  assert.equal(tumpukQuick.unitHint, 'TUMPUK');
+});
+
+test('computeFinancialSummary reconciles recordedRevenue === cash + qris + receivable and excludes WAITING_APPROVAL', () => {
+  const refDate = new Date('2026-12-06T12:00:00+07:00');
+  const syntheticOrders = [
+    {
+      id: 'o1',
+      status: 'PAID',
+      payment_method: 'CASH',
+      grand_total: 100000,
+      paid_total: 100000,
+      total_hpp: 75000,
+      ordered_at: '2026-12-06T09:00:00+07:00',
+      items: [{ qty: 1, unit_hpp: 75000 }],
+    },
+    {
+      id: 'o2',
+      status: 'PAID',
+      payment_method: 'QRIS',
+      grand_total: 50000,
+      paid_total: 50000,
+      total_hpp: 35000,
+      ordered_at: '2026-12-06T10:00:00+07:00',
+      items: [{ qty: 1, unit_hpp: 35000 }],
+    },
+    {
+      id: 'o3',
+      status: 'UNPAID',
+      payment_method: 'CASH',
+      grand_total: 80000,
+      paid_total: 30000, // DP tunai 30rb, piutang sisa 50rb
+      total_hpp: 60000,
+      ordered_at: '2026-12-06T11:00:00+07:00',
+      items: [{ qty: 1, unit_hpp: 60000 }],
+    },
+    {
+      id: 'o4',
+      status: 'WAITING_APPROVAL',
+      payment_method: 'QRIS',
+      grand_total: 99000,
+      paid_total: 0,
+      total_hpp: 70000,
+      ordered_at: '2026-12-06T11:30:00+07:00',
+      items: [{ qty: 1, unit_hpp: 70000 }],
+    },
+    {
+      id: 'o5',
+      status: 'VOIDED',
+      payment_method: 'CASH',
+      grand_total: 25000,
+      paid_total: 0,
+      total_hpp: 15000,
+      ordered_at: '2026-12-06T08:00:00+07:00',
+      items: [{ qty: 1, unit_hpp: 15000 }],
+    },
+  ];
+  const shifts = [
+    {
+      id: 's1',
+      opened_at: '2026-12-06T07:00:00+07:00',
+      movements: [
+        { id: 'm1', type: 'CASH_OUT', amount: 15000, created_at: '2026-12-06T09:30:00+07:00' },
+      ],
+    },
+    // Duplicate shift id / movement id must be deduped
+    {
+      id: 's1',
+      opened_at: '2026-12-06T07:00:00+07:00',
+      movements: [
+        { id: 'm1', type: 'CASH_OUT', amount: 15000, created_at: '2026-12-06T09:30:00+07:00' },
+      ],
+    },
+  ];
+
+  const sum = computeFinancialSummary(syntheticOrders, shifts, 'today', refDate);
+  assert.equal(sum.recordedOrderCount, 3);
+  assert.equal(sum.recordedRevenue, 230000);
+  assert.equal(sum.cash, 130000);
+  assert.equal(sum.qris, 50000);
+  assert.equal(sum.receivable, 50000);
+  assert.equal(sum.mixTotal, sum.recordedRevenue);
+  assert.equal(sum.cash + sum.qris + sum.receivable, sum.recordedRevenue);
+  assert.equal(sum.recordedHpp, 170000);
+  assert.equal(sum.grossProfit, 60000);
+  assert.equal(sum.cashOutTotal, 15000);
+  assert.equal(sum.netProfit, 45000);
+  assert.equal(sum.waitingCount, 1);
+  assert.equal(sum.waitingTotal, 99000);
+
+  // Full 30d dummy dataset also reconciles to the exact rupiah
+  const full30d = computeFinancialSummary(DUMMY_INITIAL_ORDERS, DUMMY_SHIFT_HISTORY, '30d');
+  assert.equal(full30d.cash + full30d.qris + full30d.receivable, full30d.recordedRevenue);
+  assert.equal(full30d.mixTotal, full30d.recordedRevenue);
+});
+
+test('filterOrdersByPeriod custom range, toLocalDateKey, productNearestExpiryDays, and buildShiftCashCsv work accurately', () => {
+  const ref = new Date('2026-12-06T12:00:00+07:00');
+  const todayKey = toLocalDateKey(ref);
+  assert.equal(todayKey, '2026-12-06');
+
+  const todayOnly = filterOrdersByPeriod(DUMMY_INITIAL_ORDERS, 'today');
+  const monthAll = filterOrdersByPeriod(DUMMY_INITIAL_ORDERS, '30d');
+  const paidToday = todayOnly.filter((o) => o.status === 'PAID');
+  const paidMonth = monthAll.filter((o) => o.status === 'PAID');
+  assert.ok(paidToday.length < paidMonth.length, 'Today paid count must be smaller than 30d paid count');
+
+  // Custom single-day range matches today's orders
+  const customToday = filterOrdersByPeriod(
+    DUMMY_INITIAL_ORDERS,
+    'custom',
+    new Date(),
+    { startDate: toLocalDateKey(new Date()), endDate: toLocalDateKey(new Date()) }
+  );
+  assert.equal(customToday.length, todayOnly.length);
+
+  // Expiry helper highlights expired and near-expiry products while returning null for non-expiring
+  const expiredSosis = DUMMY_PRODUCTS.find((p) => p.sku === 'SOSIS-SAPI');
+  const noExpiryCup = DUMMY_PRODUCTS.find((p) => p.sku === 'CUP-120ML');
+  assert.ok(productNearestExpiryDays(expiredSosis) < 0);
+  assert.equal(productNearestExpiryDays(noExpiryCup), null);
+
+  // Non-destructive toggle OFF hides expiry alerts even if batches remain stored
+  const hiddenExpiry = { ...expiredSosis, track_expiry: false };
+  assert.equal(productNearestExpiryDays(hiddenExpiry), null);
+
+  // Shift CSV separates Tunai vs QRIS cleanly
+  const shiftCsv = buildShiftCashCsv(DUMMY_SHIFT_HISTORY, DUMMY_INITIAL_ORDERS, 'Bulan Ini');
+  assert.ok(shiftCsv.startsWith('\uFEFFPeriode,Tanggal Shift,PIC Laci'));
+  assert.ok(shiftCsv.includes('Tunai Masuk Laci (Rp)'));
+  assert.ok(shiftCsv.includes('QRIS Masuk Rekening BRI (Rp)'));
+});
+
+test('deductFromBatchesFefo computes per-batch HPP, skips expired batches, triggers price alert, and restores cleanly on Void', () => {
+  const refDate = new Date('2026-12-06T10:00:00+07:00');
+  const tepung = {
+    id: 16,
+    sku: 'TPG-SGT-1KG',
+    base_unit: 'KG',
+    stock: 46,
+    cost_price: 11200,
+    track_expiry: true,
+    batches: [
+      { code: 'TP-NEW', expiry_date: '2027-04-05', remaining_qty: 36, unit_cost: 12100 },
+      { code: 'TP-OLD', expiry_date: '2026-12-31', remaining_qty: 10, unit_cost: 11200 },
+    ],
+  };
+
+  // Deduct 12 KG -> 10 KG @ 11200 + 2 KG @ 12100 = 136200, triggers cost-change alert!
+  const res = deductFromBatchesFefo(tepung, 12, refDate);
+  assert.equal(res.totalHpp, 136200);
+  assert.deepEqual(res.allocations, [
+    { code: 'TP-OLD', qty: 10, unit_cost: 11200 },
+    { code: 'TP-NEW', qty: 2, unit_cost: 12100 },
+  ]);
+  assert.deepEqual(res.depletedWithCostChange, { oldCost: 11200, newCost: 12100 });
+  assert.equal(tepung.stock, 34);
+  assert.equal(tepung.cost_price, 12100);
+
+  // Void restores exact quantities back to original batches
+  restoreToBatches(tepung, res.allocations, 12);
+  assert.equal(tepung.stock, 46);
+  assert.equal(tepung.batches.find((b) => b.code === 'TP-OLD').remaining_qty, 10);
+  assert.equal(tepung.batches.find((b) => b.code === 'TP-NEW').remaining_qty, 36);
+
+  // Expired batch must be skipped during FEFO deduction
+  const sosis = {
+    id: 7,
+    stock: 6,
+    cost_price: 44000,
+    track_expiry: true,
+    batches: [
+      { code: 'SS-EXP', expiry_date: '2026-12-03', remaining_qty: 2, unit_cost: 44000 },
+      { code: 'SS-OK', expiry_date: '2026-12-30', remaining_qty: 4, unit_cost: 45500 },
+    ],
+  };
+  const sosisRes = deductFromBatchesFefo(sosis, 3, refDate);
+  assert.deepEqual(sosisRes.allocations, [{ code: 'SS-OK', qty: 3, unit_cost: 45500 }]);
+  assert.equal(sosisRes.totalHpp, 136500);
+  assert.equal(sosis.batches.find((b) => b.code === 'SS-EXP').remaining_qty, 2);
+  assert.equal(sosis.batches.find((b) => b.code === 'SS-OK').remaining_qty, 1);
+});
+
+test('writeOffs EXPIRED_DAMAGED reduce netProfit without distorting revenue, while RETURN_SUPPLIER has zero loss', () => {
+  const refDate = new Date('2026-12-06T12:00:00+07:00');
+  const orders = [
+    {
+      id: 'w1',
+      status: 'PAID',
+      payment_method: 'CASH',
+      grand_total: 200000,
+      paid_total: 200000,
+      total_hpp: 140000,
+      ordered_at: '2026-12-06T09:00:00+07:00',
+      items: [],
+    },
+  ];
+  const writeOffs = [
+    {
+      id: 'wo-1',
+      type: 'EXPIRED_DAMAGED',
+      loss_amount: 22000,
+      created_at: '2026-12-06T10:00:00+07:00',
+    },
+    {
+      id: 'wo-2',
+      type: 'RETURN_SUPPLIER',
+      loss_amount: 0,
+      created_at: '2026-12-06T10:30:00+07:00',
+    },
+  ];
+
+  const sum = computeFinancialSummary(orders, [], 'today', refDate, null, writeOffs);
+  assert.equal(sum.recordedRevenue, 200000);
+  assert.equal(sum.cash + sum.qris + sum.receivable, sum.recordedRevenue);
+  assert.equal(sum.grossProfit, 60000);
+  assert.equal(sum.writeOffLossTotal, 22000);
+  assert.equal(sum.netProfit, 38000);
+});
+
+test('formatStockBreakdown, formatUnitPriceBreakdown, computeStockInConversion, and parseAndValidateBatches work accurately', () => {
+  const mikaUnits = [
+    { unit: 'BUNGKUS', conversion: 1, retail_price: 2500 },
+    { unit: 'DOS', conversion: 135, retail_price: 324000 },
+  ];
+  assert.equal(formatStockBreakdown(626, mikaUnits, 'BUNGKUS'), '4 DOS + 86 BUNGKUS');
+  assert.equal(formatStockBreakdown(270, mikaUnits, 'BUNGKUS'), '2 DOS');
+  assert.equal(formatStockBreakdown(22, mikaUnits, 'BUNGKUS'), '22 BUNGKUS');
+
+  assert.equal(
+    formatUnitPriceBreakdown(mikaUnits[1], 'BUNGKUS'),
+    'DOS (135) Rp 324.000 · Rp 2.400/BUNGKUS'
+  );
+  assert.equal(formatUnitPriceBreakdown(mikaUnits[0], 'BUNGKUS'), 'BUNGKUS Rp 2.500');
+
+  assert.deepEqual(computeStockInConversion(2, 305000, 25), {
+    baseQty: 50,
+    unitCostPerBase: 12200,
+  });
+
+  const sorted = sortBatchesFefo([
+    { code: 'B2', expiry_date: '2027-08-01' },
+    { code: 'B1', expiry_date: '2027-01-15' },
+  ]);
+  assert.equal(sorted[0].code, 'B1');
+
+  const batchOk = parseAndValidateBatches(
+    [
+      { expiry_date: '2027-06-01', remaining_qty: '25', unit_cost: '12100', notes: 'Gudang' },
+      { expiry_date: '2027-01-10', remaining_qty: '10', unit_cost: '11200', notes: 'Rak depan' },
+    ],
+    11000
+  );
+  assert.equal(batchOk.error, '');
+  assert.equal(batchOk.totalStock, 35);
+  assert.equal(batchOk.batches[0].expiry_date, '2027-01-10');
+
+  const batchErr = parseAndValidateBatches([{ expiry_date: '', remaining_qty: '5' }], 10000);
+  assert.match(batchErr.error, /wajib diisi/i);
+
+  assert.equal(
+    formatBatchAllocations(
+      {
+        batch_allocations: [
+          { code: 'KP-2601', qty: 80, unit_cost: 1150 },
+          { code: 'KP-2605', qty: 40, unit_cost: 1300 },
+        ],
+      },
+      'PCS'
+    ),
+    '80 PCS KP-2601 (@Rp 1.150) + 40 PCS KP-2605 (@Rp 1.300)'
+  );
+});
