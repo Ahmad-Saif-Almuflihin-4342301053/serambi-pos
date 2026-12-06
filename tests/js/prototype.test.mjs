@@ -42,8 +42,11 @@ import {
   resolveSheetGestureOutcome,
   isInteractiveTutorialEnabled,
   TUTORIAL_MISSIONS,
+  TUTORIAL_GROUPS,
   computeTourCardPlacement,
 } from '../../web/static/js/app.js';
+import fs from 'node:fs';
+import path from 'node:path';
 
 test('quickTypeParser handles leading qty + unit + query', () => {
   const res = parseQuickType('2 dus cup');
@@ -644,12 +647,31 @@ test('Interactive game tutorial missions, feature flag, placement math, and prog
   assert.equal(isInteractiveTutorialEnabled('?tutorial=0'), false);
   assert.equal(isInteractiveTutorialEnabled('?a=1&tutorial=off'), false);
 
-  assert.equal(TUTORIAL_MISSIONS.length, 4);
+  assert.equal(TUTORIAL_MISSIONS.length, 10);
+  assert.equal(TUTORIAL_GROUPS.length, 3);
+  const protoHtml = fs.readFileSync(
+    path.resolve(import.meta.dirname, '../../web/prototype.html'),
+    'utf8'
+  );
+  const modesSeen = new Set();
   for (const m of TUTORIAL_MISSIONS) {
-    assert.ok(m.steps.length >= 3 && m.steps.length <= 4, `Mission ${m.id} should be short (3-4 steps)`);
-    assert.ok(m.steps.every((s) => s.selector.startsWith('[data-tour=') && s.title && s.body));
+    assert.ok(TUTORIAL_GROUPS.includes(m.group), `Unknown group ${m.group}`);
+    assert.ok(m.steps.length >= 4 && m.steps.length <= 6, `Mission ${m.id} should be 4-6 steps`);
+    for (const s of m.steps) {
+      const mode = s.mode || 'click';
+      modesSeen.add(mode);
+      assert.ok(['info', 'click', 'type'].includes(mode));
+      if (mode === 'type') assert.ok(s.expectedQuery && s.expectedQuery.length > 0);
+      assert.ok(s.title && s.body);
+      const tourMatches = [...s.selector.matchAll(/\[data-tour="([^"]+)"\]/g)].map((x) => x[1]);
+      assert.ok(tourMatches.length > 0, `Missing data-tour selector in ${m.id}`);
+      for (const dt of tourMatches) {
+        assert.ok(protoHtml.includes(dt), `data-tour="${dt}" missing in prototype.html`);
+      }
+    }
   }
-  assert.equal(TUTORIAL_MISSIONS.find((m) => m.id === 'laporan-owner')?.requiresOwner, true);
+  assert.deepEqual([...modesSeen].sort(), ['click', 'info', 'type']);
+  assert.equal(TUTORIAL_MISSIONS.find((m) => m.id === 'owner-laporan-lengkap')?.requiresOwner, true);
 
   // Top target -> card placed below, pointer pointing UP at target
   const below = computeTourCardPlacement({
@@ -677,12 +699,15 @@ test('Interactive game tutorial missions, feature flag, placement math, and prog
   assert.ok(above.left >= 12 && above.left + 312 <= 360 - 12);
   assert.ok(above.top + 164 < 704);
 
-  // Mission completion dedup
+  // Mission completion dedup + group filtering
   const app = createPosApp();
   assert.equal(app.completedMissionCount, 0);
-  app.markMissionCompleted('kasir-cepat');
-  app.markMissionCompleted('kasir-cepat');
+  assert.equal(app.missionsByGroup('Dasar & Pengaturan').length, 2);
+  assert.equal(app.missionsByGroup('Operasional Kasir & Stok').length, 5);
+  assert.equal(app.missionsByGroup('Manajemen Owner').length, 3);
+  app.markMissionCompleted('beranda-role');
+  app.markMissionCompleted('beranda-role');
   assert.equal(app.completedMissionCount, 1);
-  assert.equal(app.isMissionCompleted('kasir-cepat'), true);
-  assert.equal(app.isMissionCompleted('cek-barang'), false);
+  assert.equal(app.isMissionCompleted('beranda-role'), true);
+  assert.equal(app.isMissionCompleted('kasir-pencarian'), false);
 });

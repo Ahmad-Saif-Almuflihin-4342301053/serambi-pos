@@ -408,6 +408,7 @@ dialog.wise-drawer::backdrop {
 .wise-tour-host {
   position: fixed;
   inset: 0;
+  z-index: 60;
   width: 100vw;
   height: 100dvh;
   max-width: none;
@@ -420,7 +421,7 @@ dialog.wise-drawer::backdrop {
   pointer-events: none;
 }
 
-.wise-tour-host:not(:popover-open) {
+.wise-tour-host:not(:popover-open):not([data-tour-open="true"]) {
   display: none;
 }
 

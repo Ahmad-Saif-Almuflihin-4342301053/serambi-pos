@@ -31,103 +31,417 @@ export function isInteractiveTutorialEnabled(searchStr) {
 }
 
 export const TUTORIAL_MISSIONS = Object.freeze([
+  // === GRUP 1: DASAR ===
   {
-    id: 'kasir-cepat',
-    title: 'Kasir Cepat',
-    subtitle: 'Bikin transaksi sampai halaman bayar',
+    id: 'beranda-role',
+    group: 'Dasar & Pengaturan',
+    title: 'Beranda & Ganti Role',
+    subtitle: 'Pahami ringkasan Beranda & mode Karyawan ↔ Owner',
     requiresOwner: false,
     steps: [
       {
+        mode: 'info',
+        selector: '[data-tour="beranda-hero"]',
+        title: 'Kartu Ringkasan Beranda',
+        body: 'Di mode Karyawan, kartu ini hanya menampilkan jumlah antrean, lunas, & piutang tanpa membocorkan total omzet atau laba toko.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="mobile-drawer-open"]',
+        optionalIfDesktop: true,
+        title: 'Buka Sidebar Menu',
+        body: 'Ketuk tombol menu ☰ untuk membuka Sidebar tempat switch Karyawan | Owner & daftar tutorial.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="role-owner-btn"]',
+        title: 'Coba Pindah ke Mode Owner',
+        body: 'Ketuk Owner untuk melihat tampilan manajemen lengkap (Omzet, Laba, HPP, & tab Laporan).',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="role-staff-btn"]',
+        title: 'Coba Kembali ke Karyawan',
+        body: 'Ketuk Karyawan lagi — perhatikan tab Laporan otomatis disembunyikan dan HPP/Laba terkunci aman.',
+      },
+    ],
+  },
+  {
+    id: 'pengaturan-toko',
+    group: 'Dasar & Pengaturan',
+    title: 'Pengaturan, Printer & QRIS',
+    subtitle: 'Tema, Printer Thermal 80mm/58mm, QRIS & Reset',
+    requiresOwner: false,
+    steps: [
+      {
+        mode: 'click',
+        selector: '[data-tour="mobile-drawer-open"], [data-tour="desktop-profile-btn"]',
+        title: 'Buka Akun & Pengaturan',
+        body: 'Ketuk di sini (di HP buka Sidebar lalu ketuk Pengaturan di bawah).',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="drawer-profile-btn"]',
+        optionalIfDesktop: true,
+        title: 'Masuk Menu Pengaturan',
+        body: 'Ketuk baris Pengaturan, QRIS & Tema di bagian bawah Sidebar.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="toggle-theme"]',
+        title: 'Coba Ganti Tema Terang/Gelap',
+        body: 'Ketuk Tema Tampilan untuk mencoba Mode Gelap / Mode Terang sesuai kenyamanan mata kasir.',
+      },
+      {
+        mode: 'info',
+        selector: '[data-tour="thermal-settings"]',
+        title: 'Printer Thermal Bluetooth',
+        body: 'Atur cetak langsung ke printer Bluetooth (80mm / 58mm), cek status /dev/rfcomm0, atau klik Tes Print sebelum toko buka.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="open-qris-settings"]',
+        title: 'Coba Atur QRIS Statis',
+        body: 'Ketuk untuk melihat form tempel string QRIS statis toko (otomatis jadi QRIS dinamis saat checkout).',
+      },
+    ],
+  },
+
+  // === GRUP 2: OPERASIONAL KASIR & STOK ===
+  {
+    id: 'kasir-pencarian',
+    group: 'Operasional Kasir & Stok',
+    title: 'Kasir & Pencarian Pintar',
+    subtitle: 'Coba ketik "2 dus cup", Mikrofon, Scan & Keranjang',
+    requiresOwner: false,
+    steps: [
+      {
+        mode: 'click',
         selector: '[data-tour="new-tx"]',
-        title: 'Mulai Transaksi Baru',
-        body: 'Ketuk tombol hijau ini untuk membuka layar kasir.',
+        title: 'Buka Layar Kasir',
+        body: 'Ketuk + Transaksi untuk membuka form kasir cepat 2 langkah.',
       },
       {
-        selector: '[data-tour="quick-add-first"]',
-        title: 'Pilih Barang Pertama',
-        body: 'Ketuk barang pertama untuk langsung masuk keranjang.',
+        mode: 'info',
+        selector: '[data-tour="tx-voice-scan"]',
+        title: 'Cari Pakai Suara atau Scan Barcode',
+        body: 'Gunakan ikon Mikrofon untuk ucapkan nama barang, atau Scan untuk simulasi tembak barcode.',
       },
       {
+        mode: 'type',
+        selector: '[data-tour="tx-search-input"]',
+        expectedQuery: '2 dus cup',
+        title: 'Coba Ketik Pencarian Pintar!',
+        body: 'Ketik "2 dus cup" di kotak cari ini (atau ketuk chip Isi cepat) untuk melihat parser otomatis membaca jumlah + satuan + nama.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="tx-search-first"]',
+        title: 'Ketuk Hasil Pencarian',
+        body: 'Hasil sudah otomatis menghitung 2 DUS Cup Puding. Ketuk untuk masukkan ke keranjang.',
+      },
+      {
+        mode: 'info',
+        selector: '[data-tour="tx-cart-controls"]',
+        title: 'Atur Satuan, Qty & Pelanggan',
+        body: 'Di keranjang kamu bisa ganti satuan (DUS/SLOP/PCS), ubah qty (−/+), pilih Pelanggan B2B (+ Baru), atau isi nama antrean.',
+      },
+      {
+        mode: 'click',
         selector: '[data-tour="go-pay"]',
-        title: 'Masuk Halaman Bayar',
-        body: 'Ketuk Lanjut Bayar untuk melihat opsi Tunai, QRIS, & Piutang.',
+        title: 'Lanjut ke Pembayaran',
+        body: 'Kalau simpan antrean pakai Simpan Pending; sekarang ketuk Lanjut Bayar untuk masuk Langkah 2.',
       },
     ],
   },
   {
-    id: 'cek-barang',
-    title: 'Cari & Foto Barang',
-    subtitle: 'Ubah ke Grid Foto & perbesar gambar',
+    id: 'pembayaran-struk',
+    group: 'Operasional Kasir & Stok',
+    title: 'Bayar: Tunai, QRIS, Piutang & Struk',
+    subtitle: 'Pahami 4 metode bayar, kembalian & cetak/WA nota',
     requiresOwner: false,
     steps: [
       {
-        selector: '[data-tour="nav-barang"]',
-        title: 'Buka Menu Barang',
-        body: 'Ketuk Barang untuk melihat katalog stok & rak.',
+        mode: 'click',
+        selector: '[data-tour="pay-qris"]',
+        title: 'Coba Tab QRIS Dinamis',
+        body: 'Ketuk QRIS Dinamis — kode QR otomatis mengunci nominal belanja agar pembeli tidak salah transfer.',
       },
       {
-        selector: '[data-tour="toggle-grid"]',
-        title: 'Pindah ke Mode Grid Foto',
-        body: 'Ketuk Grid untuk melihat katalog bergambar cepat.',
+        mode: 'click',
+        selector: '[data-tour="pay-unpaid"]',
+        title: 'Coba Tab Belum Bayar / DP',
+        body: 'Ketuk Belum Bayar / DP jika pelanggan bayar sebagian (DP) atau bon dulu sebagai piutang.',
       },
       {
-        selector: '[data-tour="first-product-photo"]',
-        title: 'Perbesar Foto Barang',
-        body: 'Ketuk foto untuk buka panel detail — di HP bisa digeser penuh ke atas!',
+        mode: 'click',
+        selector: '[data-tour="pay-cash"]',
+        title: 'Kembali ke Tunai',
+        body: 'Ketuk Tunai — ada tombol Uang Pas / 50rb / 100rb dan hitung kembalian otomatis.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="submit-checkout"]',
+        title: 'Simpan & Buat Nota',
+        body: 'Ketuk untuk menyelesaikan transaksi dan langsung membuka Nota Digital.',
+      },
+      {
+        mode: 'info',
+        selector: '[data-tour="receipt-actions"]',
+        title: 'Kirim WA atau Cetak Thermal',
+        body: 'Dari sini kasir bisa langsung kirim rincian nota ke WhatsApp pelanggan atau Cetak ke printer thermal 80mm/58mm.',
       },
     ],
   },
   {
-    id: 'laci-kas',
-    title: 'Pantau Laci Kas',
-    subtitle: 'Buka laci & catat pengeluaran kas',
-    requiresOwner: false,
-    steps: [
-      {
-        selector: '[data-tour="nav-laci"]',
-        title: 'Buka Laci Kas',
-        body: 'Ketuk Laci Kas untuk memantau uang tunai shift hari ini.',
-      },
-      {
-        selector: '[data-tour="btn-cashout"]',
-        title: 'Buka Form Kas Keluar',
-        body: 'Ketuk − Kas Keluar tiap ambil uang laci untuk operasional.',
-      },
-      {
-        selector: '[data-tour="close-cashout"]',
-        title: 'Tutup Panel',
-        body: 'Di HP panel ini juga bisa ditarik penuh atau digeser tutup. Ketuk Tutup.',
-      },
-    ],
-  },
-  {
-    id: 'laporan-owner',
-    title: 'Baca Laporan Owner',
-    subtitle: 'Bedah omzet, laba bersih & produk',
+    id: 'transaksi-kelola',
+    group: 'Operasional Kasir & Stok',
+    title: 'Transaksi: Cek Mutasi, Cicilan & Void',
+    subtitle: '5 filter status, detail nota, cicil piutang & batal aman',
     requiresOwner: true,
     steps: [
       {
-        selector: '[data-tour="nav-laporan"]',
-        title: 'Buka Laporan Owner',
-        body: 'Ketuk Laporan untuk melihat analitik keuangan & stok.',
+        mode: 'click',
+        selector: '[data-tour="nav-transaksi"]',
+        title: 'Buka Daftar Transaksi',
+        body: 'Ketuk Transaksi untuk melihat seluruh nota yang dikelompokkan per tanggal.',
       },
       {
-        selector: '[data-tour="chart-bar-first"]',
-        title: 'Ketuk Batang Grafik',
-        body: 'Ketuk batang pertama untuk melihat omzet minggu tersebut.',
+        mode: 'info',
+        selector: '[data-tour="tx-filters"]',
+        title: '5 Status Transaksi Jelas',
+        body: 'Antrean (belum bayar/potong stok), Cek Mutasi (QRIS tunggu konfirmasi Owner), Piutang, Lunas, & Batal.',
       },
       {
-        selector: '[data-tour="profit-accordion"]',
-        title: 'Buka Rincian Laba Bersih',
-        body: 'Ketuk baris ini untuk melihat potongan HPP & biaya operasional.',
+        mode: 'click',
+        selector: '[data-tour="tx-filter-unpaid"]',
+        title: 'Buka Daftar Piutang',
+        body: 'Ketuk Piutang untuk melihat pelanggan yang masih punya sisa tagihan.',
       },
       {
-        selector: '[data-tour="subtab-produk"]',
-        title: 'Cek Produk & Stok',
-        body: 'Ketuk Produk & Stok untuk melihat Top 5 Terlaris & peringatan rak.',
+        mode: 'click',
+        selector: '[data-tour="tx-first-order"]',
+        title: 'Buka Detail Nota Piutang',
+        body: 'Ketuk nota pertama untuk melihat rincian barang, modal HPP (Owner), & tombol aksi.',
+      },
+      {
+        mode: 'info',
+        selector: '[data-tour="order-detail-actions"]',
+        title: 'Cicilan, Cetak Nota & Void Aman',
+        body: 'Ketuk Catat Cicilan untuk bayar bertahap, Nota WA/Cetak, atau Batalkan (Void) yang otomatis mengembalikan stok ke batch asal.',
       },
     ],
   },
+  {
+    id: 'laci-kas-lengkap',
+    group: 'Operasional Kasir & Stok',
+    title: 'Laci Kas: Kas Keluar & Tutup Shift',
+    subtitle: 'Pantau laci tunai, catat kas keluar & histori shift',
+    requiresOwner: true,
+    steps: [
+      {
+        mode: 'click',
+        selector: '[data-tour="nav-laci"]',
+        title: 'Buka Laci Kas',
+        body: 'Ketuk Laci Kas untuk memantau uang fisik tunai di laci kasir hari ini.',
+      },
+      {
+        mode: 'info',
+        selector: '[data-tour="laci-hero"]',
+        title: 'Saldo Laci vs Rekening QRIS',
+        body: 'Kartu hijau menghitung Modal Awal + Tunai Masuk − Kas Keluar. Di bawahnya QRIS Hari Ini dipisah agar hitungan laci tidak bercampur.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="btn-cashout"]',
+        title: 'Buka Form Kas Keluar',
+        body: 'Ketuk − Kas Keluar tiap ambil uang laci (beli galon/lakban/ongkir), lengkap dengan foto bukti nota terkompresi WebP.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="close-cashout"]',
+        title: 'Tutup Form Kas Keluar',
+        body: 'Di HP panel ini juga bisa ditarik ke atas jadi layar penuh atau digeser ke bawah untuk tutup. Ketuk Tutup.',
+      },
+      {
+        mode: 'info',
+        selector: '[data-tour="btn-closeshift"]',
+        title: 'Tutup Laci (Blind Count)',
+        body: 'Saat tutup shift, Karyawan hanya memasukkan uang fisik yang dihitung tanpa tahu ekspektasi sistem — selisih otomatis tercatat untuk Owner.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="shift-history-first"]',
+        title: 'Cek Histori Shift Sebelumnya',
+        body: 'Ketuk salah satu riwayat shift untuk membuka rincian setoran, QRIS hari itu, & daftar kas keluarnya.',
+      },
+    ],
+  },
+  {
+    id: 'barang-pencarian',
+    group: 'Operasional Kasir & Stok',
+    title: 'Barang: Cari Spidol, Filter & Grid',
+    subtitle: 'Coba ketik "segitiga", filter expired/rak & lihat foto',
+    requiresOwner: false,
+    steps: [
+      {
+        mode: 'click',
+        selector: '[data-tour="nav-barang"]',
+        title: 'Buka Katalog Barang',
+        body: 'Ketuk Barang untuk melihat daftar stok, lokasi rak, & status kadaluarsa.',
+      },
+      {
+        mode: 'type',
+        selector: '[data-tour="stock-search-input"]',
+        expectedQuery: 'segitiga',
+        title: 'Coba Cari Kode Spidol!',
+        body: 'Ketik "segitiga" di kotak ini (atau ketuk chip Isi cepat) — cocok untuk pegawai baru yang hafalnya tulisan spidol di kemasan.',
+      },
+      {
+        mode: 'info',
+        selector: '[data-tour="stock-filters"]',
+        title: 'Filter Prioritas & Lokasi Rak',
+        body: 'Gunakan Hampir Expired atau Stok Menipis untuk cek barang kritis, dan filter Rak untuk opname per etalase.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="toggle-grid"]',
+        title: 'Pindah ke Mode Grid Foto',
+        body: 'Ketuk Grid untuk mengubah tampilan daftar jadi kartu foto 2 kolom di HP (3 kolom di Desktop).',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="first-product-photo"]',
+        title: 'Perbesar Foto & Cek Detail',
+        body: 'Ketuk foto barang untuk membuka Lightbox (bisa ditarik layar penuh) lalu akses detail batch/edit.',
+      },
+    ],
+  },
+
+  // === GRUP 3: MANAJEMEN OWNER ===
+  {
+    id: 'owner-tambah-stok',
+    group: 'Manajemen Owner',
+    title: 'Tambah Barang & Stok Masuk FEFO',
+    subtitle: 'Buat SKU multi-satuan & restok batch kadaluarsa',
+    requiresOwner: true,
+    steps: [
+      {
+        mode: 'click',
+        selector: '[data-tour="nav-barang"]',
+        title: 'Masuk Halaman Barang (Owner)',
+        body: 'Di mode Owner muncul tombol + Stok dan + Barang di kanan atas.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="btn-add-product"]',
+        title: 'Lihat Form Tambah Barang',
+        body: 'Ketuk + Barang untuk melihat cara isi nama, kode spidol, foto WebP, multi-satuan, & harga grosir.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="close-add-product"]',
+        title: 'Tutup Form Tambah Barang',
+        body: 'Ketuk Tutup untuk lanjut melihat fitur Stok Masuk.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="btn-stock-in"]',
+        title: 'Buka Stok Masuk 10 Detik',
+        body: 'Ketuk + Stok saat kulakan datang — cukup pilih barang, jumlah, harga kulak baru (HPP), & tanggal expired (FEFO).',
+      },
+      {
+        mode: 'info',
+        selector: '[data-tour="stockin-form-body"]',
+        title: 'Otomatis Hitung HPP & Batch Baru',
+        body: 'Jika HPP kulak naik, sistem otomatis memberi pengingat "Cek Harga Jual" di Beranda agar margin toko tidak tergerus.',
+      },
+    ],
+  },
+  {
+    id: 'owner-writeoff-arsip',
+    group: 'Manajemen Owner',
+    title: 'Tarik Batch Rusak & Arsip Barang',
+    subtitle: 'Catat barang expired/retur supplier & arsip SKU',
+    requiresOwner: true,
+    steps: [
+      {
+        mode: 'click',
+        selector: '[data-tour="nav-barang"]',
+        title: 'Buka Daftar Barang',
+        body: 'Ketuk Barang lalu buka barang yang punya tanggal kadaluarsa (mis. Kopi Sachet / Sosis).',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="filter-expiring"]',
+        title: 'Saring Barang Hampir Expired',
+        body: 'Ketuk Hampir Expired agar barang ber-batch langsung tampil di urutan teratas.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="first-product-row"]',
+        title: 'Buka Sheet Edit Barang',
+        body: 'Ketuk baris barang pertama untuk mengelola batch kadaluarsa, satuan, & status arsipnya.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="first-batch-writeoff"]',
+        title: 'Tarik Batch (Rusak / Retur)',
+        body: 'Ketuk Tarik pada batch — pilih Rusak/Expired (memotong Laba Bersih) atau Retur Supplier (Rp 0 rugi), lalu tutup bila sudah paham.',
+      },
+    ],
+  },
+  {
+    id: 'owner-laporan-lengkap',
+    group: 'Manajemen Owner',
+    title: 'Laporan Owner, Grafik & Export CSV',
+    subtitle: 'Analitik Keuangan, Laba Bersih, Top 5 & Export CSV',
+    requiresOwner: true,
+    steps: [
+      {
+        mode: 'click',
+        selector: '[data-tour="nav-laporan"]',
+        title: 'Buka Halaman Laporan Owner',
+        body: 'Ketuk Laporan untuk melihat analitik gaya Wise Insights dalam 2 sub-tab fokus.',
+      },
+      {
+        mode: 'info',
+        selector: '[data-tour="report-periods"]',
+        title: 'Filter Periode Fleksibel',
+        body: 'Pilih Hari Ini, 7 Hari, Bulan Ini, atau Tanggal (otomatis mengelompokkan per minggu atau per bulan kalender).',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="chart-bar-first"]',
+        title: 'Ketuk Batang Grafik Omzet',
+        body: 'Ketuk salah satu batang untuk menyorot omzet & laba kotor periode tersebut, lalu ketuk lagi untuk reset.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="profit-accordion"]',
+        title: 'Buka Rincian Laba Bersih',
+        body: 'Ketuk untuk melihat rumus jujur: Omzet − HPP Modal − Kas Keluar − Kerugian Rusak/Expired.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="subtab-produk"]',
+        title: 'Pindah ke Sub-Tab Produk & Stok',
+        body: 'Ketuk Produk & Stok untuk melihat Top 5 Terlaris, Modal Tertahan (barang belum laku), & Peringatan Rak.',
+      },
+      {
+        mode: 'click',
+        selector: '[data-tour="btn-export-csv"]',
+        title: 'Buka Menu Export CSV',
+        body: 'Ketuk Export CSV untuk mengunduh rekap penjualan SKU atau rekap setoran shift laci ke Excel.',
+      },
+    ],
+  },
+]);
+
+export const TUTORIAL_GROUPS = Object.freeze([
+  'Dasar & Pengaturan',
+  'Operasional Kasir & Stok',
+  'Manajemen Owner',
 ]);
 
 export function computeTourCardPlacement({
@@ -1238,7 +1552,9 @@ function attachMobileDrawer(app) {
   observer.observe(sheet);
 
   drawer.addEventListener('click', (e) => {
-    if (!sheet.contains(e.target)) app.closeMobileDrawer(false);
+    if (!sheet.contains(e.target) && !e.target.closest?.('#wise-tour-root')) {
+      app.closeMobileDrawer(false);
+    }
   });
 
   drawer.addEventListener('cancel', (e) => {
@@ -1342,10 +1658,10 @@ function createTourController(app) {
 
   const mountAboveTopDialog = () => {
     ensureDom();
-    const openDialogs = [...document.querySelectorAll('dialog[open]')].filter(
-      (d) => d.id !== 'mobileDrawer'
-    );
+    const openDialogs = [...document.querySelectorAll('dialog[open]')];
     const parent = openDialogs.length > 0 ? openDialogs[openDialogs.length - 1] : document.body;
+    const insideDialog = parent !== document.body;
+
     if (root.parentElement !== parent) {
       if (root.matches?.(':popover-open')) {
         try {
@@ -1354,28 +1670,42 @@ function createTourController(app) {
       }
       parent.appendChild(root);
     }
-    if (typeof root.showPopover === 'function') {
-      if (!root.matches(':popover-open')) {
+
+    if (insideDialog) {
+      // Dialog is already in the top layer; keep tour as a regular fixed child so closedby="any" never treats tour clicks as outside clicks.
+      if (root.matches?.(':popover-open')) {
         try {
-          root.showPopover();
+          root.hidePopover();
         } catch {}
       }
+      root.removeAttribute('popover');
+      root.dataset.tourOpen = 'true';
     } else {
-      root.style.display = 'block';
+      if (!root.hasAttribute('popover')) root.setAttribute('popover', 'manual');
+      delete root.dataset.tourOpen;
+      if (typeof root.showPopover === 'function') {
+        if (!root.matches(':popover-open')) {
+          try {
+            root.showPopover();
+          } catch {}
+        }
+      } else {
+        root.dataset.tourOpen = 'true';
+      }
     }
   };
 
   const hideRoot = () => {
     if (!root) return;
-    if (typeof root.hidePopover === 'function') {
+    delete root.dataset.tourOpen;
+    if (typeof root.hidePopover === 'function' && root.hasAttribute('popover')) {
       if (root.matches(':popover-open')) {
         try {
           root.hidePopover();
         } catch {}
       }
-    } else {
-      root.style.display = 'none';
     }
+    if (!root.hasAttribute('popover')) root.setAttribute('popover', 'manual');
     if (root.parentElement !== document.body) {
       document.body.appendChild(root);
     }
@@ -1430,14 +1760,40 @@ function createTourController(app) {
     card.style.transform = '';
   };
 
+  const advanceStep = (delayMs = 150) => {
+    if (!mission || completedScreen || advancing) return;
+    advancing = true;
+    setTimeout(() => {
+      advancing = false;
+      if (!mission) return;
+      stepIndex += 1;
+      if (stepIndex >= mission.steps.length) {
+        app.markMissionCompleted(mission.id);
+        renderCompleteCard();
+      } else {
+        activateStep(0);
+      }
+    }, delayMs);
+  };
+
   const renderStepCard = () => {
     const step = mission.steps[stepIndex];
+    const mode = step.mode || 'click';
+    const isLast = stepIndex === mission.steps.length - 1;
     const dots = mission.steps
       .map(
         (_, i) =>
           `<span style="display:inline-block;width:${i === stepIndex ? 16 : 6}px;height:6px;border-radius:999px;background:${i <= stepIndex ? '#9FE870' : 'var(--border-strong)'};transition:all 200ms;"></span>`
       )
       .join('');
+
+    let actionFooter = `<span style="font-size:11px;font-weight:700;color:var(--status-paid);">Ketuk area bercahaya</span>`;
+    if (mode === 'info') {
+      actionFooter = `<button type="button" data-tour-next style="min-height:32px;border-radius:999px;border:0;background:#9FE870;color:#163300;font-size:12px;font-weight:800;padding:0 14px;cursor:pointer;">${isLast ? 'Selesai ✓' : 'Lanjut →'}</button>`;
+    } else if (mode === 'type') {
+      const qLabel = step.expectedQuery || '';
+      actionFooter = `<button type="button" data-tour-autofill style="min-height:30px;border-radius:999px;border:0;background:var(--wise-mint);color:var(--status-paid);font-size:11px;font-weight:700;padding:0 10px;cursor:pointer;">Isi "${qLabel}"</button>`;
+    }
 
     card.innerHTML = `
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
@@ -1450,12 +1806,23 @@ function createTourController(app) {
       <p style="font-size:12px;line-height:1.45;color:var(--text-body);margin:5px 0 12px;">${step.body}</p>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
         <div style="display:flex;align-items:center;gap:4px;">${dots}</div>
-        <span style="font-size:11px;font-weight:700;color:var(--status-paid);">Ketuk area bercahaya</span>
+        ${actionFooter}
       </div>
     `;
     card.querySelector('[data-tour-exit]')?.addEventListener('click', (e) => {
       e.stopPropagation();
       stop();
+    });
+    card.querySelector('[data-tour-next]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      advanceStep(60);
+    });
+    card.querySelector('[data-tour-autofill]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!activeTarget) return;
+      activeTarget.focus();
+      activeTarget.value = step.expectedQuery || '';
+      activeTarget.dispatchEvent(new Event('input', { bubbles: true }));
     });
   };
 
@@ -1507,16 +1874,22 @@ function createTourController(app) {
 
   const activateStep = (attempt = 0) => {
     if (!mission || completedScreen) return;
-    const step = mission.steps[stepIndex];
+    let step = mission.steps[stepIndex];
     if (!step) {
       app.markMissionCompleted(mission.id);
       renderCompleteCard();
       return;
     }
 
+    if (step.optionalIfDesktop && window.innerWidth >= 1024) {
+      stepIndex += 1;
+      activateStep(0);
+      return;
+    }
+
     const found = findVisibleTourTarget(step.selector);
     if (!found) {
-      if (attempt < 18) {
+      if (attempt < 20) {
         requestAnimationFrame(() => activateStep(attempt + 1));
       } else {
         app.pushToast('Target langkah tidak tersedia saat ini — tutorial ditutup.');
@@ -1531,23 +1904,35 @@ function createTourController(app) {
     renderStepCard();
     positionSpotlight();
     setTimeout(positionSpotlight, 240);
+
+    if ((step.mode || 'click') === 'type') {
+      setTimeout(() => {
+        if (activeTarget === found && mission && !completedScreen) {
+          found.focus?.();
+        }
+      }, 260);
+    }
   };
 
   const onDocClick = (e) => {
     if (!mission || completedScreen || advancing || !activeTarget) return;
+    const step = mission.steps[stepIndex];
+    if ((step?.mode || 'click') !== 'click') return;
     if (activeTarget.contains(e.target)) {
-      advancing = true;
-      setTimeout(() => {
-        advancing = false;
-        if (!mission) return;
-        stepIndex += 1;
-        if (stepIndex >= mission.steps.length) {
-          app.markMissionCompleted(mission.id);
-          renderCompleteCard();
-        } else {
-          activateStep(0);
-        }
-      }, 150);
+      advanceStep(160);
+    }
+  };
+
+  const onDocInput = (e) => {
+    if (!mission || completedScreen || advancing || !activeTarget) return;
+    const step = mission.steps[stepIndex];
+    if (step?.mode !== 'type') return;
+    if (e.target === activeTarget || activeTarget.contains(e.target)) {
+      const val = String(e.target.value || '').trim().toLowerCase();
+      const expected = String(step.expectedQuery || '').trim().toLowerCase();
+      if (expected && val.includes(expected)) {
+        advanceStep(280);
+      }
     }
   };
 
@@ -1570,6 +1955,7 @@ function createTourController(app) {
     clearInterval(syncTimer);
     syncTimer = null;
     document.removeEventListener('click', onDocClick, true);
+    document.removeEventListener('input', onDocInput, true);
     window.removeEventListener('keydown', onKeyDown, true);
     window.removeEventListener('resize', onViewportChange);
     window.removeEventListener('scroll', onViewportChange, true);
@@ -1589,21 +1975,26 @@ function createTourController(app) {
     if (found.requiresOwner && app.role !== 'OWNER') {
       app.role = 'OWNER';
     }
+    if (found.id === 'beranda-role') {
+      app.role = 'STAFF';
+    }
     app.activeTab = 'beranda';
-    if (found.id === 'kasir-cepat') {
+    if (found.id === 'kasir-pencarian' || found.id === 'pembayaran-struk') {
       app.cart = [];
       app.searchQuery = '';
       app.txStep = 1;
-    } else if (found.id === 'cek-barang') {
+    } else if (found.id === 'barang-pencarian' || found.id === 'owner-tambah-stok' || found.id === 'owner-writeoff-arsip') {
       app.stockSearchQuery = '';
       app.stockStatusFilter = 'ALL';
       app.rackFilter = 'ALL';
       app.catalogViewMode = 'list';
-    } else if (found.id === 'laci-kas') {
+    } else if (found.id === 'laci-kas-lengkap') {
       if (!app.shift || app.shift.status !== 'OPEN') {
         app.shift = clone(DUMMY_INITIAL_SHIFT);
       }
-    } else if (found.id === 'laporan-owner') {
+    } else if (found.id === 'transaksi-kelola') {
+      app.orderFilter = 'PENDING';
+    } else if (found.id === 'owner-laporan-lengkap') {
       app.reportSubTab = 'keuangan';
       app.reportPeriod = '30d';
       app.selectedChartBarIndex = null;
@@ -1614,12 +2005,18 @@ function createTourController(app) {
     stepIndex = 0;
     completedScreen = false;
     document.addEventListener('click', onDocClick, true);
+    document.addEventListener('input', onDocInput, true);
     window.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('resize', onViewportChange);
     window.addEventListener('scroll', onViewportChange, true);
     syncTimer = setInterval(onViewportChange, 180);
 
     app.$nextTick(() => {
+      if (found.id === 'pembayaran-struk') {
+        app.addProductDirect(app.products[0]);
+        app.openNewTransaction();
+        app.goToPayStep();
+      }
       requestAnimationFrame(() => activateStep(0));
     });
   };
@@ -1822,6 +2219,7 @@ export function createPosApp() {
     quickCustomerForm: { name: '', phone_wa: '', default_tier: 'RETAIL' },
     tutorialEnabled: isInteractiveTutorialEnabled(),
     tutorialMissions: TUTORIAL_MISSIONS,
+    tutorialGroups: TUTORIAL_GROUPS,
     completedMissions: [],
     sidebarTourOpen: false,
     mobileDrawerOpen: false,
@@ -1959,6 +2357,12 @@ export function createPosApp() {
       this.reportStartDate = toLocalDateKey(weekStart);
       this.reportEndDate = todayKey;
       this.selectedChartBarIndex = null;
+      if (notify) {
+        this.completedMissions = [];
+        try {
+          localStorage.removeItem(TOUR_STORAGE_KEY);
+        } catch {}
+      }
       this.products = clone(DUMMY_PRODUCTS);
       this.customers = clone(DUMMY_CUSTOMERS);
       this.orders = clone(DUMMY_INITIAL_ORDERS);
@@ -2134,7 +2538,10 @@ export function createPosApp() {
       try {
         const raw = localStorage.getItem(TOUR_STORAGE_KEY);
         const parsed = raw ? JSON.parse(raw) : [];
-        this.completedMissions = Array.isArray(parsed) ? parsed : [];
+        const validIds = new Set(TUTORIAL_MISSIONS.map((m) => m.id));
+        this.completedMissions = Array.isArray(parsed)
+          ? parsed.filter((id) => validIds.has(id))
+          : [];
       } catch {
         this.completedMissions = [];
       }
@@ -2154,6 +2561,10 @@ export function createPosApp() {
 
     get completedMissionCount() {
       return this.completedMissions.length;
+    },
+
+    missionsByGroup(groupName) {
+      return this.tutorialMissions.filter((m) => m.group === groupName);
     },
 
     startTutorialMission(missionId) {
