@@ -17,7 +17,7 @@
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23163300'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='sans-serif' font-size='14' font-weight='800' fill='%239FE870'%3EOB%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="./static/css/app.css">
   <script defer src="./static/js/vendor/qrcode.js"></script>
-  <script type="module" src="./static/js/app.js?v=20261207b"></script>
+  <script type="module" src="./static/js/app.js?v=20261207c"></script>
   <script defer src="./static/js/vendor/alpine.min.js"></script>
 </head>
 <body class="min-h-dvh antialiased">
@@ -882,8 +882,8 @@
                     <p class="border-y border-[var(--border-subtle)] py-12 text-center text-sm text-[var(--text-muted)]">Belum ada transaksi yang cocok di status ini.</p>
                   </template>
 
-                  <div class="space-y-4" x-show="groupedFilteredOrders.length > 0">
-                    <template x-for="(group, grpIdx) in groupedFilteredOrders" :key="group.dateKey">
+                  <div class="space-y-4" x-show="visibleGroupedOrders.length > 0">
+                    <template x-for="(group, grpIdx) in visibleGroupedOrders" :key="group.dateKey">
                       <div class="space-y-1.5">
                         <div class="flex items-center justify-between pt-1">
                           <h2 class="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]" x-text="group.dateLabel"></h2>
@@ -921,6 +921,13 @@
                         </ul>
                       </div>
                     </template>
+                  </div>
+
+                  <div x-show="filteredOrders.length > visibleOrders.length" class="flex flex-col items-center gap-2 py-4">
+                    <span class="text-xs text-[var(--text-muted)]" x-text="'Menampilkan ' + visibleOrders.length + ' dari ' + filteredOrders.length + ' nota'"></span>
+                    <button type="button" @click="loadMoreOrders()" class="min-h-[42px] rounded-full bg-[var(--canvas-subtle)] px-5 text-xs font-bold text-[var(--text-primary)] hover:opacity-80">
+                      Muat 50 nota lagi
+                    </button>
                   </div>
                 </div>
 
@@ -2730,7 +2737,7 @@
                               <div class="flex items-center gap-3 px-2 py-2.5 transition hover:bg-[var(--canvas-subtle)]">
                                 <template x-if="m.product.photo_url">
                                   <button type="button" @click="openPhotoLightbox(m.product)" :aria-label="'Lihat foto ' + m.product.name" class="h-11 w-11 shrink-0 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--canvas-subtle)]">
-                                    <img :src="m.product.photo_url" :alt="m.product.name" class="h-full w-full object-cover">
+                                    <img :src="m.product.photo_url" :alt="m.product.name" loading="lazy" decoding="async" class="h-full w-full object-cover">
                                   </button>
                                 </template>
                                 <button type="button" :data-tour="srIdx === 0 ? 'tx-search-first' : null" @click="addMatchToCart(m)" class="flex min-h-[46px] min-w-0 flex-1 cursor-pointer items-center justify-between gap-3 text-left">
@@ -2755,7 +2762,7 @@
                               <div class="flex flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-surface)] transition hover:border-[var(--border-strong)]">
                                 <button type="button" @click="m.product.photo_url ? openPhotoLightbox(m.product) : addMatchToCart(m)" class="aspect-[4/3] w-full overflow-hidden bg-[var(--canvas-subtle)]">
                                   <template x-if="m.product.photo_url">
-                                    <img :src="m.product.photo_url" :alt="m.product.name" class="h-full w-full object-cover">
+                                    <img :src="m.product.photo_url" :alt="m.product.name" loading="lazy" decoding="async" class="h-full w-full object-cover">
                                   </template>
                                 </button>
                                 <button type="button" @click="addMatchToCart(m)" class="flex flex-1 cursor-pointer flex-col justify-between gap-1 p-3 text-left">
@@ -2782,11 +2789,11 @@
                             <span class="text-[11px] text-[var(--text-muted)]">Klik item untuk tambah ke keranjang</span>
                           </div>
                           <ul class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]" x-show="catalogViewMode === 'list'">
-                            <template x-for="(p, qpIdx) in products.filter(x => x.is_active !== false).slice(0, 12)" :key="'dk-qp-' + p.id">
+                            <template x-for="(p, qpIdx) in quickPickProducts" :key="'dk-qp-' + p.id">
                               <li class="flex items-center gap-3 px-2 py-2.5 transition hover:bg-[var(--canvas-subtle)]">
                                 <template x-if="p.photo_url">
                                   <button type="button" @click="openPhotoLightbox(p)" :aria-label="'Lihat foto ' + p.name" class="h-10 w-10 shrink-0 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--canvas-subtle)]">
-                                    <img :src="p.photo_url" :alt="p.name" class="h-full w-full object-cover">
+                                    <img :src="p.photo_url" :alt="p.name" loading="lazy" decoding="async" class="h-full w-full object-cover">
                                   </button>
                                 </template>
                                 <button type="button" :data-tour="qpIdx === 0 ? 'quick-add-first' : null" @click="addProductDirect(p)" class="flex min-h-[44px] min-w-0 flex-1 cursor-pointer items-center justify-between gap-3 text-left">
@@ -2804,11 +2811,11 @@
                             </template>
                           </ul>
                           <div class="grid grid-cols-2 gap-3 lg:grid-cols-3" x-show="catalogViewMode === 'grid'">
-                            <template x-for="(p, qpIdx) in products.filter(x => x.is_active !== false).slice(0, 12)" :key="'dk-qpg-' + p.id">
+                            <template x-for="(p, qpIdx) in quickPickProducts" :key="'dk-qpg-' + p.id">
                               <div class="flex flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-surface)] transition hover:border-[var(--border-strong)]">
                                 <button type="button" @click="p.photo_url ? openPhotoLightbox(p) : addProductDirect(p)" class="aspect-[4/3] w-full overflow-hidden bg-[var(--canvas-subtle)]">
                                   <template x-if="p.photo_url">
-                                    <img :src="p.photo_url" :alt="p.name" class="h-full w-full object-cover">
+                                    <img :src="p.photo_url" :alt="p.name" loading="lazy" decoding="async" class="h-full w-full object-cover">
                                   </template>
                                 </button>
                                 <button type="button" :data-tour="qpIdx === 0 ? 'quick-add-first' : null" @click="addProductDirect(p)" class="flex flex-1 cursor-pointer flex-col justify-between gap-1 p-3 text-left">
@@ -3240,7 +3247,7 @@
                     <div class="flex items-center gap-2.5 py-2.5">
                       <template x-if="m.product.photo_url">
                         <button type="button" @click="openPhotoLightbox(m.product)" :aria-label="'Lihat foto ' + m.product.name" class="h-11 w-11 shrink-0 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--canvas-subtle)]">
-                          <img :src="m.product.photo_url" :alt="m.product.name" class="h-full w-full object-cover">
+                          <img :src="m.product.photo_url" :alt="m.product.name" loading="lazy" decoding="async" class="h-full w-full object-cover">
                         </button>
                       </template>
                       <button type="button" :data-tour="srIdx === 0 ? 'tx-search-first' : null" @click="addMatchToCart(m)" class="flex min-h-[48px] min-w-0 flex-1 items-center justify-between gap-2 text-left active:scale-[0.99]">
@@ -3265,7 +3272,7 @@
                     <div class="flex flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-surface)]">
                       <button type="button" @click="m.product.photo_url ? openPhotoLightbox(m.product) : addMatchToCart(m)" class="aspect-[4/3] w-full overflow-hidden bg-[var(--canvas-subtle)]">
                         <template x-if="m.product.photo_url">
-                          <img :src="m.product.photo_url" :alt="m.product.name" class="h-full w-full object-cover">
+                          <img :src="m.product.photo_url" :alt="m.product.name" loading="lazy" decoding="async" class="h-full w-full object-cover">
                         </template>
                       </button>
                       <button type="button" @click="addMatchToCart(m)" class="flex flex-1 flex-col justify-between gap-1 p-2.5 text-left active:scale-[0.98]">

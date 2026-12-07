@@ -166,4 +166,13 @@ func TestHealthzAndEmbeddedUI(t *testing.T) {
 	if recMe.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 on unauthenticated /auth/me, got %d", recMe.Code)
 	}
+
+	// Gzip compression works for embedded UI when Accept-Encoding: gzip is sent
+	reqGz := httptest.NewRequest(http.MethodGet, "/prototype.html", nil)
+	reqGz.Header.Set("Accept-Encoding", "gzip")
+	recGz := httptest.NewRecorder()
+	router.ServeHTTP(recGz, reqGz)
+	if recGz.Code != http.StatusOK || recGz.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("expected gzip-encoded 200 for /prototype.html, got code=%d enc=%q", recGz.Code, recGz.Header().Get("Content-Encoding"))
+	}
 }

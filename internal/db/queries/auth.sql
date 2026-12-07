@@ -201,3 +201,17 @@ SET revoked_at = NOW()
 WHERE tenant_id = $1
   AND user_id = $2
   AND revoked_at IS NULL;
+
+-- name: RevokeOverflowUserSessions :exec
+UPDATE sessions s
+SET revoked_at = NOW()
+WHERE s.id IN (
+    SELECT s2.id
+    FROM sessions s2
+    WHERE s2.tenant_id = $1
+      AND s2.user_id = $2
+      AND s2.revoked_at IS NULL
+      AND s2.expires_at > NOW()
+    ORDER BY s2.created_at DESC, s2.id DESC
+    OFFSET $3
+);

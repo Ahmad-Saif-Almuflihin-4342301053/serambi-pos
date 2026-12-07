@@ -141,3 +141,68 @@ func TestStaffCreatePinLoginAndRevokeOnDeactivate(t *testing.T) {
 		t.Fatalf("expected deactivated staff session to be revoked immediately, got %v", err)
 	}
 }
+
+func TestSessionDeviceLimitPerRole(t *testing.T) {
+	pool := openTestPool(t)
+	svc := auth.NewService(pool, 14)
+	ctx := context.Background()
+
+	email := fmt.Sprintf("owner-limit-%d@serambi.test", time.Now().UnixNano())
+	owner1, err := svc.RegisterTenantOwner(ctx, auth.RegisterInput{
+		StoreName: "Toko Batas Sesi",
+		FullName:  "Owner Multi Device",
+		Email:     email,
+		Password:  "password-owner-123",
+	})
+	if err != nil {
+		t.Fatalf("RegisterTenantOwner failed: %v", err)
+	}
+
+	// Owner allows up to 3 concurrent devices; 4th login evicts the oldest (owner1).
+	owner2, err := svc.Login(ctx, email, "password-owner-123", "dev2", "127.0.0.2")
+	if err != nil {
+		t.Fatalf("owner login 2 failed: %v", err)
+	}
+	owner3, err := svc.Login(ctx, email, "password-owner-123", "dev3", "127.0.0.3")
+	if err != nil {
+		t.Fatalf("owner login 3 failed: %v", err)
+	}
+	owner4, err := svc.Login(ctx, email, "password-owner-123", "dev4", "127.0.0.4")
+	if err != nil {
+		t.Fatalf("owner login 4 failed: %v", err)
+	}
+
+	if _, err := svc.Authenticate(ctx, owner1.RawToken); !errors.Is(err, auth.ErrSessionInvalid) {
+		t.Fatalf("expected oldest owner session to be revoked on 4th login, got err=%v", err)
+	}
+	for idx, tok := range []string{owner2.RawToken, owner3.RawToken, owner4.RawToken} {
+		if _, err := svc.Authenticate(ctx, tok); err != nil {
+			t.Fatalf("expected owner session %d to remain active, got %v", idx+2, err)
+		}
+	}
+
+	// Staff allows 1 concurrent device (FIFO eviction on 2nd login).
+	if _, err := svc.CreateStaff(ctx, owner1.Principal.TenantID, auth.CreateStaffInput{
+		FullName: "Kasir Satu",
+		Username: "kasir1",
+		PIN:      "112233",
+		Role:     "STAFF",
+	}); err != nil {
+		t.Fatalf("CreateStaff failed: %v", err)
+	}
+
+	staff1, err := svc.LoginStaffPIN(ctx, owner1.Principal.TenantSlug, "kasir1", "112233", "phone1", "127.0.0.10")
+	if err != nil {
+		t.Fatalf("staff login 1 failed: %v", err)
+	}
+	staff2, err := svc.LoginStaffPIN(ctx, owner1.Principal.TenantSlug, "kasir1", "112233", "phone2", "127.0.0.11")
+	if err != nil {
+		t.Fatalf("staff login 2 failed: %v", err)
+	}
+	if _, err := svc.Authenticate(ctx, staff1.RawToken); !errors.Is(err, auth.ErrSessionInvalid) {
+		t.Fatalf("expected previous staff session to be revoked when logging in from 2nd device, got %v", err)
+	}
+	if _, err := svc.Authenticate(ctx, staff2.RawToken); err != nil {
+		t.Fatalf("expected latest staff session to stay active, got %v", err)
+	}
+}
