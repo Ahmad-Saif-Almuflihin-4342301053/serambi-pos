@@ -4163,8 +4163,8 @@
           </button>
 
           <button type="button" data-tour="open-qris-settings" @click="closeDialog('profileDialog'); openQrisSettings()" class="flex min-h-[50px] w-full items-center justify-between py-2.5 text-left">
-            <span class="font-medium">Atur QRIS Toko (Lokal Browser)</span>
-            <span class="text-xs font-bold text-[var(--text-muted)]" x-text="customStaticQris ? 'Kustom ›' : 'Dummy ›'"></span>
+            <span class="font-medium" x-text="dataSource === 'api' ? 'Atur QRIS Toko' : 'Atur QRIS Toko (Lokal Browser)'"></span>
+            <span class="text-xs font-bold text-[var(--text-muted)]" x-text="customStaticQris ? 'Kustom ›' : (dataSource === 'api' ? 'Belum diatur ›' : 'Dummy ›')"></span>
           </button>
 
           <div data-tour="thermal-settings" class="space-y-2.5 py-3">
@@ -4211,8 +4211,12 @@
             </div>
           </div>
 
-          <button type="button" @click="resetDemoState(true); closeDialog('profileDialog')" class="flex min-h-[50px] w-full items-center justify-between py-2.5 text-left text-[var(--status-unpaid)]">
+          <button type="button" x-show="dataSource === 'demo'" @click="resetDemoState(true); closeDialog('profileDialog')" class="flex min-h-[50px] w-full items-center justify-between py-2.5 text-left text-[var(--status-unpaid)]">
             <span class="font-semibold">Reset Data Simulasi</span>
+            <span>›</span>
+          </button>
+          <button type="button" x-show="dataSource === 'api' && apiAuthenticated" @click="logoutApiSession(); closeDialog('profileDialog')" class="flex min-h-[50px] w-full items-center justify-between py-2.5 text-left text-[var(--status-unpaid)]">
+            <span class="font-semibold">Keluar Akun / Ganti Kasir</span>
             <span>›</span>
           </button>
         </div>
