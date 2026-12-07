@@ -69,4 +69,48 @@ export const apiClient = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
+  listProducts: () => requestJson('/api/v1/products'),
+  createProduct: (payload) =>
+    requestJson('/api/v1/products', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateProduct: (id, payload) =>
+    requestJson(`/api/v1/products/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  stockInProduct: (id, payload) =>
+    requestJson(`/api/v1/products/${encodeURIComponent(id)}/stock-in`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  writeOffBatch: (id, payload) =>
+    requestJson(`/api/v1/products/${encodeURIComponent(id)}/write-off`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  listCustomers: () => requestJson('/api/v1/customers'),
+  createCustomer: (payload) =>
+    requestJson('/api/v1/customers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateCustomer: (id, payload) =>
+    requestJson(`/api/v1/customers/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  async uploadDataUrlMedia(dataUrl, filename = 'photo.webp') {
+    if (!dataUrl || !String(dataUrl).startsWith('data:')) return dataUrl || '';
+    const blobRes = await fetch(dataUrl);
+    const blob = await blobRes.blob();
+    const fd = new FormData();
+    fd.append('file', blob, filename);
+    const uploaded = await requestJson('/api/v1/media/upload', {
+      method: 'POST',
+      body: fd,
+    });
+    return uploaded?.url || '';
+  },
 };

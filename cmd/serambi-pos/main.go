@@ -12,9 +12,12 @@ import (
 	"time"
 
 	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/auth"
+	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/catalog"
 	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/config"
+	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/customers"
 	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/db"
 	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/httpx"
+	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/storage"
 	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/web"
 )
 
@@ -64,8 +67,24 @@ func runServe(ctx context.Context, cfg config.Config, logger *slog.Logger) error
 	}
 	defer pool.Close()
 
+	localStore, err := storage.NewLocalStore(cfg.LocalStorageDir)
+	if err != nil {
+		return err
+	}
+
 	authSvc := auth.NewService(pool, cfg.TrialDays)
-	router := httpx.NewRouter(cfg, pool, authSvc, web.StaticFS)
+	catalogSvc := catalog.NewService(pool, localStore)
+	customerSvc := customers.NewService(pool)
+
+	router := httpx.NewRouterWithDeps(cfg, httpx.RouterDeps{
+		Pinger:      pool,
+		Auth:        authSvc,
+		Catalog:     catalogSvc,
+		Customers:   customerSvc,
+		MediaStore:  localStore,
+		MediaServer: localStore.FileServer(),
+		StaticFS:    web.StaticFS,
+	})
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,

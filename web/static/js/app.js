@@ -2729,6 +2729,31 @@ export function createPosApp() {
       if (this.role === 'OWNER') {
         await this.loadStaffAccounts();
       }
+      await this.syncApiCatalogAndCustomers();
+    },
+
+    async syncApiCatalogAndCustomers() {
+      if (this.dataSource !== 'api' || !this.apiAuthenticated) return;
+      try {
+        const [prodRes, custRes] = await Promise.all([
+          apiClient.listProducts(),
+          apiClient.listCustomers(),
+        ]);
+        if (Array.isArray(prodRes?.products)) {
+          this.products = prodRes.products;
+        }
+        if (Array.isArray(custRes?.customers)) {
+          this.customers = custRes.customers;
+          const def = this.customers.find((c) => this.isDefaultCustomer(c)) || this.customers[0];
+          if (def) this.selectedCustomerId = def.id;
+        }
+      } catch (err) {
+        this.pushToast(err.message || 'Gagal memuat data katalog/pelanggan.');
+      }
+    },
+
+    isDefaultCustomer(c) {
+      return Boolean(c && (c.is_default || c.code === 'UMUM' || String(c.id) === '1'));
     },
 
     async loadStaffRoster() {
@@ -3078,9 +3103,9 @@ export function createPosApp() {
     withSubmitLock(fn) {
       if (this.isSubmitting) return;
       this.isSubmitting = true;
-      setTimeout(() => {
+      setTimeout(async () => {
         try {
-          fn();
+          await fn();
         } finally {
           this.isSubmitting = false;
         }
@@ -3089,7 +3114,7 @@ export function createPosApp() {
 
     // --- Computed Helpers ---
     get activeCustomer() {
-      return this.customers.find((c) => c.id === Number(this.selectedCustomerId)) || this.customers[0];
+      return this.customers.find((c) => String(c.id) === String(this.selectedCustomerId)) || this.customers[0];
     },
 
     get activeStaticQris() {
@@ -3815,7 +3840,8 @@ export function createPosApp() {
 
     // --- Cart & Quick-Type Actions ---
     onCustomerSelect(customerId) {
-      this.selectedCustomerId = Number(customerId);
+      const found = this.customers.find((c) => String(c.id) === String(customerId));
+      this.selectedCustomerId = found ? found.id : customerId;
       this.repriceCart();
       this.saveState();
     },
@@ -3944,10 +3970,10 @@ export function createPosApp() {
       this.activeTab = 'pelanggan';
       this.customerListShowAll = false;
       this.mobileCustomerEditorOpen = Boolean(customerId);
-      const editable = this.customers.filter((c) => c.id !== 1);
+      const editable = this.customers.filter((c) => !this.isDefaultCustomer(c));
       const target =
-        editable.find((c) => c.id === Number(customerId)) ||
-        editable.find((c) => c.id === Number(this.selectedEditCustomerId)) ||
+        editable.find((c) => String(c.id) === String(customerId)) ||
+        editable.find((c) => String(c.id) === String(this.selectedEditCustomerId)) ||
         editable.find((c) => c.code === 'SPPG-DAPUR') ||
         editable[0] ||
         null;
@@ -3965,7 +3991,7 @@ export function createPosApp() {
     get filteredEditableCustomers() {
       const q = String(this.customerSearchQuery || '').trim().toLowerCase();
       return this.customers
-        .filter((c) => c.id !== 1)
+        .filter((c) => !this.isDefaultCustomer(c))
         .filter((c) => !q || String(c.name || '').toLowerCase().includes(q) || String(c.phone_wa || '').includes(q));
     },
 
@@ -3977,7 +4003,7 @@ export function createPosApp() {
     },
 
     selectEditCustomer(customerId) {
-      const c = this.customers.find((x) => x.id === Number(customerId));
+      const c = this.customers.find((x) => String(x.id) === String(customerId));
       if (!c) return;
       const firstProd = this.products[0];
       const pct = Number(c.price_markup_pct || 0);
@@ -4007,7 +4033,7 @@ export function createPosApp() {
     },
 
     get customerPriceSelectedProduct() {
-      return this.products.find((p) => p.id === Number(this.customerPriceForm.add_product_id)) || null;
+      return this.products.find((p) => String(p.id) === String(this.customerPriceForm.add_product_id)) || null;
     },
 
     get filteredCustomerPriceProducts() {
@@ -4083,7 +4109,7 @@ export function createPosApp() {
       return Object.entries(map)
         .map(([key, price]) => {
           const [pidStr, unit] = key.split(':');
-          const prod = this.products.find((p) => p.id === Number(pidStr));
+          const prod = this.products.find((p) => String(p.id) === String(pidStr));
           const unitObj = prod?.units?.find((u) => u.unit === unit);
           const normalPrice = Number(unitObj?.retail_price || 0);
           const hppPrice = Math.round(Number(prod?.cost_price || 0) * Number(unitObj?.conversion || 1));
@@ -4102,7 +4128,7 @@ export function createPosApp() {
     },
 
     addCustomerCustomPriceEntry() {
-      const pid = Number(this.customerPriceForm.add_product_id);
+      const pid = String(this.customerPriceForm.add_product_id || '').trim();
       const unit = String(this.customerPriceForm.add_unit || '').trim();
       const price = parseRupiahInput(this.customerPriceForm.add_price);
       this.customerPriceForm.error = '';
@@ -4123,16 +4149,16 @@ export function createPosApp() {
       this.customerPriceForm.custom_prices = next;
     },
 
-    saveCustomerCustomPricing() {
+    async saveCustomerCustomPricing() {
       if (this.role !== 'OWNER') return;
-      const c = this.customers.find((x) => x.id === Number(this.selectedEditCustomerId));
+      const c = this.customers.find((x) => String(x.id) === String(this.selectedEditCustomerId));
       if (!c) return;
       const name = String(this.customerPriceForm.name || '').trim();
       if (!name) {
         this.customerPriceForm.error = 'Nama pelanggan wajib diisi.';
         return;
       }
-      const pendingPid = Number(this.customerPriceForm.add_product_id);
+      const pendingPid = String(this.customerPriceForm.add_product_id || '').trim();
       const pendingUnit = String(this.customerPriceForm.add_unit || '').trim();
       const pendingPrice = parseRupiahInput(this.customerPriceForm.add_price);
       if (pendingPid && pendingUnit && pendingPrice > 0) {
@@ -4145,16 +4171,39 @@ export function createPosApp() {
 
       const mode = this.customerPriceForm.pricing_mode || 'NORMAL';
       const signedPct = this.customerPriceSignedPct;
-      c.name = name;
-      c.phone_wa = String(this.customerPriceForm.phone_wa || '').replace(/[^\d]/g, '');
-      c.price_markup_pct = signedPct;
-      c.default_tier =
+      const cleanPhone = String(this.customerPriceForm.phone_wa || '').replace(/[^\d]/g, '');
+      const defaultTier =
         mode === 'WHOLESALE'
           ? 'WHOLESALE'
           : signedPct !== 0 || Object.keys(this.customerPriceForm.custom_prices || {}).length > 0
             ? 'CUSTOM'
             : 'RETAIL';
-      c.custom_prices = { ...(this.customerPriceForm.custom_prices || {}) };
+      const customPrices = { ...(this.customerPriceForm.custom_prices || {}) };
+
+      if (this.dataSource === 'api' && this.apiAuthenticated) {
+        try {
+          const updated = await apiClient.updateCustomer(c.id, {
+            name,
+            phone_wa: cleanPhone,
+            default_tier: defaultTier,
+            type: c.type || 'B2B',
+            price_markup_pct: signedPct,
+            custom_prices: customPrices,
+          });
+          this.customers = this.customers.map((x) => (String(x.id) === String(updated.id) ? updated : x));
+          this.repriceCart();
+          this.pushToast(`Pengaturan harga "${updated.name}" disimpan ke server.`);
+        } catch (err) {
+          this.customerPriceForm.error = err.message || 'Gagal menyimpan pengaturan pelanggan.';
+        }
+        return;
+      }
+
+      c.name = name;
+      c.phone_wa = cleanPhone;
+      c.price_markup_pct = signedPct;
+      c.default_tier = defaultTier;
+      c.custom_prices = customPrices;
 
       this.customers = [...this.customers];
       this.repriceCart();
@@ -4163,7 +4212,7 @@ export function createPosApp() {
     },
 
     customerPricingBadge(c) {
-      if (!c || c.id === 1) return 'Normal';
+      if (!c || this.isDefaultCustomer(c)) return 'Normal';
       const count = Object.keys(c.custom_prices || {}).length;
       const pct = Number(c.price_markup_pct || 0);
       const parts = [];
@@ -4204,7 +4253,7 @@ export function createPosApp() {
     },
 
     // --- Quick Add Customer ---
-    saveQuickCustomer() {
+    async saveQuickCustomer() {
       const name = this.quickCustomerForm.name.trim();
       if (!name) {
         this.pushToast('Nama pelanggan wajib diisi.');
@@ -4214,14 +4263,38 @@ export function createPosApp() {
         this.role === 'OWNER' && this.quickCustomerForm.default_tier === 'WHOLESALE'
           ? 'WHOLESALE'
           : 'RETAIL';
-      const nextId = Math.max(0, ...this.customers.map((c) => c.id)) + 1;
+      const cleanPhone = this.quickCustomerForm.phone_wa.replace(/[^0-9]/g, '');
+
+      if (this.dataSource === 'api' && this.apiAuthenticated) {
+        try {
+          const created = await apiClient.createCustomer({
+            name,
+            phone_wa: cleanPhone,
+            default_tier: tier,
+            type: tier === 'WHOLESALE' ? 'WHOLESALE' : 'RETAIL',
+          });
+          this.customers = [...this.customers, created];
+          this.onCustomerSelect(created.id);
+          if (this.activeTab === 'pelanggan') {
+            this.selectEditCustomer(created.id);
+          }
+          this.quickCustomerForm = { name: '', phone_wa: '', default_tier: 'RETAIL' };
+          this.closeDialog('customerDialog');
+          this.pushToast(`Pelanggan "${created.name}" tersimpan.`);
+        } catch (err) {
+          this.pushToast(err.message || 'Gagal menambah pelanggan.');
+        }
+        return;
+      }
+
+      const nextId = Math.max(0, ...this.customers.map((c) => Number(c.id) || 0)) + 1;
       const cust = {
         id: nextId,
         code: name.toUpperCase().replace(/[^A-Z0-9]+/g, '-').slice(0, 16),
         name,
         type: tier === 'WHOLESALE' ? 'WHOLESALE' : 'RETAIL',
         default_tier: tier,
-        phone_wa: this.quickCustomerForm.phone_wa.replace(/[^0-9]/g, ''),
+        phone_wa: cleanPhone,
         price_markup_pct: 0,
         custom_prices: {},
       };
@@ -4988,7 +5061,7 @@ export function createPosApp() {
       this.openDialog('addProductDialog');
     },
 
-    submitAddProduct() {
+    async submitAddProduct() {
       if (this.role !== 'OWNER') return;
       const f = this.addProductForm;
       f.error = '';
@@ -5020,7 +5093,32 @@ export function createPosApp() {
         stock = parsedBatches.totalStock;
       }
 
-      const nextId = Math.max(0, ...this.products.map((p) => p.id)) + 1;
+      if (this.dataSource === 'api' && this.apiAuthenticated) {
+        try {
+          const photoUrl = await apiClient.uploadDataUrlMedia(f.photo_url, 'product.webp');
+          const created = await apiClient.createProduct({
+            alias: f.alias.trim(),
+            name,
+            rack: (f.rack || 'RAK A1').trim().toUpperCase(),
+            cost_price: cost,
+            stock,
+            min_stock: minStock,
+            track_expiry: Boolean(f.track_expiry),
+            photo_url: photoUrl,
+            is_active: true,
+            units: parsedUnits.units,
+            batches,
+          });
+          this.products = [created, ...this.products];
+          this.closeDialog('addProductDialog');
+          this.pushToast(`Barang "${created.name}" berhasil ditambahkan.`);
+        } catch (err) {
+          f.error = err.message || 'Gagal menyimpan barang baru.';
+        }
+        return;
+      }
+
+      const nextId = Math.max(0, ...this.products.map((p) => Number(p.id) || 0)) + 1;
       const skuBase = name
         .toUpperCase()
         .replace(/[^A-Z0-9]+/g, '-')
@@ -5088,10 +5186,10 @@ export function createPosApp() {
       this.openDialog('editProductDialog');
     },
 
-    submitEditProduct() {
+    async submitEditProduct() {
       if (this.role !== 'OWNER') return;
       const f = this.editProductForm;
-      const prod = this.products.find((p) => p.id === f.id);
+      const prod = this.products.find((p) => String(p.id) === String(f.id));
       if (!prod) return;
       f.error = '';
 
@@ -5110,17 +5208,49 @@ export function createPosApp() {
         return;
       }
 
+      let nextBatches = prod.batches || [];
+      let nextStock = prod.stock;
       if (f.track_expiry || (Array.isArray(f.batches) && f.batches.length > 0)) {
         const parsedBatches = parseAndValidateBatches(f.batches, cost, f.track_expiry);
         if (parsedBatches.error) {
           f.error = parsedBatches.error;
           return;
         }
-        prod.batches = parsedBatches.batches;
-        prod.stock = parsedBatches.totalStock;
+        nextBatches = parsedBatches.batches;
+        nextStock = parsedBatches.totalStock;
       }
-      // Note: If track_expiry toggled OFF, old prod.batches are kept intact (non-destructive)
 
+      if (this.dataSource === 'api' && this.apiAuthenticated) {
+        try {
+          const photoUrl = await apiClient.uploadDataUrlMedia(f.photo_url, 'product.webp');
+          const updated = await apiClient.updateProduct(prod.id, {
+            alias: f.alias.trim(),
+            name,
+            rack,
+            cost_price: cost,
+            min_stock: minStock,
+            track_expiry: Boolean(f.track_expiry),
+            photo_url: photoUrl,
+            is_active: f.is_active,
+            units: parsedUnits.units,
+            batches: nextBatches,
+          });
+          this.products = this.products.map((x) => (String(x.id) === String(updated.id) ? updated : x));
+          if (this.activeProductDetail && String(this.activeProductDetail.id) === String(updated.id)) {
+            this.activeProductDetail = updated;
+          }
+          this.dismissPriceAlert(prod.id);
+          this.repriceCart();
+          this.closeDialog('editProductDialog');
+          this.pushToast(`Barang "${updated.name}" diperbarui.`);
+        } catch (err) {
+          f.error = err.message || 'Gagal memperbarui barang.';
+        }
+        return;
+      }
+
+      prod.batches = nextBatches;
+      prod.stock = nextStock;
       prod.name = name;
       prod.alias = f.alias.trim();
       prod.rack = rack;
@@ -5160,7 +5290,7 @@ export function createPosApp() {
     },
 
     get stockInSelectedProduct() {
-      return this.products.find((p) => p.id === Number(this.stockInForm.product_id)) || null;
+      return this.products.find((p) => String(p.id) === String(this.stockInForm.product_id)) || null;
     },
 
     get stockInSelectedUnit() {
@@ -5219,6 +5349,29 @@ export function createPosApp() {
         return;
       }
       const preview = this.stockInConversionPreview;
+      if (this.dataSource === 'api' && this.apiAuthenticated) {
+        this.withSubmitLock(async () => {
+          try {
+            const updated = await apiClient.stockInProduct(prod.id, {
+              unit_name: this.stockInForm.unit_name,
+              qty: qtyInput,
+              unit_buy_price: parseRupiahInput(this.stockInForm.unit_buy_price),
+              sell_price: parseRupiahInput(this.stockInForm.sell_price),
+              expiry_date: String(this.stockInForm.expiry_date || ''),
+              notes: String(this.stockInForm.notes || ''),
+            });
+            this.products = this.products.map((x) => (String(x.id) === String(updated.id) ? updated : x));
+            if (this.activeProductDetail && String(this.activeProductDetail.id) === String(updated.id)) {
+              this.activeProductDetail = updated;
+            }
+            this.closeDialog('stockInDialog');
+            this.pushToast(`+${preview.baseQty} ${prod.base_unit} ${prod.name} tersimpan ke server.`);
+          } catch (err) {
+            this.stockInForm.error = err.message || 'Gagal mencatat stok masuk.';
+          }
+        });
+        return;
+      }
       this.withSubmitLock(() => {
         const addedBaseQty = preview.baseQty;
         const unitCostPerBase = preview.unitCostPerBase > 0 ? preview.unitCostPerBase : prod.cost_price;
@@ -5299,10 +5452,33 @@ export function createPosApp() {
         f.error = `Jumlah tarik harus antara 1 sampai ${f.max_qty} ${f.base_unit}.`;
         return;
       }
-      const prod = this.products.find((p) => p.id === f.product_id);
+      const prod = this.products.find((p) => String(p.id) === String(f.product_id));
       if (!prod) return;
       const batch = (prod.batches || []).find((b) => b.code === f.batch_code);
       if (!batch) return;
+
+      if (this.dataSource === 'api' && this.apiAuthenticated) {
+        this.withSubmitLock(async () => {
+          try {
+            const res = await apiClient.writeOffBatch(prod.id, {
+              batch_code: batch.code,
+              qty,
+              type: f.type,
+              reason: f.reason.trim(),
+            });
+            await this.syncApiCatalogAndCustomers();
+            this.closeDialog('writeOffDialog');
+            this.pushToast(
+              res.type === 'EXPIRED_DAMAGED'
+                ? `${qty} ${prod.base_unit} ${prod.name} ditarik (kerugian ${this.formatRp(res.loss_amount)}).`
+                : `${qty} ${prod.base_unit} ${prod.name} dicatat Retur Supplier (stok dikurangi tanpa rugi).`
+            );
+          } catch (err) {
+            f.error = err.message || 'Gagal menarik batch.';
+          }
+        });
+        return;
+      }
 
       this.withSubmitLock(() => {
         batch.remaining_qty = roundQty(Math.max(0, Number(batch.remaining_qty || 0) - qty));

@@ -4,13 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/auth"
+	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/catalog"
 	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/config"
+	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/customers"
+	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/db"
+	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/storage"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -23,8 +28,34 @@ type DBPinger interface {
 	Ping(ctx context.Context) error
 }
 
-// NewRouter builds the main HTTP router with API endpoints and embedded static UI.
+// RouterDeps bundles services and static/media handlers for HTTP routing.
+type RouterDeps struct {
+	Pinger      DBPinger
+	Auth        *auth.Service
+	Catalog     *catalog.Service
+	Customers   *customers.Service
+	MediaStore  storage.Store
+	MediaServer http.Handler
+	StaticFS    fs.FS
+	Google      *auth.GoogleOAuthClient
+}
+
+// NewRouter builds the HTTP router (kept compatible with existing unit tests).
 func NewRouter(cfg config.Config, pinger DBPinger, authSvc *auth.Service, staticFS fs.FS, googleClient ...*auth.GoogleOAuthClient) http.Handler {
+	var gc *auth.GoogleOAuthClient
+	if len(googleClient) > 0 {
+		gc = googleClient[0]
+	}
+	return NewRouterWithDeps(cfg, RouterDeps{
+		Pinger:   pinger,
+		Auth:     authSvc,
+		StaticFS: staticFS,
+		Google:   gc,
+	})
+}
+
+// NewRouterWithDeps builds the main HTTP router with auth, catalog, customers, media, and embedded UI.
+func NewRouterWithDeps(cfg config.Config, deps RouterDeps) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
@@ -33,18 +64,16 @@ func NewRouter(cfg config.Config, pinger DBPinger, authSvc *auth.Service, static
 
 	loginLimiter := NewLoginRateLimiter(12, 5*time.Minute)
 
-	var oauthClient *auth.GoogleOAuthClient
-	if len(googleClient) > 0 && googleClient[0] != nil {
-		oauthClient = googleClient[0]
-	} else {
+	oauthClient := deps.Google
+	if oauthClient == nil {
 		oauthClient = auth.NewGoogleOAuthClient(cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.GoogleRedirectURL)
 	}
 
 	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
-		if pinger != nil {
+		if deps.Pinger != nil {
 			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 			defer cancel()
-			if err := pinger.Ping(ctx); err != nil {
+			if err := deps.Pinger.Ping(ctx); err != nil {
 				writeError(w, http.StatusServiceUnavailable, "db_unavailable", "Database tidak terjangkau.")
 				return
 			}
@@ -54,6 +83,10 @@ func NewRouter(cfg config.Config, pinger DBPinger, authSvc *auth.Service, static
 			"service": "serambi-pos",
 		})
 	})
+
+	if deps.MediaServer != nil {
+		r.Handle("/media/*", deps.MediaServer)
+	}
 
 	r.Route("/api/v1", func(api chi.Router) {
 		api.Get("/auth/providers", func(w http.ResponseWriter, r *http.Request) {
@@ -112,7 +145,7 @@ func NewRouter(cfg config.Config, pinger DBPinger, authSvc *auth.Service, static
 				return
 			}
 
-			res, err := authSvc.LoginOrRegisterWithGoogle(r.Context(), profile, cfg.SaasMode, r.UserAgent(), ExtractClientIP(r))
+			res, err := deps.Auth.LoginOrRegisterWithGoogle(r.Context(), profile, cfg.SaasMode, r.UserAgent(), ExtractClientIP(r))
 			if err != nil {
 				switch {
 				case errors.Is(err, auth.ErrRegistrationClosed):
@@ -130,7 +163,7 @@ func NewRouter(cfg config.Config, pinger DBPinger, authSvc *auth.Service, static
 
 		api.Get("/auth/staff-roster", func(w http.ResponseWriter, r *http.Request) {
 			slug := strings.TrimSpace(r.URL.Query().Get("tenant_slug"))
-			storeName, roster, err := authSvc.ListPublicStaffRoster(r.Context(), slug)
+			storeName, roster, err := deps.Auth.ListPublicStaffRoster(r.Context(), slug)
 			if err != nil {
 				if errors.Is(err, auth.ErrStaffNotFound) {
 					writeError(w, http.StatusNotFound, "tenant_not_found", "Kode toko tidak ditemukan.")
@@ -158,7 +191,7 @@ func NewRouter(cfg config.Config, pinger DBPinger, authSvc *auth.Service, static
 			body.UserAgent = r.UserAgent()
 			body.IPAddress = ExtractClientIP(r)
 
-			res, err := authSvc.RegisterTenantOwner(r.Context(), body)
+			res, err := deps.Auth.RegisterTenantOwner(r.Context(), body)
 			if err != nil {
 				switch {
 				case errors.Is(err, auth.ErrEmailTaken):
@@ -188,7 +221,7 @@ func NewRouter(cfg config.Config, pinger DBPinger, authSvc *auth.Service, static
 				return
 			}
 
-			res, err := authSvc.Login(r.Context(), body.Email, body.Password, r.UserAgent(), clientIP)
+			res, err := deps.Auth.Login(r.Context(), body.Email, body.Password, r.UserAgent(), clientIP)
 			if err != nil {
 				switch {
 				case errors.Is(err, auth.ErrInvalidCredentials), errors.Is(err, auth.ErrUserInactive):
@@ -219,7 +252,7 @@ func NewRouter(cfg config.Config, pinger DBPinger, authSvc *auth.Service, static
 				return
 			}
 
-			res, err := authSvc.LoginStaffPIN(r.Context(), body.TenantSlug, body.Username, body.PIN, r.UserAgent(), clientIP)
+			res, err := deps.Auth.LoginStaffPIN(r.Context(), body.TenantSlug, body.Username, body.PIN, r.UserAgent(), clientIP)
 			if err != nil {
 				switch {
 				case errors.Is(err, auth.ErrInvalidCredentials), errors.Is(err, auth.ErrUserInactive):
@@ -234,24 +267,24 @@ func NewRouter(cfg config.Config, pinger DBPinger, authSvc *auth.Service, static
 		})
 
 		api.Post("/auth/logout", func(w http.ResponseWriter, r *http.Request) {
-			if c, err := r.Cookie(auth.SessionCookieName); err == nil && c.Value != "" {
-				_ = authSvc.Logout(r.Context(), c.Value)
+			if c, err := r.Cookie(auth.SessionCookieName); err == nil && c.Value != "" && deps.Auth != nil {
+				_ = deps.Auth.Logout(r.Context(), c.Value)
 			}
 			auth.ClearSessionCookie(w, cfg.IsProduction() || r.TLS != nil)
 			writeJSON(w, http.StatusOK, map[string]string{"status": "logged_out"})
 		})
 
 		api.Group(func(authed chi.Router) {
-			authed.Use(TenantAuthMiddleware(authSvc))
+			authed.Use(TenantAuthMiddleware(deps.Auth))
 
 			authed.Get("/auth/me", func(w http.ResponseWriter, r *http.Request) {
 				p, _ := PrincipalFromContext(r.Context())
 				writeJSON(w, http.StatusOK, map[string]any{"user": p})
 			})
 
-			authed.With(StaffAccessMiddleware(authSvc)).Get("/settings", func(w http.ResponseWriter, r *http.Request) {
+			authed.With(StaffAccessMiddleware(deps.Auth)).Get("/settings", func(w http.ResponseWriter, r *http.Request) {
 				p, _ := PrincipalFromContext(r.Context())
-				settings, err := authSvc.GetTenantSettings(r.Context(), p.TenantID)
+				settings, err := deps.Auth.GetTenantSettings(r.Context(), p.TenantID)
 				if err != nil {
 					writeError(w, http.StatusInternalServerError, "settings_error", "Gagal membaca pengaturan toko.")
 					return
@@ -259,10 +292,42 @@ func NewRouter(cfg config.Config, pinger DBPinger, authSvc *auth.Service, static
 				writeJSON(w, http.StatusOK, settings)
 			})
 
+			// Media upload (local storage or R2 adapter)
+			if deps.MediaStore != nil {
+				authed.Post("/media/upload", func(w http.ResponseWriter, r *http.Request) {
+					p, _ := PrincipalFromContext(r.Context())
+					if err := r.ParseMultipartForm(storage.MaxMediaBytes + 4096); err != nil {
+						writeError(w, http.StatusBadRequest, "bad_multipart", "Format upload gambar tidak valid.")
+						return
+					}
+					file, hdr, err := r.FormFile("file")
+					if err != nil {
+						writeError(w, http.StatusBadRequest, "missing_file", "Field file wajib diisi.")
+						return
+					}
+					defer file.Close()
+					data, err := io.ReadAll(io.LimitReader(file, storage.MaxMediaBytes+1))
+					if err != nil {
+						writeError(w, http.StatusBadRequest, "read_failed", "Gagal membaca file.")
+						return
+					}
+					key, err := deps.MediaStore.Put(r.Context(), p.TenantID.String(), hdr.Filename, hdr.Header.Get("Content-Type"), data)
+					if err != nil {
+						writeError(w, http.StatusBadRequest, "upload_rejected", err.Error())
+						return
+					}
+					writeJSON(w, http.StatusCreated, map[string]string{
+						"key": key,
+						"url": deps.MediaStore.PublicURL(key),
+					})
+				})
+			}
+
+			// Staff management (Owner/Manager only)
 			authed.With(RequireRole("OWNER", "MANAGER")).Route("/staff", func(sr chi.Router) {
 				sr.Get("/", func(w http.ResponseWriter, r *http.Request) {
 					p, _ := PrincipalFromContext(r.Context())
-					items, err := authSvc.ListTenantStaff(r.Context(), p.TenantID)
+					items, err := deps.Auth.ListTenantStaff(r.Context(), p.TenantID)
 					if err != nil {
 						writeError(w, http.StatusInternalServerError, "staff_list_error", "Gagal memuat daftar kasir.")
 						return
@@ -277,7 +342,7 @@ func NewRouter(cfg config.Config, pinger DBPinger, authSvc *auth.Service, static
 						writeError(w, http.StatusBadRequest, "bad_json", "Format JSON tidak valid.")
 						return
 					}
-					created, err := authSvc.CreateStaff(r.Context(), p.TenantID, body)
+					created, err := deps.Auth.CreateStaff(r.Context(), p.TenantID, body)
 					if err != nil {
 						if errors.Is(err, auth.ErrUsernameTaken) {
 							writeError(w, http.StatusConflict, "username_taken", err.Error())
@@ -301,7 +366,7 @@ func NewRouter(cfg config.Config, pinger DBPinger, authSvc *auth.Service, static
 						writeError(w, http.StatusBadRequest, "bad_json", "Format JSON tidak valid.")
 						return
 					}
-					updated, err := authSvc.UpdateStaff(r.Context(), p.TenantID, staffID, body)
+					updated, err := deps.Auth.UpdateStaff(r.Context(), p.TenantID, staffID, body)
 					if err != nil {
 						if errors.Is(err, auth.ErrStaffNotFound) {
 							writeError(w, http.StatusNotFound, "staff_not_found", err.Error())
@@ -313,11 +378,179 @@ func NewRouter(cfg config.Config, pinger DBPinger, authSvc *auth.Service, static
 					writeJSON(w, http.StatusOK, updated)
 				})
 			})
+
+			// Catalog routes
+			if deps.Catalog != nil {
+				authed.Route("/products", func(pr chi.Router) {
+					pr.With(StaffAccessMiddleware(deps.Auth)).Get("/", func(w http.ResponseWriter, r *http.Request) {
+						p, _ := PrincipalFromContext(r.Context())
+						items, etag, err := deps.Catalog.ListProducts(r.Context(), p.TenantID, p.Role)
+						if err != nil {
+							writeError(w, http.StatusInternalServerError, "catalog_list_error", "Gagal memuat katalog barang.")
+							return
+						}
+						if inm := strings.TrimSpace(r.Header.Get("If-None-Match")); inm != "" && inm == etag {
+							w.WriteHeader(http.StatusNotModified)
+							return
+						}
+						w.Header().Set("ETag", etag)
+						writeJSON(w, http.StatusOK, map[string]any{"products": items})
+					})
+
+					pr.With(RequireRole("OWNER", "MANAGER")).Post("/", func(w http.ResponseWriter, r *http.Request) {
+						p, _ := PrincipalFromContext(r.Context())
+						var body catalog.SaveProductInput
+						if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64*1024)).Decode(&body); err != nil {
+							writeError(w, http.StatusBadRequest, "bad_json", "Format JSON tidak valid.")
+							return
+						}
+						created, err := deps.Catalog.CreateProduct(r.Context(), p.TenantID, p.UserID, body)
+						if err != nil {
+							if errors.Is(err, catalog.ErrDuplicateSKU) {
+								writeError(w, http.StatusConflict, "duplicate_sku", err.Error())
+								return
+							}
+							writeError(w, http.StatusBadRequest, "create_product_failed", err.Error())
+							return
+						}
+						writeJSON(w, http.StatusCreated, created)
+					})
+
+					pr.With(RequireRole("OWNER", "MANAGER")).Patch("/{id}", func(w http.ResponseWriter, r *http.Request) {
+						p, _ := PrincipalFromContext(r.Context())
+						prodID, err := db.ParseUUID(chi.URLParam(r, "id"))
+						if err != nil {
+							writeError(w, http.StatusBadRequest, "invalid_id", "ID barang tidak valid.")
+							return
+						}
+						var body catalog.SaveProductInput
+						if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64*1024)).Decode(&body); err != nil {
+							writeError(w, http.StatusBadRequest, "bad_json", "Format JSON tidak valid.")
+							return
+						}
+						updated, err := deps.Catalog.UpdateProduct(r.Context(), p.TenantID, prodID, body)
+						if err != nil {
+							switch {
+							case errors.Is(err, catalog.ErrProductNotFound):
+								writeError(w, http.StatusNotFound, "product_not_found", err.Error())
+							case errors.Is(err, catalog.ErrDuplicateSKU):
+								writeError(w, http.StatusConflict, "duplicate_sku", err.Error())
+							default:
+								writeError(w, http.StatusBadRequest, "update_product_failed", err.Error())
+							}
+							return
+						}
+						writeJSON(w, http.StatusOK, updated)
+					})
+
+					pr.With(RequireRole("OWNER", "MANAGER")).Post("/{id}/stock-in", func(w http.ResponseWriter, r *http.Request) {
+						p, _ := PrincipalFromContext(r.Context())
+						prodID, err := db.ParseUUID(chi.URLParam(r, "id"))
+						if err != nil {
+							writeError(w, http.StatusBadRequest, "invalid_id", "ID barang tidak valid.")
+							return
+						}
+						var body catalog.StockInInput
+						if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&body); err != nil {
+							writeError(w, http.StatusBadRequest, "bad_json", "Format JSON tidak valid.")
+							return
+						}
+						updated, err := deps.Catalog.StockIn(r.Context(), p.TenantID, p.UserID, prodID, body)
+						if err != nil {
+							if errors.Is(err, catalog.ErrProductNotFound) {
+								writeError(w, http.StatusNotFound, "product_not_found", err.Error())
+								return
+							}
+							writeError(w, http.StatusBadRequest, "stock_in_failed", err.Error())
+							return
+						}
+						writeJSON(w, http.StatusOK, updated)
+					})
+
+					pr.With(RequireRole("OWNER", "MANAGER")).Post("/{id}/write-off", func(w http.ResponseWriter, r *http.Request) {
+						p, _ := PrincipalFromContext(r.Context())
+						prodID, err := db.ParseUUID(chi.URLParam(r, "id"))
+						if err != nil {
+							writeError(w, http.StatusBadRequest, "invalid_id", "ID barang tidak valid.")
+							return
+						}
+						var body catalog.WriteOffInput
+						if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&body); err != nil {
+							writeError(w, http.StatusBadRequest, "bad_json", "Format JSON tidak valid.")
+							return
+						}
+						res, err := deps.Catalog.WriteOff(r.Context(), p.TenantID, p.UserID, prodID, body)
+						if err != nil {
+							if errors.Is(err, catalog.ErrProductNotFound) || errors.Is(err, catalog.ErrBatchNotFound) {
+								writeError(w, http.StatusNotFound, "not_found", err.Error())
+								return
+							}
+							writeError(w, http.StatusBadRequest, "write_off_failed", err.Error())
+							return
+						}
+						writeJSON(w, http.StatusOK, res)
+					})
+				})
+			}
+
+			// Customer routes
+			if deps.Customers != nil {
+				authed.Route("/customers", func(cr chi.Router) {
+					cr.With(StaffAccessMiddleware(deps.Auth)).Get("/", func(w http.ResponseWriter, r *http.Request) {
+						p, _ := PrincipalFromContext(r.Context())
+						list, err := deps.Customers.ListCustomers(r.Context(), p.TenantID)
+						if err != nil {
+							writeError(w, http.StatusInternalServerError, "customers_list_error", "Gagal memuat daftar pelanggan.")
+							return
+						}
+						writeJSON(w, http.StatusOK, map[string]any{"customers": list})
+					})
+
+					cr.With(StaffAccessMiddleware(deps.Auth)).Post("/", func(w http.ResponseWriter, r *http.Request) {
+						p, _ := PrincipalFromContext(r.Context())
+						var body customers.CreateCustomerInput
+						if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&body); err != nil {
+							writeError(w, http.StatusBadRequest, "bad_json", "Format JSON tidak valid.")
+							return
+						}
+						created, err := deps.Customers.CreateCustomer(r.Context(), p.TenantID, body)
+						if err != nil {
+							writeError(w, http.StatusBadRequest, "create_customer_failed", err.Error())
+							return
+						}
+						writeJSON(w, http.StatusCreated, created)
+					})
+
+					cr.With(RequireRole("OWNER", "MANAGER")).Patch("/{id}", func(w http.ResponseWriter, r *http.Request) {
+						p, _ := PrincipalFromContext(r.Context())
+						custID, err := db.ParseUUID(chi.URLParam(r, "id"))
+						if err != nil {
+							writeError(w, http.StatusBadRequest, "invalid_id", "ID pelanggan tidak valid.")
+							return
+						}
+						var body customers.UpdateCustomerInput
+						if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64*1024)).Decode(&body); err != nil {
+							writeError(w, http.StatusBadRequest, "bad_json", "Format JSON tidak valid.")
+							return
+						}
+						updated, err := deps.Customers.UpdateCustomer(r.Context(), p.TenantID, custID, body)
+						if err != nil {
+							if errors.Is(err, customers.ErrCustomerNotFound) {
+								writeError(w, http.StatusNotFound, "customer_not_found", err.Error())
+								return
+							}
+							writeError(w, http.StatusBadRequest, "update_customer_failed", err.Error())
+							return
+						}
+						writeJSON(w, http.StatusOK, updated)
+					})
+				})
+			}
 		})
 	})
 
-	if staticFS != nil {
-		fileServer := http.FileServerFS(staticFS)
+	if deps.StaticFS != nil {
+		fileServer := http.FileServerFS(deps.StaticFS)
 		r.Handle("/*", fileServer)
 	}
 
