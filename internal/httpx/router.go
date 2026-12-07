@@ -839,7 +839,12 @@ func NewRouterWithDeps(cfg config.Config, deps RouterDeps) http.Handler {
 
 	if deps.StaticFS != nil {
 		fileServer := http.FileServerFS(deps.StaticFS)
-		r.Handle("/*", fileServer)
+		r.Handle("/*", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/" || strings.HasSuffix(r.URL.Path, ".html") {
+				w.Header().Set("Cache-Control", "no-store, max-age=0")
+			}
+			fileServer.ServeHTTP(w, r)
+		}))
 	}
 
 	return r
