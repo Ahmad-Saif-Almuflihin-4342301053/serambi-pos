@@ -274,6 +274,17 @@ func TestOrderHybridApprovalAndOwnerApprove(t *testing.T) {
 		t.Fatalf("unexpected confirmed pending order: %+v", confView)
 	}
 
+	if _, err := env.ordSvc.GetOrderQRIS(ctx, staff.Principal.TenantID, pendUUID); !errors.Is(err, orders.ErrQrisNotConfigured) {
+		t.Fatalf("expected ErrQrisNotConfigured before QRIS setup, got %v", err)
+	}
+
+	staticQris := qris.BuildFallbackStaticQRIS("TOKO TEST ORDER")
+	if _, err := env.authSvc.UpdateTenantSettings(ctx, owner.Principal.TenantID, auth.UpdateSettingsInput{
+		QrisStaticPayload: &staticQris,
+	}); err != nil {
+		t.Fatalf("UpdateTenantSettings QRIS: %v", err)
+	}
+
 	qrisRes, err := env.ordSvc.GetOrderQRIS(ctx, staff.Principal.TenantID, pendUUID)
 	if err != nil {
 		t.Fatalf("GetOrderQRIS: %v", err)

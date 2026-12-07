@@ -17,7 +17,8 @@
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23163300'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='sans-serif' font-size='14' font-weight='800' fill='%239FE870'%3EOB%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="./static/css/app.css">
   <script defer src="./static/js/vendor/qrcode.js"></script>
-  <script type="module" src="./static/js/app.js?v=20261207c"></script>
+  <script defer src="./static/js/vendor/jsqr.js"></script>
+  <script type="module" src="./static/js/app.js?v=20261207d"></script>
   <script defer src="./static/js/vendor/alpine.min.js"></script>
 </head>
 <body class="min-h-dvh antialiased">
@@ -25,6 +26,10 @@
 
     <!-- Polite Live Region -->
     <div class="visually-hidden" aria-live="polite" x-text="liveMessage"></div>
+
+    <!-- Shared Hidden File Inputs for Static QRIS Image Decode (Gallery Upload & Mobile Camera Capture) -->
+    <input x-ref="qrisUploadInput" type="file" accept="image/*" @change="handleQrisFileUpload($event)" class="hidden">
+    <input x-ref="qrisCameraFileInput" type="file" accept="image/*" capture="environment" @change="handleQrisFileUpload($event)" class="hidden">
 
     <!-- First-Visit Welcome Prompt pointing to Sidebar Tutorial -->
     <template x-if="showWelcomePrompt && !mobileDrawerOpen && (dataSource === 'demo' || (apiAuthReady && apiAuthenticated))">
@@ -2636,19 +2641,38 @@
                 <!-- Right Column: Inline QRIS Statis Toko -->
                 <div class="space-y-4 border-t border-[var(--border-subtle)] pt-5 lg:col-span-6 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-8">
                   <div>
-                    <h2 class="text-base font-bold text-[var(--text-primary)]">QRIS Statis Toko (Lokal Browser)</h2>
-                    <p class="mt-0.5 text-xs text-[var(--text-muted)]">Tersimpan hanya di <code class="font-mono">localStorage</code> browser ini. Kosongkan untuk kembali ke QRIS dummy.</p>
+                    <h2 class="text-base font-bold text-[var(--text-primary)]" x-text="dataSource === 'api' ? 'QRIS Statis Toko' : 'QRIS Statis Toko (Lokal Demo)'"></h2>
+                    <p class="mt-0.5 text-xs text-[var(--text-muted)]" x-text="dataSource === 'api' ? 'Upload foto atau scan poster QRIS toko (BRI Merchant, BCA, GoPay, dll.) agar kasir bisa menampilkan QRIS Dinamis. Tersimpan permanen di server toko.' : 'Upload foto/scan QRIS atau tempel string EMVCo — tersimpan hanya di browser ini. Kosongkan untuk kembali ke simulasi demo.'"></p>
                   </div>
-                  <form @submit.prevent="saveCustomStaticQris()" class="space-y-3">
-                    <div>
-                      <label for="qris-raw-inline" class="block text-xs font-medium text-[var(--text-muted)]">Raw String QRIS EMVCo (000201...)</label>
-                      <textarea id="qris-raw-inline" x-model="qrisSettingsInput" rows="4" placeholder="Tempel hasil scan QRIS statis toko..." class="mt-1 w-full rounded-2xl bg-[var(--canvas-subtle)] p-3 font-mono text-xs"></textarea>
+                  <template x-if="dataSource === 'api' && role === 'STAFF'">
+                    <div class="space-y-1.5 py-2 pl-3 text-xs" style="border-left: 3px solid var(--status-pending);">
+                      <p class="font-bold text-[var(--text-primary)]" x-text="hasConfiguredQris ? 'QRIS Toko Sudah Terdaftar' : 'QRIS Toko Belum Didaftarkan'"></p>
+                      <p class="text-[var(--text-body)]">Hanya Owner / Manager yang dapat mengunggah atau mengubah QRIS statis toko.</p>
                     </div>
-                    <template x-if="qrisSettingsError">
-                      <p class="text-xs font-semibold text-[var(--status-unpaid)]" x-text="qrisSettingsError"></p>
-                    </template>
-                    <button type="submit" data-tour="open-qris-settings" class="min-h-[44px] rounded-full bg-[#9FE870] px-6 text-xs font-bold text-[#163300] active:scale-[0.98]">Validasi &amp; Simpan Lokal</button>
-                  </form>
+                  </template>
+                  <template x-if="dataSource !== 'api' || role !== 'STAFF'">
+                    <form @submit.prevent="saveCustomStaticQris()" class="space-y-3">
+                      <div class="flex flex-wrap gap-2">
+                        <button type="button" @click="$refs.qrisUploadInput.click()" :disabled="qrisDecodingImage" class="min-h-[40px] rounded-full bg-[var(--wise-mint)] px-4 text-xs font-bold text-[#163300] dark:text-[#9FE870] active:scale-[0.98]" x-text="qrisDecodingImage ? 'Membaca QR...' : 'Upload Foto QRIS'"></button>
+                        <button type="button" @click="startQrisCameraScan()" :disabled="qrisDecodingImage" class="min-h-[40px] rounded-full bg-[var(--canvas-subtle)] px-4 text-xs font-bold text-[var(--text-primary)] active:scale-[0.98]">Scan Kamera</button>
+                      </div>
+                      <div>
+                        <label for="qris-raw-inline" class="block text-xs font-medium text-[var(--text-muted)]">Raw String QRIS EMVCo (terisi otomatis dari foto/scan)</label>
+                        <textarea id="qris-raw-inline" x-model="qrisSettingsInput" @input="qrisSettingsError = ''" rows="3" placeholder="000201010211... (bukan NMID/MID singkat)" class="mt-1 w-full rounded-2xl bg-[var(--canvas-subtle)] p-3 font-mono text-xs"></textarea>
+                        <p class="mt-1 text-[11px] text-[var(--text-muted)]">Catatan: mengetik NMID/MID saja tidak bisa dipakai — gunakan foto/scan kode QR aslinya.</p>
+                      </div>
+                      <template x-if="qrisInputPreview">
+                        <div class="py-1.5 pl-3 text-xs" style="border-left: 3px solid var(--status-paid);">
+                          <div class="font-bold text-[var(--text-primary)]" x-text="'Terdeteksi: ' + qrisInputPreview.merchantName + (qrisInputPreview.merchantCity ? ' · ' + qrisInputPreview.merchantCity : '')"></div>
+                          <div class="text-[11px] text-[var(--text-muted)]" x-show="qrisInputPreview.nmid" x-text="'NMID: ' + qrisInputPreview.nmid"></div>
+                        </div>
+                      </template>
+                      <template x-if="qrisSettingsError">
+                        <p class="text-xs font-semibold text-[var(--status-unpaid)]" x-text="qrisSettingsError"></p>
+                      </template>
+                      <button type="submit" data-tour="open-qris-settings" :disabled="isSubmitting" :class="isSubmitting ? 'opacity-50 pointer-events-none' : ''" class="min-h-[44px] rounded-full bg-[#9FE870] px-6 text-xs font-bold text-[#163300] active:scale-[0.98]" x-text="dataSource === 'api' ? 'Simpan QRIS Toko' : 'Validasi & Simpan Lokal'"></button>
+                    </form>
+                  </template>
                 </div>
               </div>
             </section>
@@ -2894,17 +2918,33 @@
 
                       <!-- QRIS -->
                       <template x-if="payMethod === 'QRIS'">
-                        <div class="flex flex-col items-center space-y-3 border-y border-[var(--border-subtle)] py-5 text-center">
-                          <div class="text-xs font-bold tracking-wide text-[var(--text-muted)] uppercase" x-text="qrisMeta.merchantName"></div>
-                          <div class="rounded-2xl border border-[var(--border-subtle)] bg-white p-3">
-                            <canvas x-ref="qrisCanvasDesktop" aria-label="Kode QRIS Dinamis Desktop"></canvas>
-                          </div>
-                          <div class="text-base font-extrabold tabular-nums text-[var(--text-primary)]" x-text="'Nominal Terkunci: ' + formatRp(cartTotal)"></div>
-                          <div class="text-[11px] text-[var(--text-muted)]" x-show="qrisMeta.nmid" x-text="'NMID: ' + qrisMeta.nmid"></div>
-                          <p class="w-full py-1.5 pl-3 text-left text-xs text-[var(--text-body)]" style="border-left: 3px solid var(--status-paid);">
-                            <span x-show="role === 'STAFF'">Jika suara <strong>Voice Notif BRImerchant</strong> sudah berbunyi, klik tombol hijau di kanan. Jika gangguan, simpan ke <strong>Cek Mutasi</strong> &amp; tahan barang.</span>
-                            <span x-show="role === 'OWNER'">Mode Owner: Pembayaran QRIS langsung dicatat <strong>Lunas</strong>.</span>
-                          </p>
+                        <div class="border-y border-[var(--border-subtle)] py-5">
+                          <template x-if="!canShowDynamicQris">
+                            <div class="space-y-3 py-1 pl-3 text-left" style="border-left: 3px solid var(--status-pending);">
+                              <div class="text-sm font-bold text-[var(--text-primary)]">QRIS Toko Belum Didaftarkan</div>
+                              <p class="text-xs text-[var(--text-body)]" x-text="role === 'STAFF' ? 'QRIS belum diatur oleh Owner. Minta Owner mengunggah foto poster QRIS di menu Pengaturan, atau pilih pembayaran Tunai / Belum Bayar.' : 'Upload foto atau scan poster QRIS toko terlebih dahulu sebelum menerima pembayaran QRIS Dinamis.'"></p>
+                              <template x-if="role !== 'STAFF'">
+                                <button type="button" @click="openQrisRegistration()" class="min-h-[40px] rounded-full bg-[#9FE870] px-4 text-xs font-bold text-[#163300] active:scale-[0.98]">Daftarkan QRIS Sekarang</button>
+                              </template>
+                            </div>
+                          </template>
+                          <template x-if="canShowDynamicQris">
+                            <div class="flex flex-col items-center space-y-3 text-center">
+                              <template x-if="dataSource === 'demo' && !hasConfiguredQris">
+                                <p class="w-full py-1 pl-3 text-left text-[11px] font-semibold text-[var(--status-pending)]" style="border-left: 3px solid var(--status-pending);">Mode Demo: menampilkan QRIS simulasi (bukan QRIS toko asli).</p>
+                              </template>
+                              <div class="text-xs font-bold tracking-wide text-[var(--text-muted)] uppercase" x-text="qrisMeta.merchantName"></div>
+                              <div class="rounded-2xl border border-[var(--border-subtle)] bg-white p-3">
+                                <canvas x-ref="qrisCanvasDesktop" aria-label="Kode QRIS Dinamis Desktop"></canvas>
+                              </div>
+                              <div class="text-base font-extrabold tabular-nums text-[var(--text-primary)]" x-text="'Nominal Terkunci: ' + formatRp(cartTotal)"></div>
+                              <div class="text-[11px] text-[var(--text-muted)]" x-show="qrisMeta.nmid" x-text="'NMID: ' + qrisMeta.nmid"></div>
+                              <p class="w-full py-1.5 pl-3 text-left text-xs text-[var(--text-body)]" style="border-left: 3px solid var(--status-paid);">
+                                <span x-show="role === 'STAFF'">Jika suara <strong>Voice Notif BRImerchant</strong> sudah berbunyi, klik tombol hijau di kanan. Jika gangguan, simpan ke <strong>Cek Mutasi</strong> &amp; tahan barang.</span>
+                                <span x-show="role === 'OWNER'">Mode Owner: Pembayaran QRIS langsung dicatat <strong>Lunas</strong>.</span>
+                              </p>
+                            </div>
+                          </template>
                         </div>
                       </template>
 
@@ -3073,8 +3113,8 @@
                           type="button"
                           data-tour="submit-checkout"
                           @click="submitCheckout()"
-                          :disabled="isSubmitting"
-                          :class="isSubmitting ? 'opacity-50 pointer-events-none' : ''"
+                          :disabled="isSubmitting || (payMethod === 'QRIS' && !canShowDynamicQris)"
+                          :class="(isSubmitting || (payMethod === 'QRIS' && !canShowDynamicQris)) ? 'opacity-50 pointer-events-none' : ''"
                           class="min-h-[50px] w-full rounded-full bg-[#9FE870] text-[15px] font-bold text-[#163300] transition hover:bg-[#8FE05E] active:scale-[0.98]">
                           <span x-show="!isSubmitting && payMethod === 'PENDING'">Simpan ke Pending</span>
                           <span x-show="!isSubmitting && payMethod === 'UNPAID'" x-text="dpAmountNum > 0 ? 'Simpan DP &amp; Piutang' : 'Simpan Belum Bayar'"></span>
@@ -3082,7 +3122,7 @@
                           <span x-show="!isSubmitting && payMethod === 'CASH'">Selesaikan Pembayaran</span>
                           <span x-show="isSubmitting">Menyimpan...</span>
                         </button>
-                        <template x-if="payMethod === 'QRIS' && role === 'STAFF'">
+                        <template x-if="payMethod === 'QRIS' && role === 'STAFF' && canShowDynamicQris">
                           <button
                             type="button"
                             @click="submitCheckout({ forceVerify: true })"
@@ -3500,17 +3540,33 @@
 
             <!-- QRIS (Voice Notif BRImerchant Direct Lunas + Fallback Cek Mutasi) -->
             <template x-if="payMethod === 'QRIS'">
-              <div class="flex flex-col items-center space-y-2.5 text-center">
-                <div class="text-xs font-bold tracking-wide text-[var(--text-muted)] uppercase" x-text="qrisMeta.merchantName"></div>
-                <div class="rounded-2xl border border-[var(--border-subtle)] bg-white p-2.5">
-                  <canvas x-ref="qrisCanvas" aria-label="Kode QRIS Dinamis"></canvas>
-                </div>
-                <div class="text-sm font-extrabold tabular-nums text-[var(--text-primary)]" x-text="'Nominal Terkunci: ' + formatRp(cartTotal)"></div>
-                <div class="text-[11px] text-[var(--text-muted)]" x-show="qrisMeta.nmid" x-text="'NMID: ' + qrisMeta.nmid"></div>
-                <p class="w-full py-1.5 pl-3 text-left text-xs text-[var(--text-body)]" style="border-left: 3px solid var(--status-paid);">
-                  <span x-show="role === 'STAFF'">Jika suara <strong>Voice Notif BRImerchant</strong> sudah berbunyi, langsung ketuk tombol hijau di bawah. Jika belum bunyi / gangguan, simpan ke <strong>Cek Mutasi</strong> &amp; tahan barang.</span>
-                  <span x-show="role === 'OWNER'">Mode Owner: Pembayaran QRIS langsung dicatat <strong>Lunas</strong>.</span>
-                </p>
+              <div>
+                <template x-if="!canShowDynamicQris">
+                  <div class="space-y-3 border-y border-[var(--border-subtle)] py-4 pl-3 text-left" style="border-left: 3px solid var(--status-pending);">
+                    <div class="text-sm font-bold text-[var(--text-primary)]">QRIS Toko Belum Didaftarkan</div>
+                    <p class="text-xs text-[var(--text-body)]" x-text="role === 'STAFF' ? 'QRIS belum diatur oleh Owner. Minta Owner mengunggah foto poster QRIS di menu Pengaturan, atau pilih pembayaran Tunai / Belum Bayar.' : 'Upload foto atau scan poster QRIS toko terlebih dahulu sebelum menerima pembayaran QRIS Dinamis.'"></p>
+                    <template x-if="role !== 'STAFF'">
+                      <button type="button" @click="openQrisRegistration()" class="min-h-[42px] rounded-full bg-[#9FE870] px-4 text-xs font-bold text-[#163300] active:scale-[0.98]">Daftarkan QRIS Sekarang</button>
+                    </template>
+                  </div>
+                </template>
+                <template x-if="canShowDynamicQris">
+                  <div class="flex flex-col items-center space-y-2.5 text-center">
+                    <template x-if="dataSource === 'demo' && !hasConfiguredQris">
+                      <p class="w-full py-1 pl-3 text-left text-[11px] font-semibold text-[var(--status-pending)]" style="border-left: 3px solid var(--status-pending);">Mode Demo: menampilkan QRIS simulasi (bukan QRIS toko asli).</p>
+                    </template>
+                    <div class="text-xs font-bold tracking-wide text-[var(--text-muted)] uppercase" x-text="qrisMeta.merchantName"></div>
+                    <div class="rounded-2xl border border-[var(--border-subtle)] bg-white p-2.5">
+                      <canvas x-ref="qrisCanvas" aria-label="Kode QRIS Dinamis"></canvas>
+                    </div>
+                    <div class="text-sm font-extrabold tabular-nums text-[var(--text-primary)]" x-text="'Nominal Terkunci: ' + formatRp(cartTotal)"></div>
+                    <div class="text-[11px] text-[var(--text-muted)]" x-show="qrisMeta.nmid" x-text="'NMID: ' + qrisMeta.nmid"></div>
+                    <p class="w-full py-1.5 pl-3 text-left text-xs text-[var(--text-body)]" style="border-left: 3px solid var(--status-paid);">
+                      <span x-show="role === 'STAFF'">Jika suara <strong>Voice Notif BRImerchant</strong> sudah berbunyi, langsung ketuk tombol hijau di bawah. Jika belum bunyi / gangguan, simpan ke <strong>Cek Mutasi</strong> &amp; tahan barang.</span>
+                      <span x-show="role === 'OWNER'">Mode Owner: Pembayaran QRIS langsung dicatat <strong>Lunas</strong>.</span>
+                    </p>
+                  </div>
+                </template>
               </div>
             </template>
 
@@ -3563,8 +3619,8 @@
               type="button"
               data-tour="submit-checkout"
               @click="submitCheckout()"
-              :disabled="isSubmitting"
-              :class="isSubmitting ? 'opacity-50 pointer-events-none' : ''"
+              :disabled="isSubmitting || (payMethod === 'QRIS' && !canShowDynamicQris)"
+              :class="(isSubmitting || (payMethod === 'QRIS' && !canShowDynamicQris)) ? 'opacity-50 pointer-events-none' : ''"
               class="min-h-[50px] w-full rounded-full bg-[#9FE870] text-[15px] font-bold text-[#163300] transition hover:bg-[#8FE05E] active:scale-[0.98]">
               <span x-show="!isSubmitting && payMethod === 'PENDING'">Simpan ke Pending</span>
               <span x-show="!isSubmitting && payMethod === 'UNPAID'" x-text="dpAmountNum > 0 ? 'Simpan DP &amp; Piutang' : 'Simpan Belum Bayar'"></span>
@@ -3572,7 +3628,7 @@
               <span x-show="!isSubmitting && payMethod === 'CASH'">Simpan &amp; Buat Nota</span>
               <span x-show="isSubmitting">Menyimpan...</span>
             </button>
-            <template x-if="payMethod === 'QRIS' && role === 'STAFF'">
+            <template x-if="payMethod === 'QRIS' && role === 'STAFF' && canShowDynamicQris">
               <button
                 type="button"
                 @click="submitCheckout({ forceVerify: true })"
@@ -4178,7 +4234,7 @@
 
           <button type="button" data-tour="open-qris-settings" @click="closeDialog('profileDialog'); openQrisSettings()" class="flex min-h-[50px] w-full items-center justify-between py-2.5 text-left">
             <span class="font-medium" x-text="dataSource === 'api' ? 'Atur QRIS Toko' : 'Atur QRIS Toko (Lokal Browser)'"></span>
-            <span class="text-xs font-bold text-[var(--text-muted)]" x-text="customStaticQris ? 'Kustom ›' : (dataSource === 'api' ? 'Belum diatur ›' : 'Dummy ›')"></span>
+            <span class="text-xs font-bold text-[var(--text-muted)]" x-text="customStaticQris ? (dataSource === 'api' ? 'Terdaftar ›' : 'Kustom ›') : (dataSource === 'api' ? 'Belum daftar ›' : 'Demo ›')"></span>
           </button>
 
           <div data-tour="thermal-settings" class="space-y-2.5 py-3">
@@ -4862,20 +4918,59 @@
     <!-- QRIS Settings Dialog -->
     <dialog x-ref="qrisSettingsDialog" closedby="any" aria-labelledby="qris-set-title" class="wise-sheet">
       <div class="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5">
-        <h1 id="qris-set-title" class="text-base font-bold">Atur QRIS Statis (Lokal)</h1>
+        <h1 id="qris-set-title" class="text-base font-bold" x-text="dataSource === 'api' ? 'QRIS Statis Toko' : 'Atur QRIS Statis (Lokal)'"></h1>
         <button type="button" @click="closeDialog('qrisSettingsDialog')" class="min-h-[36px] px-2 text-sm text-[var(--text-muted)]">Tutup</button>
       </div>
-      <form @submit.prevent="saveCustomStaticQris()" class="space-y-3 p-5">
-        <p class="text-xs text-[var(--text-muted)]">Tersimpan hanya di <code class="font-mono">localStorage</code> browser ini. Kosongkan untuk kembali ke QRIS dummy.</p>
-        <div>
-          <label for="qris-raw" class="block text-xs font-medium text-[var(--text-muted)]">Raw String QRIS EMVCo (000201...)</label>
-          <textarea id="qris-raw" x-model="qrisSettingsInput" rows="3" placeholder="Tempel hasil scan QRIS statis toko..." class="mt-1 w-full rounded-2xl bg-[var(--canvas-subtle)] p-3 font-mono text-xs"></textarea>
-        </div>
-        <template x-if="qrisSettingsError">
-          <p class="text-xs font-semibold text-[var(--status-unpaid)]" x-text="qrisSettingsError"></p>
+      <div class="space-y-3 overflow-y-auto p-5">
+        <p class="text-xs text-[var(--text-muted)]" x-text="dataSource === 'api' ? 'Upload foto atau scan poster QRIS toko (BRI Merchant, BCA, GoPay, dll.) agar kasir bisa menampilkan QRIS Dinamis.' : 'Upload foto/scan QRIS atau tempel string EMVCo — tersimpan hanya di browser ini. Kosongkan untuk simulasi demo.'"></p>
+        <template x-if="dataSource === 'api' && role === 'STAFF'">
+          <div class="space-y-1.5 py-2 pl-3 text-xs" style="border-left: 3px solid var(--status-pending);">
+            <p class="font-bold text-[var(--text-primary)]" x-text="hasConfiguredQris ? 'QRIS Toko Sudah Terdaftar' : 'QRIS Toko Belum Didaftarkan'"></p>
+            <p class="text-[var(--text-body)]">Hanya Owner / Manager yang dapat mengunggah atau mengubah QRIS statis toko.</p>
+          </div>
         </template>
-        <button type="submit" class="min-h-[46px] w-full rounded-full bg-[#9FE870] text-sm font-bold text-[#163300]">Validasi &amp; Simpan Lokal</button>
-      </form>
+        <template x-if="dataSource !== 'api' || role !== 'STAFF'">
+          <form @submit.prevent="saveCustomStaticQris()" class="space-y-3">
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button" @click="$refs.qrisUploadInput.click()" :disabled="qrisDecodingImage" class="min-h-[42px] rounded-full bg-[var(--wise-mint)] px-3 text-xs font-bold text-[#163300] dark:text-[#9FE870] active:scale-[0.98]" x-text="qrisDecodingImage ? 'Membaca QR...' : 'Upload Foto QRIS'"></button>
+              <button type="button" @click="startQrisCameraScan()" :disabled="qrisDecodingImage" class="min-h-[42px] rounded-full bg-[var(--canvas-subtle)] px-3 text-xs font-bold text-[var(--text-primary)] active:scale-[0.98]">Scan Kamera</button>
+            </div>
+            <div>
+              <label for="qris-raw" class="block text-xs font-medium text-[var(--text-muted)]">Raw String QRIS EMVCo (terisi otomatis dari foto/scan)</label>
+              <textarea id="qris-raw" x-model="qrisSettingsInput" @input="qrisSettingsError = ''" rows="3" placeholder="000201010211... (bukan NMID/MID singkat)" class="mt-1 w-full rounded-2xl bg-[var(--canvas-subtle)] p-3 font-mono text-xs"></textarea>
+              <p class="mt-1 text-[11px] text-[var(--text-muted)]">Catatan: mengetik NMID/MID saja tidak bisa dipakai — gunakan foto/scan kode QR aslinya.</p>
+            </div>
+            <template x-if="qrisInputPreview">
+              <div class="py-1.5 pl-3 text-xs" style="border-left: 3px solid var(--status-paid);">
+                <div class="font-bold text-[var(--text-primary)]" x-text="'Terdeteksi: ' + qrisInputPreview.merchantName + (qrisInputPreview.merchantCity ? ' · ' + qrisInputPreview.merchantCity : '')"></div>
+                <div class="text-[11px] text-[var(--text-muted)]" x-show="qrisInputPreview.nmid" x-text="'NMID: ' + qrisInputPreview.nmid"></div>
+              </div>
+            </template>
+            <template x-if="qrisSettingsError">
+              <p class="text-xs font-semibold text-[var(--status-unpaid)]" x-text="qrisSettingsError"></p>
+            </template>
+            <button type="submit" :disabled="isSubmitting" :class="isSubmitting ? 'opacity-50 pointer-events-none' : ''" class="min-h-[46px] w-full rounded-full bg-[#9FE870] text-sm font-bold text-[#163300]" x-text="dataSource === 'api' ? 'Simpan QRIS Toko' : 'Validasi & Simpan Lokal'"></button>
+          </form>
+        </template>
+      </div>
+    </dialog>
+
+    <!-- Live Camera QRIS Scanner Dialog -->
+    <dialog x-ref="qrisScanDialog" @close="stopQrisCameraScan()" closedby="any" aria-labelledby="qris-scan-title" class="wise-sheet">
+      <div class="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5">
+        <h1 id="qris-scan-title" class="text-base font-bold">Scan Poster QRIS Toko</h1>
+        <button type="button" @click="stopQrisCameraScan(); closeDialog('qrisScanDialog')" class="min-h-[36px] px-2 text-sm text-[var(--text-muted)]">Tutup</button>
+      </div>
+      <div class="space-y-3 p-5">
+        <p class="text-xs text-[var(--text-muted)]">Arahkan kamera ke kotak QRIS yang sudah dicetak atau tampil di layar HP/BRI Merchant.</p>
+        <div class="relative overflow-hidden rounded-2xl bg-black aspect-square max-h-[320px] w-full mx-auto">
+          <video x-ref="qrisVideoEl" playsinline muted class="h-full w-full object-cover"></video>
+        </div>
+        <template x-if="qrisScanError">
+          <p class="text-xs font-semibold text-[var(--status-unpaid)]" x-text="qrisScanError"></p>
+        </template>
+        <button type="button" @click="stopQrisCameraScan(); closeDialog('qrisScanDialog'); $refs.qrisCameraFileInput.click()" class="min-h-[44px] w-full rounded-full bg-[var(--canvas-subtle)] text-xs font-bold text-[var(--text-primary)]">Ambil Foto / Pilih Gambar Galeri</button>
+      </div>
     </dialog>
 
     <!-- Barcode Scan Simulator -->

@@ -230,3 +230,156 @@ export function renderQrToCanvas(canvas, payload, sizePx = 224) {
   }
   return true;
 }
+
+/**
+ * Detect when user pastes printed NMID/MID text instead of a full EMVCo QR string.
+ * @param {string} raw
+ * @returns {{ matched: boolean, label: string }}
+ */
+export function isLikelyMerchantIdOnly(raw) {
+  const s = String(raw || '').trim().toUpperCase();
+  if (!s) return { matched: false, label: '' };
+  if (/^(?:NMID\s*[:#-]?\s*)?ID\d{10,18}$/.test(s)) {
+    return { matched: true, label: 'NMID' };
+  }
+  if (/^(?:MID\s*[:#-]?\s*)?\d{6,20}$/.test(s) && !s.startsWith('000201')) {
+    return { matched: true, label: 'MID' };
+  }
+  return { matched: false, label: '' };
+}
+
+/**
+ * Validate raw QR text and build a user-friendly hint if an ID-only string was entered.
+ * @param {string} raw
+ * @returns {{ valid: boolean, error: string|null, payload: string, meta: ReturnType<typeof extractQrisMeta>|null }}
+ */
+export function inspectStaticQrisInput(raw) {
+  const clean = String(raw || '').trim();
+  if (!clean) {
+    return { valid: false, error: 'Payload QRIS masih kosong.', payload: '', meta: null };
+  }
+  const idHint = isLikelyMerchantIdOnly(clean);
+  if (idHint.matched) {
+    return {
+      valid: false,
+      error: `${idHint.label} saja tidak bisa dipakai membuat QRIS karena identitas bank & checksum ada di gambar QR. Gunakan Upload Foto QRIS atau Scan Kamera.`,
+      payload: clean,
+      meta: null,
+    };
+  }
+  const check = validateQrisPayload(clean);
+  if (!check.valid) {
+    return { valid: false, error: check.error, payload: clean, meta: null };
+  }
+  return { valid: true, error: null, payload: clean, meta: extractQrisMeta(clean) };
+}
+
+/**
+ * Decode a QR code from raw RGBA ImageData using global `jsQR`.
+ * @param {{ data: Uint8ClampedArray, width: number, height: number }} imageData
+ * @returns {string|null}
+ */
+export function decodeQrFromImageData(imageData) {
+  if (!imageData || !imageData.data || typeof globalThis.jsQR !== 'function') {
+    return null;
+  }
+  const hit = globalThis.jsQR(imageData.data, imageData.width, imageData.height, {
+    inversionAttempts: 'attemptBoth',
+  });
+  return hit && hit.data ? String(hit.data).trim() : null;
+}
+
+function scanCanvasRegions(source, workCanvas, ctx) {
+  const sw = source.naturalWidth || source.videoWidth || source.width;
+  const sh = source.naturalHeight || source.videoHeight || source.height;
+  if (!sw || !sh) return null;
+
+  const passes = [
+    { sx: 0, sy: 0, sw, sh, maxDim: 1200 },
+    { sx: 0, sy: 0, sw, sh, maxDim: 720 },
+    // Center crop catches posters with tall merchant header/footer around the QR box
+    {
+      sx: Math.round(sw * 0.1),
+      sy: Math.round(sh * 0.15),
+      sw: Math.round(sw * 0.8),
+      sh: Math.round(sh * 0.7),
+      maxDim: 900,
+    },
+  ];
+
+  for (const p of passes) {
+    const scale = Math.min(1, p.maxDim / Math.max(p.sw, p.sh));
+    const dw = Math.max(1, Math.round(p.sw * scale));
+    const dh = Math.max(1, Math.round(p.sh * scale));
+    workCanvas.width = dw;
+    workCanvas.height = dh;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, dw, dh);
+    ctx.drawImage(source, p.sx, p.sy, p.sw, p.sh, 0, 0, dw, dh);
+    const data = ctx.getImageData(0, 0, dw, dh);
+    const text = decodeQrFromImageData(data);
+    if (text) return text;
+  }
+  return null;
+}
+
+/**
+ * Decode a QRIS payload from an uploaded image File (poster screenshot, PNG, or camera photo).
+ * @param {File} file
+ * @returns {Promise<{ valid: boolean, error: string|null, payload: string, meta: ReturnType<typeof extractQrisMeta>|null }>}
+ */
+export async function decodeQrisFromImageFile(file) {
+  if (!file) {
+    return { valid: false, error: 'Pilih gambar QRIS terlebih dahulu.', payload: '', meta: null };
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('File gambar tidak dapat dibaca.'));
+      el.src = url;
+    });
+
+    let decoded = null;
+    if (typeof window !== 'undefined' && typeof window.BarcodeDetector === 'function') {
+      try {
+        const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+        const found = await detector.detect(img);
+        if (Array.isArray(found) && found[0]?.rawValue) {
+          decoded = String(found[0].rawValue).trim();
+        }
+      } catch {
+        // Fallback cleanly to jsQR below
+      }
+    }
+
+    if (!decoded) {
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      decoded = scanCanvasRegions(img, canvas, ctx);
+    }
+
+    if (!decoded) {
+      return {
+        valid: false,
+        error: 'Kode QR tidak terbaca di gambar ini. Pastikan kotak QR terlihat jelas dan tidak buram/terpotong.',
+        payload: '',
+        meta: null,
+      };
+    }
+
+    const check = validateQrisPayload(decoded);
+    if (!check.valid) {
+      return {
+        valid: false,
+        error: `QR terbaca, tetapi bukan format QRIS resmi (${check.error}).`,
+        payload: decoded,
+        meta: null,
+      };
+    }
+    return { valid: true, error: null, payload: decoded, meta: extractQrisMeta(decoded) };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}

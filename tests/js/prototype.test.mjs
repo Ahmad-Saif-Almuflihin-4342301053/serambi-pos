@@ -8,6 +8,9 @@ import {
   validateQrisPayload,
   generateDynamicQris,
   extractQrisMeta,
+  isLikelyMerchantIdOnly,
+  inspectStaticQrisInput,
+  decodeQrFromImageData,
 } from '../../web/static/js/qrisEmvco.js';
 import {
   DUMMY_PRODUCTS,
@@ -832,4 +835,71 @@ test('Stock-in DUS-to-PCS conversion & latest HPP/price override work for all pr
   app.customerPriceForm.add_price = '28000';
   assert.equal(app.customerPriceReference.isBelowHpp, false);
   assert.equal(app.customerPriceReference.profit, 8000);
+});
+
+test('QRIS upload helpers reject NMID/MID-only input, decode via jsQR, and block dummy QR in API mode', () => {
+  // 1. NMID & MID text detection explains why image/scan is needed
+  assert.deepEqual(isLikelyMerchantIdOnly('ID1025447764503'), { matched: true, label: 'NMID' });
+  assert.deepEqual(isLikelyMerchantIdOnly('42391944'), { matched: true, label: 'MID' });
+
+  const nmidCheck = inspectStaticQrisInput('ID1025447764503');
+  assert.equal(nmidCheck.valid, false);
+  assert.match(nmidCheck.error, /NMID.*Upload Foto QRIS/i);
+
+  const midCheck = inspectStaticQrisInput('42391944');
+  assert.equal(midCheck.valid, false);
+  assert.match(midCheck.error, /MID.*Upload Foto QRIS/i);
+
+  const validCheck = inspectStaticQrisInput(DUMMY_STORE.staticQris);
+  assert.equal(validCheck.valid, true);
+  assert.equal(validCheck.meta.merchantName, 'TOKO SERAMBI BERKAH');
+  assert.equal(validCheck.meta.nmid, 'ID1020000000001');
+
+  // 2. decodeQrFromImageData bridges cleanly to globalThis.jsQR
+  const prevJsQr = globalThis.jsQR;
+  try {
+    globalThis.jsQR = () => ({ data: DUMMY_STORE.staticQris });
+    const decoded = decodeQrFromImageData({
+      data: new Uint8ClampedArray(16),
+      width: 2,
+      height: 2,
+    });
+    assert.equal(decoded, DUMMY_STORE.staticQris);
+  } finally {
+    globalThis.jsQR = prevJsQr;
+  }
+
+  // 3. API mode guardrail: NO dummy QRIS fallback when customStaticQris is empty
+  const app = createPosApp();
+  app.dataSource = 'api';
+  app.customStaticQris = '';
+  app.cart = [{ product_id: 1, unit: 'PCS', qty: 1, unit_price: 10000, unit_hpp: 7000 }];
+  app.payMethod = 'QRIS';
+
+  assert.equal(app.hasConfiguredQris, false);
+  assert.equal(app.canShowDynamicQris, false);
+  assert.equal(app.activeStaticQris, '');
+
+  app.refreshDynamicQris();
+  assert.equal(app.dynamicQrisPayload, '');
+  assert.equal(app.qrisMeta.nmid, '');
+
+  app.submitCheckout();
+  assert.match(app.checkoutError, /belum didaftarkan/i);
+
+  // 4. Once Owner configures a real QRIS payload in API mode, dynamic QRIS works cleanly
+  app.customStaticQris = DUMMY_STORE.staticQris;
+  app.$nextTick = () => {};
+  assert.equal(app.hasConfiguredQris, true);
+  assert.equal(app.canShowDynamicQris, true);
+  app.refreshDynamicQris();
+  assert.equal(validateQrisPayload(app.dynamicQrisPayload).valid, true);
+  assert.equal(app.qrisMeta.amount, 10000);
+
+  // 5. Demo mode remains usable with dummy static fallback
+  const demoApp = createPosApp();
+  demoApp.dataSource = 'demo';
+  demoApp.customStaticQris = '';
+  assert.equal(demoApp.canShowDynamicQris, true);
+  assert.equal(demoApp.activeStaticQris, demoApp.store.staticQris);
 });

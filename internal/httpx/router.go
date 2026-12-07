@@ -861,6 +861,8 @@ func writeOrderError(w http.ResponseWriter, fallbackCode string, err error) {
 		writeError(w, http.StatusConflict, "shift_not_open", err.Error())
 	case errors.Is(err, orders.ErrInvalidInput):
 		writeError(w, http.StatusBadRequest, "invalid_input", err.Error())
+	case errors.Is(err, orders.ErrQrisNotConfigured):
+		writeError(w, http.StatusUnprocessableEntity, "qris_not_configured", err.Error())
 	default:
 		writeError(w, http.StatusBadRequest, fallbackCode, err.Error())
 	}

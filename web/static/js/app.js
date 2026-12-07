@@ -14,6 +14,9 @@ import {
   generateDynamicQris,
   extractQrisMeta,
   renderQrToCanvas,
+  inspectStaticQrisInput,
+  decodeQrFromImageData,
+  decodeQrisFromImageFile,
 } from './qrisEmvco.js';
 import { apiClient, LAST_TENANT_SLUG_KEY } from './api.js';
 
@@ -102,7 +105,7 @@ export const TUTORIAL_MISSIONS = Object.freeze([
         mode: 'click',
         selector: '[data-tour="open-qris-settings"]',
         title: 'Coba Atur QRIS Statis',
-        body: 'Ketuk untuk melihat form tempel string QRIS statis toko (otomatis jadi QRIS dinamis saat checkout).',
+        body: 'Ketuk untuk melihat form upload foto, scan kamera, atau tempel string QRIS statis toko.',
       },
     ],
   },
@@ -2431,6 +2434,11 @@ export function createPosApp() {
     reportVisibleLimit: 20,
     qrisSettingsInput: '',
     qrisSettingsError: '',
+    qrisDecodingImage: false,
+    qrisScanError: '',
+    qrisCameraActive: false,
+    _qrisCameraStream: null,
+    _qrisScanTimer: null,
     quickCustomerForm: { name: '', phone_wa: '', default_tier: 'RETAIL' },
     tutorialEnabled: isInteractiveTutorialEnabled(),
     tutorialMissions: TUTORIAL_MISSIONS,
@@ -2793,6 +2801,9 @@ export function createPosApp() {
         if (settingsRes && typeof settingsRes === 'object') {
           this.apiSettings = settingsRes;
           this.customStaticQris = settingsRes.qris_static_payload || '';
+          if (!this.qrisSettingsInput || this.activeTab === 'pengaturan') {
+            this.qrisSettingsInput = this.customStaticQris;
+          }
           if (settingsRes.store_name) this.store.name = settingsRes.store_name;
           if (settingsRes.store_address !== undefined) this.store.address = settingsRes.store_address;
           if (settingsRes.store_phone !== undefined) this.store.phone = settingsRes.store_phone;
@@ -3039,11 +3050,16 @@ export function createPosApp() {
 
     async logoutApiSession() {
       this.stopOrdersPolling();
+      this.stopQrisCameraScan();
       try {
         await apiClient.logout();
       } catch {}
       this.apiAuthenticated = false;
       this.apiUser = null;
+      this.apiSettings = null;
+      this.customStaticQris = '';
+      this.qrisSettingsInput = '';
+      this.qrisSettingsError = '';
       this.staffAccounts = [];
       this.orders = [];
       this._ordersEtag = '';
@@ -3244,6 +3260,8 @@ export function createPosApp() {
     openSettingsPage() {
       this.desktopProfileMenuOpen = false;
       this.activeTab = 'pengaturan';
+      this.qrisSettingsInput = this.customStaticQris || '';
+      this.qrisSettingsError = '';
       this.checkThermalPrinterStatus();
     },
 
@@ -3338,8 +3356,23 @@ export function createPosApp() {
       return this.customers.find((c) => String(c.id) === String(this.selectedCustomerId)) || this.customers[0];
     },
 
+    get hasConfiguredQris() {
+      return Boolean((this.customStaticQris || '').trim());
+    },
+
+    get canShowDynamicQris() {
+      return this.dataSource === 'demo' || this.hasConfiguredQris;
+    },
+
     get activeStaticQris() {
-      return this.customStaticQris || this.store.staticQris;
+      const custom = (this.customStaticQris || '').trim();
+      if (custom) return custom;
+      return this.dataSource === 'demo' ? this.store.staticQris : '';
+    },
+
+    get qrisInputPreview() {
+      const check = inspectStaticQrisInput(this.qrisSettingsInput);
+      return check.valid ? check.meta : null;
     },
 
     get searchResults() {
@@ -4635,6 +4668,11 @@ export function createPosApp() {
 
     refreshDynamicQris() {
       if (this.cartTotal <= 0) return;
+      if (!this.canShowDynamicQris) {
+        this.dynamicQrisPayload = '';
+        this.qrisMeta = { merchantName: this.store?.name || 'MERCHANT QRIS', nmid: '' };
+        return;
+      }
       try {
         this.dynamicQrisPayload = generateDynamicQris(this.activeStaticQris, this.cartTotal);
         this.qrisMeta = extractQrisMeta(this.dynamicQrisPayload);
@@ -4658,6 +4696,12 @@ export function createPosApp() {
 
       if (this.payMethod === 'PENDING') {
         this.sendCartToQueue();
+        return;
+      }
+
+      if (this.payMethod === 'QRIS' && !this.canShowDynamicQris) {
+        this.checkoutError =
+          'QRIS toko belum didaftarkan. Daftarkan QRIS di Pengaturan atau pilih metode Tunai / Belum Bayar.';
         return;
       }
 
@@ -6225,10 +6269,143 @@ export function createPosApp() {
       this.openDialog('qrisSettingsDialog');
     },
 
+    openQrisRegistration() {
+      if (this.role !== 'OWNER' && this.role !== 'MANAGER') {
+        this.pushToast('Minta Owner mengunggah foto QRIS toko di Pengaturan.');
+        return;
+      }
+      this.closeDialog('txDialog');
+      if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
+        this.openSettingsPage();
+        this.$nextTick(() => {
+          const el = document.getElementById('qris-raw-inline');
+          el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          el?.focus?.({ preventScroll: true });
+        });
+      } else {
+        this.openQrisSettings();
+      }
+    },
+
+    async handleQrisFileUpload(event) {
+      const input = event?.target;
+      const file = input?.files?.[0];
+      if (input) input.value = '';
+      if (!file) return;
+
+      this.qrisDecodingImage = true;
+      this.qrisSettingsError = '';
+      try {
+        const res = await decodeQrisFromImageFile(file);
+        if (!res.valid) {
+          this.qrisSettingsError = res.error;
+          return;
+        }
+        this.qrisSettingsInput = res.payload;
+        this.qrisSettingsError = '';
+        this.pushToast(`QRIS "${res.meta.merchantName}" terbaca. Klik Simpan untuk mengaktifkan.`);
+      } catch (err) {
+        this.qrisSettingsError = err?.message || 'Gagal membaca gambar QRIS.';
+      } finally {
+        this.qrisDecodingImage = false;
+      }
+    },
+
+    stopQrisCameraScan() {
+      if (this._qrisScanTimer) {
+        clearTimeout(this._qrisScanTimer);
+        this._qrisScanTimer = null;
+      }
+      if (this._qrisCameraStream) {
+        this._qrisCameraStream.getTracks().forEach((track) => track.stop());
+        this._qrisCameraStream = null;
+      }
+      if (this.$refs?.qrisVideoEl) {
+        this.$refs.qrisVideoEl.srcObject = null;
+      }
+      this.qrisCameraActive = false;
+    },
+
+    async startQrisCameraScan() {
+      this.qrisScanError = '';
+      this.qrisSettingsError = '';
+      if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+        this.$refs?.qrisCameraFileInput?.click();
+        return;
+      }
+      this.stopQrisCameraScan();
+      this.openDialog('qrisScanDialog');
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' } },
+          audio: false,
+        });
+        this._qrisCameraStream = stream;
+        this.qrisCameraActive = true;
+        await this.$nextTick();
+        const video = this.$refs?.qrisVideoEl;
+        if (!video) return;
+        video.srcObject = stream;
+        await video.play();
+
+        const workCanvas = document.createElement('canvas');
+        const workCtx = workCanvas.getContext('2d', { willReadFrequently: true });
+        const detector =
+          typeof window !== 'undefined' && typeof window.BarcodeDetector === 'function'
+            ? new window.BarcodeDetector({ formats: ['qr_code'] })
+            : null;
+
+        const scanFrame = async () => {
+          if (!this.qrisCameraActive || !this._qrisCameraStream) return;
+          if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+            try {
+              let foundText = null;
+              if (detector) {
+                const hits = await detector.detect(video).catch(() => []);
+                if (hits?.[0]?.rawValue) foundText = String(hits[0].rawValue).trim();
+              }
+              if (!foundText && workCtx) {
+                const scale = Math.min(1, 960 / Math.max(video.videoWidth, video.videoHeight));
+                workCanvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+                workCanvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+                workCtx.drawImage(video, 0, 0, workCanvas.width, workCanvas.height);
+                const imgData = workCtx.getImageData(0, 0, workCanvas.width, workCanvas.height);
+                foundText = decodeQrFromImageData(imgData);
+              }
+              if (foundText) {
+                const check = validateQrisPayload(foundText);
+                if (check.valid) {
+                  this.qrisSettingsInput = foundText;
+                  this.qrisSettingsError = '';
+                  this.stopQrisCameraScan();
+                  this.closeDialog('qrisScanDialog');
+                  const meta = extractQrisMeta(foundText);
+                  this.pushToast(`QRIS "${meta.merchantName}" dipindai. Klik Simpan untuk mengaktifkan.`);
+                  return;
+                }
+                this.qrisScanError = 'QR terbaca, tetapi bukan kode QRIS resmi (000201...).';
+              }
+            } catch {
+              // Ignore single-frame decode errors and continue scanning
+            }
+          }
+          this._qrisScanTimer = setTimeout(scanFrame, 200);
+        };
+        this._qrisScanTimer = setTimeout(scanFrame, 250);
+      } catch (err) {
+        this.stopQrisCameraScan();
+        this.qrisScanError =
+          err?.name === 'NotAllowedError'
+            ? 'Izin kamera ditolak browser. Gunakan tombol "Ambil Foto / Pilih Gambar" di bawah.'
+            : 'Kamera langsung tidak tersedia di perangkat ini. Pilih foto QRIS dari galeri.';
+      }
+    },
+
     saveCustomStaticQris() {
       const val = this.qrisSettingsInput.trim();
+      this.qrisSettingsError = '';
       if (val) {
-        const check = validateQrisPayload(val);
+        const check = inspectStaticQrisInput(val);
         if (!check.valid) {
           this.qrisSettingsError = check.error;
           return;
@@ -6240,11 +6417,13 @@ export function createPosApp() {
             const updated = await apiClient.updateSettings({ qris_static_payload: val });
             this.apiSettings = updated;
             this.customStaticQris = updated?.qris_static_payload || val;
+            this.qrisSettingsInput = this.customStaticQris;
             this.closeDialog('qrisSettingsDialog');
+            if (this.payMethod === 'QRIS') this.refreshDynamicQris();
             if (!val) {
-              this.pushToast('QRIS toko dikosongkan.');
+              this.pushToast('QRIS toko dikosongkan. Daftarkan QRIS sebelum memakai QRIS Dinamis.');
             } else {
-              const meta = extractQrisMeta(val);
+              const meta = extractQrisMeta(this.customStaticQris);
               this.pushToast(`QRIS "${meta.merchantName}" disimpan ke server.`);
             }
           } catch (err) {
@@ -6257,12 +6436,14 @@ export function createPosApp() {
         this.customStaticQris = '';
         this.saveState();
         this.closeDialog('qrisSettingsDialog');
-        this.pushToast('QRIS dikembalikan ke data dummy bawaan.');
+        if (this.payMethod === 'QRIS') this.refreshDynamicQris();
+        this.pushToast('QRIS dikembalikan ke simulasi demo bawaan.');
         return;
       }
       this.customStaticQris = val;
       this.saveState();
       this.closeDialog('qrisSettingsDialog');
+      if (this.payMethod === 'QRIS') this.refreshDynamicQris();
       const meta = extractQrisMeta(val);
       this.pushToast(`QRIS "${meta.merchantName}" disimpan lokal di browser ini.`);
     },
