@@ -66,6 +66,7 @@ func NewRouterWithDeps(cfg config.Config, deps RouterDeps) http.Handler {
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
 	r.Use(middleware.Recoverer)
+	r.Use(middleware.Compress(5))
 	r.Use(CSRFOriginMiddleware(cfg.AllowedOrigins))
 
 	loginLimiter := NewLoginRateLimiter(12, 5*time.Minute)
@@ -91,7 +92,12 @@ func NewRouterWithDeps(cfg config.Config, deps RouterDeps) http.Handler {
 	})
 
 	if deps.MediaServer != nil {
-		r.Handle("/media/*", deps.MediaServer)
+		r.Handle("/media/*", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet || r.Method == http.MethodHead {
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			}
+			deps.MediaServer.ServeHTTP(w, r)
+		}))
 	}
 
 	r.Route("/api/v1", func(api chi.Router) {
@@ -416,7 +422,7 @@ func NewRouterWithDeps(cfg config.Config, deps RouterDeps) http.Handler {
 							writeError(w, http.StatusInternalServerError, "catalog_list_error", "Gagal memuat katalog barang.")
 							return
 						}
-						if inm := strings.TrimSpace(r.Header.Get("If-None-Match")); inm != "" && inm == etag {
+						if etagMatches(r.Header.Get("If-None-Match"), etag) {
 							w.WriteHeader(http.StatusNotModified)
 							return
 						}
@@ -584,7 +590,7 @@ func NewRouterWithDeps(cfg config.Config, deps RouterDeps) http.Handler {
 							writeError(w, http.StatusInternalServerError, "orders_list_error", "Gagal memuat daftar transaksi.")
 							return
 						}
-						if inm := strings.TrimSpace(r.Header.Get("If-None-Match")); inm != "" && inm == etag {
+						if etagMatches(r.Header.Get("If-None-Match"), etag) {
 							w.WriteHeader(http.StatusNotModified)
 							return
 						}
@@ -873,4 +879,19 @@ func writeShiftError(w http.ResponseWriter, fallbackCode string, err error) {
 	default:
 		writeError(w, http.StatusBadRequest, fallbackCode, err.Error())
 	}
+}
+
+// etagMatches performs weak ETag comparison (RFC 9110) so Cloudflare-weakened W/"..." headers still hit 304.
+func etagMatches(ifNoneMatch, etag string) bool {
+	target := strings.TrimPrefix(strings.TrimSpace(etag), "W/")
+	if target == "" {
+		return false
+	}
+	for _, part := range strings.Split(ifNoneMatch, ",") {
+		cand := strings.TrimPrefix(strings.TrimSpace(part), "W/")
+		if cand == "*" || (cand != "" && cand == target) {
+			return true
+		}
+	}
+	return false
 }

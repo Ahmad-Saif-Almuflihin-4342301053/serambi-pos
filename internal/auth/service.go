@@ -134,6 +134,15 @@ func (s *Service) issueSessionForUser(ctx context.Context, user sqlc.User, tenan
 	if err != nil {
 		return AuthResult{}, fmt.Errorf("create session: %w", err)
 	}
+	if maxSess := maxSessionsForRole(user.Role); maxSess > 0 {
+		if err := s.queries.RevokeOverflowUserSessions(ctx, sqlc.RevokeOverflowUserSessionsParams{
+			TenantID: user.TenantID,
+			UserID:   user.ID,
+			Offset:   maxSess,
+		}); err != nil {
+			return AuthResult{}, fmt.Errorf("enforce session limit: %w", err)
+		}
+	}
 
 	var subEnds *time.Time
 	if tenant.SubscriptionEndsAt.Valid {
@@ -159,6 +168,13 @@ func (s *Service) issueSessionForUser(ctx context.Context, user sqlc.User, tenan
 		RawToken:  rawToken,
 		ExpiresAt: sessionExpires,
 	}, nil
+}
+
+func maxSessionsForRole(role string) int32 {
+	if strings.EqualFold(strings.TrimSpace(role), "STAFF") {
+		return 1
+	}
+	return 3
 }
 
 func (s *Service) createTenantWithOwner(ctx context.Context, storeName, fullName, email, phone, pwHash, googleSub, ua, ip string) (AuthResult, error) {

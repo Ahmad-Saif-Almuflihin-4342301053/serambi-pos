@@ -69,7 +69,27 @@ export const apiClient = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
-  listProducts: () => requestJson('/api/v1/products'),
+  async listProducts({ etag = '' } = {}) {
+    const headers = {};
+    if (etag) headers['If-None-Match'] = etag;
+    const res = await fetch('/api/v1/products', {
+      credentials: 'same-origin',
+      headers,
+    });
+    if (res.status === 304) {
+      return { notModified: true, etag };
+    }
+    const ct = res.headers.get('content-type') || '';
+    const data = ct.includes('application/json') ? await res.json().catch(() => null) : null;
+    if (!res.ok) {
+      throw new ApiError(res.status, data?.error, data?.message || res.statusText);
+    }
+    return {
+      notModified: false,
+      etag: res.headers.get('ETag') || '',
+      products: Array.isArray(data?.products) ? data.products : [],
+    };
+  },
   createProduct: (payload) =>
     requestJson('/api/v1/products', {
       method: 'POST',

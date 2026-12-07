@@ -638,6 +638,32 @@ func (q *Queries) RevokeAllUserSessions(ctx context.Context, arg RevokeAllUserSe
 	return err
 }
 
+const revokeOverflowUserSessions = `-- name: RevokeOverflowUserSessions :exec
+UPDATE sessions s
+SET revoked_at = NOW()
+WHERE s.id IN (
+    SELECT s2.id
+    FROM sessions s2
+    WHERE s2.tenant_id = $1
+      AND s2.user_id = $2
+      AND s2.revoked_at IS NULL
+      AND s2.expires_at > NOW()
+    ORDER BY s2.created_at DESC, s2.id DESC
+    OFFSET $3
+)
+`
+
+type RevokeOverflowUserSessionsParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	UserID   pgtype.UUID `json:"user_id"`
+	Offset   int32       `json:"offset"`
+}
+
+func (q *Queries) RevokeOverflowUserSessions(ctx context.Context, arg RevokeOverflowUserSessionsParams) error {
+	_, err := q.db.Exec(ctx, revokeOverflowUserSessions, arg.TenantID, arg.UserID, arg.Offset)
+	return err
+}
+
 const revokeSessionByHash = `-- name: RevokeSessionByHash :exec
 UPDATE sessions
 SET revoked_at = NOW()

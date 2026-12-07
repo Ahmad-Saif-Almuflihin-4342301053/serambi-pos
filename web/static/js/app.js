@@ -2247,6 +2247,7 @@ export function createPosApp() {
     rackFilter: 'ALL',
     catalogViewMode: 'list', // 'list' | 'grid'
     catalogPageSize: 50,
+    ordersPageSize: 50,
     showArchivedProducts: false,
     colorSchemePref: 'light dark',
     resolvedDark: false,
@@ -2547,6 +2548,8 @@ export function createPosApp() {
       this.$watch('stockStatusFilter', () => { this.catalogPageSize = 50; });
       this.$watch('rackFilter', () => { this.catalogPageSize = 50; });
       this.$watch('showArchivedProducts', () => { this.catalogPageSize = 50; });
+      this.$watch('orderFilter', () => { this.ordersPageSize = 50; });
+      this.$watch('txSearchQuery', () => { this.ordersPageSize = 50; });
     },
 
     loadState() {
@@ -2774,9 +2777,9 @@ export function createPosApp() {
       try {
         const isMgmt = this.role === 'OWNER' || this.role === 'MANAGER';
         const [prodRes, custRes, ordRes, shiftRes, settingsRes, reportRes] = await Promise.all([
-          apiClient.listProducts(),
+          apiClient.listProducts({ etag: this._productsEtag }),
           apiClient.listCustomers(),
-          apiClient.listOrders(),
+          apiClient.listOrders({ etag: this._ordersEtag }),
           apiClient.listShifts(),
           apiClient.getSettings().catch(() => null),
           isMgmt
@@ -2797,15 +2800,16 @@ export function createPosApp() {
         if (reportRes && typeof reportRes === 'object') {
           this.apiReportSummary = reportRes;
         }
-        if (Array.isArray(prodRes?.products)) {
+        if (!prodRes?.notModified && Array.isArray(prodRes?.products)) {
           this.products = prodRes.products;
+          this._productsEtag = prodRes.etag || '';
         }
         if (Array.isArray(custRes?.customers)) {
           this.customers = custRes.customers;
           const def = this.customers.find((c) => this.isDefaultCustomer(c)) || this.customers[0];
           if (def) this.selectedCustomerId = def.id;
         }
-        if (Array.isArray(ordRes?.orders)) {
+        if (!ordRes?.notModified && Array.isArray(ordRes?.orders)) {
           this.orders = ordRes.orders.map((o) => this.normalizeApiOrder(o));
           this._ordersEtag = ordRes.etag || '';
         }
@@ -2814,6 +2818,27 @@ export function createPosApp() {
       } catch (err) {
         this.pushToast(err.message || 'Gagal memuat data toko.');
       }
+    },
+
+    async refreshApiLightState() {
+      if (this.dataSource !== 'api' || !this.apiAuthenticated) return;
+      try {
+        const isMgmt = this.role === 'OWNER' || this.role === 'MANAGER';
+        const [shiftRes, reportRes] = await Promise.all([
+          apiClient.listShifts().catch(() => null),
+          isMgmt
+            ? apiClient.getReportSummary({
+                period: this.reportPeriod,
+                from: this.reportStartDate,
+                to: this.reportEndDate,
+              }).catch(() => null)
+            : Promise.resolve(null),
+        ]);
+        if (shiftRes) this.applyApiShiftsPayload(shiftRes);
+        if (reportRes && typeof reportRes === 'object') {
+          this.apiReportSummary = reportRes;
+        }
+      } catch {}
     },
 
     normalizeApiOrder(o) {
@@ -2904,7 +2929,7 @@ export function createPosApp() {
             this._ordersEtag = res.etag || '';
           }
         } catch {}
-      }, 5000);
+      }, 15000);
     },
 
     stopOrdersPolling() {
@@ -3399,6 +3424,17 @@ export function createPosApp() {
       });
     },
 
+    get quickPickProducts() {
+      const out = [];
+      for (const p of this.products) {
+        if (p.is_active !== false) {
+          out.push(p);
+          if (out.length >= 12) break;
+        }
+      }
+      return out;
+    },
+
     get visibleProducts() {
       return this.filteredProducts.slice(0, this.catalogPageSize);
     },
@@ -3435,6 +3471,41 @@ export function createPosApp() {
           return hay.includes(q);
         })
         .sort((a, b) => new Date(b.ordered_at) - new Date(a.ordered_at));
+    },
+
+    get visibleOrders() {
+      return this.filteredOrders.slice(0, this.ordersPageSize);
+    },
+
+    loadMoreOrders() {
+      this.ordersPageSize += 50;
+    },
+
+    get visibleGroupedOrders() {
+      const groups = [];
+      const map = new Map();
+      const todayKey = toLocalDateKey(new Date());
+      const yesterday = new Date();
+      yesterday.setDate(yesterday.getDate() - 1);
+      const yesterdayKey = toLocalDateKey(yesterday);
+
+      for (const ord of this.visibleOrders) {
+        const key = toLocalDateKey(ord.ordered_at) || 'other';
+        let grp = map.get(key);
+        if (!grp) {
+          const dateLabel =
+            key === todayKey
+              ? 'Hari Ini'
+              : key === yesterdayKey
+              ? 'Kemarin'
+              : formatShortDate(ord.ordered_at);
+          grp = { dateKey: key, dateLabel, orders: [] };
+          map.set(key, grp);
+          groups.push(grp);
+        }
+        grp.orders.push(ord);
+      }
+      return groups;
     },
 
     get groupedFilteredOrders() {
@@ -4959,7 +5030,7 @@ export function createPosApp() {
                 ? `Piutang ${updated.order_number} resmi LUNAS.`
                 : `Cicilan ${this.formatRp(amt)} tercatat.`
             );
-            this.syncApiCatalogAndCustomers();
+            this.refreshApiLightState();
           } catch (err) {
             this.installmentError = err.message || 'Gagal mencatat cicilan.';
           }
