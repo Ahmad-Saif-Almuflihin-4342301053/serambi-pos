@@ -2246,6 +2246,7 @@ export function createPosApp() {
     stockStatusFilter: 'ALL', // 'ALL' | 'EXPIRING' | 'LOW_STOCK'
     rackFilter: 'ALL',
     catalogViewMode: 'list', // 'list' | 'grid'
+    catalogPageSize: 50,
     showArchivedProducts: false,
     colorSchemePref: 'light dark',
     resolvedDark: false,
@@ -2542,6 +2543,10 @@ export function createPosApp() {
       this.$watch('catalogViewMode', () => this.saveState());
       this.$watch('directThermalPrint', () => this.saveState());
       this.$watch('printerPaperMm', () => this.saveState());
+      this.$watch('stockSearchQuery', () => { this.catalogPageSize = 50; });
+      this.$watch('stockStatusFilter', () => { this.catalogPageSize = 50; });
+      this.$watch('rackFilter', () => { this.catalogPageSize = 50; });
+      this.$watch('showArchivedProducts', () => { this.catalogPageSize = 50; });
     },
 
     loadState() {
@@ -3392,6 +3397,14 @@ export function createPosApp() {
           p.rack.toLowerCase().includes(q)
         );
       });
+    },
+
+    get visibleProducts() {
+      return this.filteredProducts.slice(0, this.catalogPageSize);
+    },
+
+    loadMoreCatalog() {
+      this.catalogPageSize += 50;
     },
 
     get archivedCount() {
