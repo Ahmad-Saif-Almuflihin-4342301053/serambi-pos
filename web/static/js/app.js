@@ -2254,6 +2254,9 @@ export function createPosApp() {
     products: [],
     customers: [],
     orders: [],
+    _ordersEtag: '',
+    _ordersPollTimer: null,
+    _pendingIdemKey: '',
     shift: null,
     shiftHistory: [],
     stockWriteOffs: [],
@@ -2735,9 +2738,10 @@ export function createPosApp() {
     async syncApiCatalogAndCustomers() {
       if (this.dataSource !== 'api' || !this.apiAuthenticated) return;
       try {
-        const [prodRes, custRes] = await Promise.all([
+        const [prodRes, custRes, ordRes] = await Promise.all([
           apiClient.listProducts(),
           apiClient.listCustomers(),
+          apiClient.listOrders(),
         ]);
         if (Array.isArray(prodRes?.products)) {
           this.products = prodRes.products;
@@ -2747,9 +2751,105 @@ export function createPosApp() {
           const def = this.customers.find((c) => this.isDefaultCustomer(c)) || this.customers[0];
           if (def) this.selectedCustomerId = def.id;
         }
+        if (Array.isArray(ordRes?.orders)) {
+          this.orders = ordRes.orders.map((o) => this.normalizeApiOrder(o));
+          this._ordersEtag = ordRes.etag || '';
+        }
+        this.startOrdersPolling();
       } catch (err) {
-        this.pushToast(err.message || 'Gagal memuat data katalog/pelanggan.');
+        this.pushToast(err.message || 'Gagal memuat data toko.');
       }
+    },
+
+    normalizeApiOrder(o) {
+      if (!o || typeof o !== 'object') return o;
+      const items = Array.isArray(o.items) ? o.items : [];
+      return {
+        ...o,
+        id: String(o.id),
+        customer_id: o.customer_id ? String(o.customer_id) : '',
+        grand_total: Number(o.grand_total || 0),
+        paid_total: Number(o.paid_total || 0),
+        total_hpp: o.total_hpp != null ? Number(o.total_hpp) : undefined,
+        cash_received: Number(o.cash_received || 0),
+        change_amount: Number(o.change_amount || 0),
+        items: items.map((it) => ({
+          ...it,
+          product_id: String(it.product_id),
+          qty: Number(it.qty || 0),
+          conversion: Number(it.conversion || 1),
+          unit_price: Number(it.unit_price || 0),
+          line_total: Number(it.line_total || 0),
+          unit_hpp: it.unit_hpp != null ? Number(it.unit_hpp) : undefined,
+        })),
+      };
+    },
+
+    upsertOrderRecord(order) {
+      if (!order) return;
+      const idx = this.orders.findIndex((x) => String(x.id) === String(order.id));
+      if (idx !== -1) {
+        this.orders.splice(idx, 1, order);
+        this.orders = [...this.orders];
+      } else {
+        this.orders = [order, ...this.orders];
+      }
+    },
+
+    startOrdersPolling() {
+      this.stopOrdersPolling();
+      if (this.dataSource !== 'api' || typeof setInterval !== 'function') return;
+      this._ordersPollTimer = setInterval(async () => {
+        if (this.dataSource !== 'api' || !this.apiAuthenticated) {
+          this.stopOrdersPolling();
+          return;
+        }
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        try {
+          const res = await apiClient.listOrders({ etag: this._ordersEtag });
+          if (!res.notModified && Array.isArray(res.orders)) {
+            this.orders = res.orders.map((o) => this.normalizeApiOrder(o));
+            this._ordersEtag = res.etag || '';
+          }
+        } catch {}
+      }, 5000);
+    },
+
+    stopOrdersPolling() {
+      if (this._ordersPollTimer) {
+        clearInterval(this._ordersPollTimer);
+        this._ordersPollTimer = null;
+      }
+    },
+
+    nextOrderIdempotencyKey() {
+      if (!this._pendingIdemKey) {
+        this._pendingIdemKey =
+          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `ord-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      }
+      return this._pendingIdemKey;
+    },
+
+    buildApiOrderPayload(options = {}) {
+      const cust = this.activeCustomer;
+      return {
+        customer_id: cust?.id ? String(cust.id) : '',
+        queue_label: this.queueLabel.trim(),
+        pay_method: options.save_as_pending ? 'PENDING' : this.payMethod,
+        save_as_pending: Boolean(options.save_as_pending),
+        force_verify: Boolean(options.forceVerify),
+        cash_received: this.payMethod === 'CASH' ? Math.round(this.cashReceivedNum) : 0,
+        dp_amount: this.payMethod === 'UNPAID' ? Math.round(this.dpAmountNum) : 0,
+        dp_method: this.payMethod === 'UNPAID' ? this.dpMethod : 'CASH',
+        require_open_shift: false,
+        items: this.cart.map((c) => ({
+          product_id: String(c.product_id),
+          unit: c.unit,
+          qty: Number(c.qty),
+        })),
+      };
     },
 
     isDefaultCustomer(c) {
@@ -2821,12 +2921,16 @@ export function createPosApp() {
     },
 
     async logoutApiSession() {
+      this.stopOrdersPolling();
       try {
         await apiClient.logout();
       } catch {}
       this.apiAuthenticated = false;
       this.apiUser = null;
       this.staffAccounts = [];
+      this.orders = [];
+      this._ordersEtag = '';
+      this._pendingIdemKey = '';
       this.desktopProfileMenuOpen = false;
       this.closeMobileDrawer(true);
       if (this.authForm.tenant_slug) {
@@ -4311,7 +4415,24 @@ export function createPosApp() {
     // --- Checkout: Pending, Cash, QRIS (Voice Notif direct + Cek Mutasi option), DP/Unpaid ---
     sendCartToQueue() {
       if (this.cart.length === 0) return;
-      this.withSubmitLock(() => {
+      this.withSubmitLock(async () => {
+        if (this.dataSource === 'api') {
+          try {
+            const payload = this.buildApiOrderPayload({ save_as_pending: true });
+            const res = await apiClient.createOrder(payload, this.nextOrderIdempotencyKey());
+            const order = this.normalizeApiOrder(res?.order);
+            this._pendingIdemKey = '';
+            this.upsertOrderRecord(order);
+            this.closeTxDialog();
+            this.clearCart();
+            this.orderFilter = 'PENDING';
+            this.activeTab = 'transaksi';
+            this.pushToast(`Order ${order.order_number} disimpan ke Antrean.`);
+          } catch (err) {
+            this.pushToast(err.message || 'Gagal menyimpan antrean.');
+          }
+          return;
+        }
         const order = this.persistOrderRecord({
           status: 'PENDING',
           payment_method: null,
@@ -4370,6 +4491,7 @@ export function createPosApp() {
       }
 
       if (
+        this.dataSource !== 'api' &&
         this.payMethod === 'CASH' &&
         this.role === 'STAFF' &&
         !this.staffCashExceedsLimit &&
@@ -4390,13 +4512,52 @@ export function createPosApp() {
           this.checkoutError = 'Nominal DP sudah penuh/melebihi total. Pilih metode Tunai atau QRIS untuk Lunas.';
           return;
         }
-        if (dpNow > 0 && this.dpMethod === 'CASH' && this.role === 'STAFF' && this.shift?.status !== 'OPEN') {
+        if (
+          this.dataSource !== 'api' &&
+          dpNow > 0 &&
+          this.dpMethod === 'CASH' &&
+          this.role === 'STAFF' &&
+          this.shift?.status !== 'OPEN'
+        ) {
           this.checkoutError = 'Shift laci belum dibuka untuk menerima DP tunai.';
           return;
         }
       }
 
-      this.withSubmitLock(() => {
+      this.withSubmitLock(async () => {
+        if (this.dataSource === 'api') {
+          try {
+            const payload = this.buildApiOrderPayload({ forceVerify });
+            const res = this.editingOrderId
+              ? await apiClient.confirmOrder(this.editingOrderId, payload)
+              : await apiClient.createOrder(payload, this.nextOrderIdempotencyKey());
+            const order = this.normalizeApiOrder(res?.order);
+            this._pendingIdemKey = '';
+            this.upsertOrderRecord(order);
+            this.closeTxDialog(true);
+            this.clearCart();
+            this.activeReceiptOrder = order;
+            this.openDialog('receiptDialog');
+            this.syncApiCatalogAndCustomers();
+
+            if (order.status === 'WAITING_APPROVAL') {
+              this.pushToast('Disimpan ke Cek Mutasi · Barang ditahan sampai Owner konfirmasi.');
+            } else if (order.status === 'UNPAID') {
+              const paidNow = order.paid_total || 0;
+              this.pushToast(
+                paidNow > 0
+                  ? `DP ${this.formatRp(paidNow)} tercatat · Sisa piutang ${this.formatRp(order.grand_total - paidNow)}.`
+                  : `Piutang ${order.order_number} dicatat atas nama ${order.customer_name}.`
+              );
+            } else {
+              this.pushToast(`Transaksi ${order.order_number} lunas.`);
+            }
+          } catch (err) {
+            this.checkoutError = err.message || 'Gagal memproses transaksi.';
+          }
+          return;
+        }
+
         let finalStatus = 'PAID';
         let paidTotal = this.cartTotal;
         let paymentMethod = this.payMethod;
@@ -4598,10 +4759,13 @@ export function createPosApp() {
     loadPendingToCheckout(order) {
       this.closeDialog('orderDetailDialog');
       this.editingOrderId = order.id;
-      this.selectedCustomerId = order.customer_id;
+      this.selectedCustomerId =
+        order.customer_id ||
+        this.customers.find((c) => this.isDefaultCustomer(c))?.id ||
+        this.selectedCustomerId;
       this.queueLabel = order.queue_label || '';
       this.cart = order.items.map((it) => {
-        const prod = this.products.find((p) => p.id === it.product_id);
+        const prod = this.products.find((p) => String(p.id) === String(it.product_id));
         const unitObj = prod?.units.find((u) => u.unit === it.unit);
         const pricing = unitObj
           ? this.unitPricingMeta(unitObj, it.qty, it.product_id)
@@ -4633,7 +4797,19 @@ export function createPosApp() {
 
     approveOrder(order) {
       if (this.role !== 'OWNER' || !order) return;
-      this.withSubmitLock(() => {
+      this.withSubmitLock(async () => {
+        if (this.dataSource === 'api') {
+          try {
+            const res = await apiClient.approveOrder(order.id);
+            const updated = this.normalizeApiOrder(res?.order);
+            this.upsertOrderRecord(updated);
+            this.closeDialog('orderDetailDialog');
+            this.pushToast(`${updated.order_number} dikonfirmasi LUNAS.`);
+          } catch (err) {
+            this.pushToast(err.message || 'Gagal menyetujui transaksi.');
+          }
+          return;
+        }
         order.status = 'PAID';
         order.paid_total = order.grand_total;
         if (order.payment_method === 'CASH' && this.shift?.status === 'OPEN') {
