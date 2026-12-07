@@ -372,12 +372,9 @@
     <!-- ========================================================= -->
     <div class="mx-auto flex min-h-dvh w-full max-w-[480px] flex-1 flex-col bg-[var(--canvas-bg)] lg:max-w-none lg:bg-transparent">
 
-      <!-- Mobile Header (Clean Brand + Profile Avatar Trigger Only) -->
+      <!-- Mobile Header (Clean Store Name + Profile Avatar Trigger Only) -->
       <header class="flex shrink-0 items-center justify-between gap-3 px-5 pt-3.5 pb-2 lg:hidden">
-        <div class="flex min-w-0 items-center gap-2">
-          <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#163300] text-[11px] font-extrabold text-[#9FE870]">SB</span>
-          <span class="truncate text-sm font-extrabold text-[var(--text-primary)]" x-text="store.name"></span>
-        </div>
+        <span class="min-w-0 truncate text-sm font-extrabold text-[var(--text-primary)]" x-text="store.name"></span>
 
         <button
           type="button"
