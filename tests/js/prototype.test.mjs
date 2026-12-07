@@ -47,6 +47,7 @@ import {
   TUTORIAL_MISSIONS,
   TUTORIAL_GROUPS,
   computeTourCardPlacement,
+  buildEscPosReceiptBase64,
 } from '../../web/static/js/app.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -902,4 +903,35 @@ test('QRIS upload helpers reject NMID/MID-only input, decode via jsQR, and block
   demoApp.customStaticQris = '';
   assert.equal(demoApp.canShowDynamicQris, true);
   assert.equal(demoApp.activeStaticQris, demoApp.store.staticQris);
+});
+
+test('buildEscPosReceiptBase64 formats test slip & order receipt in 32 and 48 columns', () => {
+  const b64Test = buildEscPosReceiptBase64({
+    store: { name: 'Toko Oren Berkah' },
+    columns: 32,
+    test: true,
+  });
+  const txtTest = Buffer.from(b64Test, 'base64').toString('ascii');
+  assert.ok(txtTest.startsWith('\x1B@'));
+  assert.match(txtTest, /TOKO OREN BERKAH/);
+  assert.match(txtTest, /TES PRINT THERMAL \(32 KOLOM\)/);
+
+  const b64Order = buildEscPosReceiptBase64({
+    store: { name: 'Toko Oren Berkah', phone: '0812345' },
+    order: {
+      order_number: 'ORD-001',
+      customer_name: 'SPPG Jogoroto',
+      items: [{ name: 'Cup Puding', qty: 2, unit: 'SLOP', unit_price: 16500 }],
+      grand_total: 33000,
+      paid_total: 50000,
+      change_amount: 17000,
+    },
+    columns: 48,
+  });
+  const txtOrder = Buffer.from(b64Order, 'base64').toString('ascii');
+  assert.match(txtOrder, /ORD-001/);
+  assert.match(txtOrder, /Cup Puding/);
+  assert.match(txtOrder, /TOTAL/);
+  assert.match(txtOrder, /33\.000/);
+  assert.match(txtOrder, /KEMBALI/);
 });
