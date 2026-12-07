@@ -71,23 +71,27 @@
     <!-- API HYBRID AUTH SCREEN (Active only in DATA_SOURCE=api)   -->
     <!-- ========================================================= -->
     <template x-if="dataSource === 'api' && apiAuthReady && !apiAuthenticated">
-      <div class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto p-5 sm:p-8" style="background: radial-gradient(circle at 85% 12%, rgba(159, 232, 112, 0.22), transparent 42%), radial-gradient(circle at 12% 88%, rgba(159, 232, 112, 0.16), transparent 45%), var(--canvas-bg);">
-        <div class="space-y-6 rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-surface)]/90 p-6 shadow-xl sm:p-8" style="max-width: 380px; width: 100%; backdrop-filter: blur(12px);">
-          <div class="space-y-1.5 text-center">
-            <h1 class="text-[26px] leading-tight font-extrabold tracking-tight text-[var(--text-primary)]">Selamat Datang Kembali</h1>
-            <p class="text-xs leading-relaxed text-[var(--text-muted)]">Masuk untuk mulai mengelola kasir &amp; stok hari ini.</p>
+      <div class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto" style="padding: 24px; background: radial-gradient(circle at 80% 15%, rgba(159, 232, 112, 0.22), transparent 45%), radial-gradient(circle at 20% 85%, rgba(159, 232, 112, 0.14), transparent 45%), var(--canvas-bg);">
+        <div class="border border-[var(--border-subtle)] bg-[var(--canvas-surface)] shadow-xl" style="max-width: 400px; width: 100%; padding: 40px 32px; border-radius: 24px; background-image: radial-gradient(circle at 50% 0%, rgba(159, 232, 112, 0.16), transparent 55%);">
+          <div style="text-align: center;">
+            <div style="display: inline-flex; align-items: center; gap: 8px; margin-bottom: 14px;">
+              <span style="display: inline-block; width: 12px; height: 12px; border-radius: 9999px; background: #163300;"></span>
+              <span style="font-size: 14px; font-weight: 700; letter-spacing: -0.01em;" class="text-[var(--text-primary)]">Toko Oren Berkah</span>
+            </div>
+            <h1 style="font-size: 25px; line-height: 1.25; font-weight: 800; letter-spacing: -0.02em; margin: 0;" class="text-[var(--text-primary)]">Selamat Datang Kembali</h1>
+            <p style="font-size: 13px; line-height: 1.5; margin-top: 8px;" class="text-[var(--text-muted)]">Masuk untuk mulai mengelola kasir &amp; stok hari ini.</p>
           </div>
 
-          <div class="grid grid-cols-2 rounded-full bg-[var(--canvas-subtle)] p-1 text-xs font-bold" role="tablist" aria-label="Pilih jalur masuk">
+          <div style="margin-top: 26px;" class="grid grid-cols-2 rounded-full bg-[var(--canvas-subtle)] p-1 text-xs font-bold" role="tablist" aria-label="Pilih jalur masuk">
             <button type="button" role="tab" :aria-selected="authTab === 'owner'" @click="authTab = 'owner'; authForm.error = ''" :class="authTab === 'owner' ? 'bg-[var(--canvas-surface)] text-[var(--text-primary)] shadow-xs' : 'text-[var(--text-muted)]'" class="min-h-[38px] rounded-full transition">Owner</button>
             <button type="button" role="tab" :aria-selected="authTab === 'staff'" @click="authTab = 'staff'; authForm.error = ''" :class="authTab === 'staff' ? 'bg-[var(--canvas-surface)] text-[var(--text-primary)] shadow-xs' : 'text-[var(--text-muted)]'" class="min-h-[38px] rounded-full transition">Karyawan</button>
           </div>
 
           <!-- OWNER TAB -->
           <template x-if="authTab === 'owner'">
-            <div class="space-y-4">
+            <div style="margin-top: 24px;">
               <template x-if="apiProviders.google_enabled">
-                <div class="space-y-3 pt-1">
+                <div style="display: flex; flex-direction: column; gap: 14px;">
                   <a href="/api/v1/auth/google/start" class="flex min-h-[48px] w-full items-center justify-center gap-3 rounded-full border border-[var(--border-strong)] bg-white px-5 text-sm font-bold text-[#1f2937] shadow-xs transition hover:bg-[#f9fafb] active:scale-[0.99]">
                     <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                       <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"/>
@@ -97,7 +101,7 @@
                     </svg>
                     <span>Masuk dengan Google</span>
                   </a>
-                  <p class="text-center text-[11px] text-[var(--text-muted)]">Akses penuh Owner &amp; Manajer</p>
+                  <p style="font-size: 11px; text-align: center; margin: 0;" class="text-[var(--text-muted)]">Akses penuh Owner &amp; Manajer</p>
                 </div>
               </template>
 
@@ -153,7 +157,7 @@
 
           <!-- STAFF PIN TAB -->
           <template x-if="authTab === 'staff'">
-            <form @submit.prevent="submitAuthPin()" class="space-y-4">
+            <form @submit.prevent="submitAuthPin()" style="margin-top: 24px;" class="space-y-4">
               <div>
                 <label for="auth-slug" class="block text-xs font-medium text-[var(--text-muted)]">Kode Toko</label>
                 <div class="mt-1 flex gap-2">
