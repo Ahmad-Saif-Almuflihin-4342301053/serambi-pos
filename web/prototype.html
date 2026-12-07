@@ -17,7 +17,7 @@
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23163300'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='sans-serif' font-size='14' font-weight='800' fill='%239FE870'%3EOB%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="./static/css/app.css">
   <script defer src="./static/js/vendor/qrcode.js"></script>
-  <script type="module" src="./static/js/app.js?v=20261207a"></script>
+  <script type="module" src="./static/js/app.js?v=20261207b"></script>
   <script defer src="./static/js/vendor/alpine.min.js"></script>
 </head>
 <body class="min-h-dvh antialiased">
@@ -1447,7 +1447,7 @@
                 </div>
 
                 <ul class="divide-y divide-[var(--border-subtle)] border-b border-[var(--border-subtle)] border-t lg:border-t-0">
-                  <template x-for="(p, pIdx) in filteredProducts" :key="p.id">
+                  <template x-for="(p, pIdx) in visibleProducts" :key="p.id">
                     <li :class="[p.is_active === false ? 'opacity-60' : '', activeProductDetail?.id === p.id ? 'lg:bg-[var(--canvas-subtle)]/40' : '']" class="py-2.5 lg:px-2 lg:py-0">
                       <div class="flex items-center gap-3 lg:grid lg:grid-cols-12 lg:gap-3 lg:py-2.5 lg:transition lg:hover:bg-[var(--canvas-subtle)]">
                         <!-- Mobile Photo Thumbnail + Name Column on Desktop -->
@@ -1594,7 +1594,7 @@
 
               <!-- MODE GRID FOTO: 2 KOLOM (Mobile) / 3 KOLOM (Tablet) / 4 KOLOM (Desktop) -->
               <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4" x-show="filteredProducts.length > 0 && catalogViewMode === 'grid'">
-                <template x-for="(p, pIdx) in filteredProducts" :key="p.id">
+                <template x-for="(p, pIdx) in visibleProducts" :key="p.id">
                   <div :class="p.is_active === false ? 'opacity-60' : ''" class="flex flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-surface)] transition hover:border-[var(--border-strong)]">
                     <button
                       type="button"
@@ -1637,6 +1637,13 @@
                     </button>
                   </div>
                 </template>
+              </div>
+
+              <div x-show="filteredProducts.length > visibleProducts.length" class="flex flex-col items-center gap-2 py-4">
+                <span class="text-xs text-[var(--text-muted)]" x-text="'Menampilkan ' + visibleProducts.length + ' dari ' + filteredProducts.length + ' barang'"></span>
+                <button type="button" @click="loadMoreCatalog()" class="min-h-[42px] rounded-full bg-[var(--canvas-subtle)] px-5 text-xs font-bold text-[var(--text-primary)] hover:opacity-80">
+                  Muat 50 barang lagi
+                </button>
               </div>
             </section>
           </template>
