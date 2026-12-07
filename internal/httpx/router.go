@@ -16,6 +16,7 @@ import (
 	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/customers"
 	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/db"
 	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/orders"
+	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/reports"
 	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/shifts"
 	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/storage"
 	"github.com/go-chi/chi/v5"
@@ -38,6 +39,7 @@ type RouterDeps struct {
 	Customers   *customers.Service
 	Orders      *orders.Service
 	Shifts      *shifts.Service
+	Reports     *reports.Service
 	MediaStore  storage.Store
 	MediaServer http.Handler
 	StaticFS    fs.FS
@@ -286,14 +288,35 @@ func NewRouterWithDeps(cfg config.Config, deps RouterDeps) http.Handler {
 				writeJSON(w, http.StatusOK, map[string]any{"user": p})
 			})
 
-			authed.With(StaffAccessMiddleware(deps.Auth)).Get("/settings", func(w http.ResponseWriter, r *http.Request) {
-				p, _ := PrincipalFromContext(r.Context())
-				settings, err := deps.Auth.GetTenantSettings(r.Context(), p.TenantID)
-				if err != nil {
-					writeError(w, http.StatusInternalServerError, "settings_error", "Gagal membaca pengaturan toko.")
-					return
-				}
-				writeJSON(w, http.StatusOK, settings)
+			authed.Route("/settings", func(sr chi.Router) {
+				sr.With(StaffAccessMiddleware(deps.Auth)).Get("/", func(w http.ResponseWriter, r *http.Request) {
+					p, _ := PrincipalFromContext(r.Context())
+					settings, err := deps.Auth.GetTenantSettings(r.Context(), p.TenantID)
+					if err != nil {
+						writeError(w, http.StatusInternalServerError, "settings_error", "Gagal membaca pengaturan toko.")
+						return
+					}
+					writeJSON(w, http.StatusOK, settings)
+				})
+
+				sr.With(RequireRole("OWNER", "MANAGER")).Patch("/", func(w http.ResponseWriter, r *http.Request) {
+					p, _ := PrincipalFromContext(r.Context())
+					var body auth.UpdateSettingsInput
+					if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32*1024)).Decode(&body); err != nil {
+						writeError(w, http.StatusBadRequest, "bad_json", "Format JSON tidak valid.")
+						return
+					}
+					updated, err := deps.Auth.UpdateTenantSettings(r.Context(), p.TenantID, body)
+					if err != nil {
+						if errors.Is(err, auth.ErrInvalidSettings) {
+							writeError(w, http.StatusBadRequest, "invalid_settings", err.Error())
+							return
+						}
+						writeError(w, http.StatusInternalServerError, "update_settings_failed", "Gagal memperbarui pengaturan toko.")
+						return
+					}
+					writeJSON(w, http.StatusOK, updated)
+				})
 			})
 
 			// Media upload (local storage or R2 adapter)
@@ -746,6 +769,62 @@ func NewRouterWithDeps(cfg config.Config, deps RouterDeps) http.Handler {
 							return
 						}
 						writeJSON(w, http.StatusOK, map[string]any{"shift": closed})
+					})
+				})
+			}
+
+			if deps.Reports != nil {
+				authed.With(RequireRole("OWNER", "MANAGER")).Route("/reports", func(rr chi.Router) {
+					rr.Get("/summary", func(w http.ResponseWriter, r *http.Request) {
+						p, _ := PrincipalFromContext(r.Context())
+						period := r.URL.Query().Get("period")
+						fromStr := r.URL.Query().Get("from")
+						toStr := r.URL.Query().Get("to")
+						summary, err := deps.Reports.GetSummary(r.Context(), p.TenantID, period, fromStr, toStr)
+						if err != nil {
+							if errors.Is(err, reports.ErrInvalidPeriod) {
+								writeError(w, http.StatusBadRequest, "invalid_period", err.Error())
+								return
+							}
+							writeError(w, http.StatusInternalServerError, "report_summary_error", "Gagal menghitung ringkasan laporan.")
+							return
+						}
+						writeJSON(w, http.StatusOK, summary)
+					})
+
+					rr.Get("/export", func(w http.ResponseWriter, r *http.Request) {
+						p, _ := PrincipalFromContext(r.Context())
+						exportType := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("type")))
+						period := r.URL.Query().Get("period")
+						fromStr := r.URL.Query().Get("from")
+						toStr := r.URL.Query().Get("to")
+
+						var (
+							csvBytes []byte
+							filename string
+							err      error
+						)
+						switch exportType {
+						case "", "sales":
+							csvBytes, filename, err = deps.Reports.ExportSalesCSV(r.Context(), p.TenantID, period, fromStr, toStr)
+						case "shifts":
+							csvBytes, filename, err = deps.Reports.ExportShiftsCSV(r.Context(), p.TenantID, period, fromStr, toStr)
+						default:
+							writeError(w, http.StatusBadRequest, "invalid_export_type", "Parameter type harus sales atau shifts.")
+							return
+						}
+						if err != nil {
+							if errors.Is(err, reports.ErrInvalidPeriod) {
+								writeError(w, http.StatusBadRequest, "invalid_period", err.Error())
+								return
+							}
+							writeError(w, http.StatusInternalServerError, "report_export_error", "Gagal mengekspor laporan CSV.")
+							return
+						}
+						w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+						w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+						w.WriteHeader(http.StatusOK)
+						_, _ = w.Write(csvBytes)
 					})
 				})
 			}

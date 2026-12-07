@@ -164,6 +164,24 @@ export const apiClient = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  getSettings: () => requestJson('/api/v1/settings'),
+  updateSettings: (payload) =>
+    requestJson('/api/v1/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  getReportSummary: ({ period = '30d', from = '', to = '' } = {}) => {
+    const qs = new URLSearchParams({ period });
+    if (from) qs.set('from', from);
+    if (to) qs.set('to', to);
+    return requestJson(`/api/v1/reports/summary?${qs.toString()}`);
+  },
+  reportExportUrl: (type = 'sales', { period = '30d', from = '', to = '' } = {}) => {
+    const qs = new URLSearchParams({ type, period });
+    if (from) qs.set('from', from);
+    if (to) qs.set('to', to);
+    return `/api/v1/reports/export?${qs.toString()}`;
+  },
   getOrderQris: (id) => requestJson(`/api/v1/orders/${encodeURIComponent(id)}/qris`),
   async uploadDataUrlMedia(dataUrl, filename = 'photo.webp') {
     if (!dataUrl || !String(dataUrl).startsWith('data:')) return dataUrl || '';

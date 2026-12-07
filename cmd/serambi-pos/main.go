@@ -18,6 +18,7 @@ import (
 	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/db"
 	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/httpx"
 	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/orders"
+	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/reports"
 	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/shifts"
 	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/storage"
 	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/web"
@@ -79,6 +80,7 @@ func runServe(ctx context.Context, cfg config.Config, logger *slog.Logger) error
 	customerSvc := customers.NewService(pool)
 	orderSvc := orders.NewService(pool)
 	shiftSvc := shifts.NewService(pool)
+	reportSvc := reports.NewService(pool)
 
 	router := httpx.NewRouterWithDeps(cfg, httpx.RouterDeps{
 		Pinger:      pool,
@@ -87,6 +89,7 @@ func runServe(ctx context.Context, cfg config.Config, logger *slog.Logger) error
 		Customers:   customerSvc,
 		Orders:      orderSvc,
 		Shifts:      shiftSvc,
+		Reports:     reportSvc,
 		MediaStore:  localStore,
 		MediaServer: localStore.FileServer(),
 		StaticFS:    web.StaticFS,

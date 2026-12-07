@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/db/sqlc"
+	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/qris"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -24,6 +25,7 @@ var (
 	ErrUserInactive       = errors.New("akun pengguna nonaktif")
 	ErrStaffNotFound      = errors.New("akun kasir tidak ditemukan")
 	ErrRegistrationClosed = errors.New("pendaftaran toko baru ditutup (SAAS_MODE=false)")
+	ErrInvalidSettings    = errors.New("pengaturan toko tidak valid")
 )
 
 // Principal represents the authenticated actor and tenant bound to a verified DB session.
@@ -582,6 +584,130 @@ func (s *Service) Authenticate(ctx context.Context, rawToken string) (Principal,
 // GetTenantSettings returns app_settings strictly scoped by the authenticated tenantID.
 func (s *Service) GetTenantSettings(ctx context.Context, tenantID pgtype.UUID) (sqlc.AppSetting, error) {
 	return s.queries.GetAppSettingsByTenantID(ctx, tenantID)
+}
+
+// UpdateSettingsInput allows partial updates to tenant app_settings.
+type UpdateSettingsInput struct {
+	StoreName                 *string  `json:"store_name"`
+	StoreAddress              *string  `json:"store_address"`
+	StorePhone                *string  `json:"store_phone"`
+	QrisStaticPayload         *string  `json:"qris_static_payload"`
+	StaffPaymentMode          *string  `json:"staff_payment_mode"`
+	StaffCashApprovalLimit    *int64   `json:"staff_cash_approval_limit"`
+	CashDropLimit             *int64   `json:"cash_drop_limit"`
+	StaffAccessPolicy         *string  `json:"staff_access_policy"`
+	AllowedWifiIP             *string  `json:"allowed_wifi_ip"`
+	StoreLat                  *float64 `json:"store_lat"`
+	StoreLng                  *float64 `json:"store_lng"`
+	StoreGpsRadiusMeters      *int32   `json:"store_gps_radius_meters"`
+	FeatureBlindCashShift     *bool    `json:"feature_blind_cash_shift"`
+	FeatureBatchExpiry        *bool    `json:"feature_batch_expiry"`
+	FeatureTelegramAlert      *bool    `json:"feature_telegram_alert"`
+	FeatureAllowNegativeStock *bool    `json:"feature_allow_negative_stock"`
+}
+
+// UpdateTenantSettings validates and updates app_settings for the authenticated tenant.
+func (s *Service) UpdateTenantSettings(ctx context.Context, tenantID pgtype.UUID, in UpdateSettingsInput) (sqlc.AppSetting, error) {
+	cur, err := s.queries.GetAppSettingsByTenantID(ctx, tenantID)
+	if err != nil {
+		return sqlc.AppSetting{}, err
+	}
+
+	if in.StoreName != nil {
+		v := strings.TrimSpace(*in.StoreName)
+		if len(v) < 2 {
+			return sqlc.AppSetting{}, fmt.Errorf("%w: nama toko minimal 2 karakter", ErrInvalidSettings)
+		}
+		cur.StoreName = v
+	}
+	if in.StoreAddress != nil {
+		cur.StoreAddress = strings.TrimSpace(*in.StoreAddress)
+	}
+	if in.StorePhone != nil {
+		cur.StorePhone = strings.TrimSpace(*in.StorePhone)
+	}
+	if in.QrisStaticPayload != nil {
+		rawQris := strings.TrimSpace(*in.QrisStaticPayload)
+		if rawQris != "" {
+			if _, err := qris.ValidatePayload(rawQris); err != nil {
+				return sqlc.AppSetting{}, fmt.Errorf("%w: %s", ErrInvalidSettings, err.Error())
+			}
+		}
+		cur.QrisStaticPayload = rawQris
+	}
+	if in.StaffPaymentMode != nil {
+		mode := strings.ToUpper(strings.TrimSpace(*in.StaffPaymentMode))
+		if mode != "HYBRID" && mode != "APPROVAL_ONLY" && mode != "DIRECT_PAY" {
+			return sqlc.AppSetting{}, fmt.Errorf("%w: mode pembayaran kasir tidak valid", ErrInvalidSettings)
+		}
+		cur.StaffPaymentMode = mode
+	}
+	if in.StaffCashApprovalLimit != nil {
+		if *in.StaffCashApprovalLimit < 0 {
+			return sqlc.AppSetting{}, fmt.Errorf("%w: batas tunai kasir tidak boleh negatif", ErrInvalidSettings)
+		}
+		cur.StaffCashApprovalLimit = *in.StaffCashApprovalLimit
+	}
+	if in.CashDropLimit != nil {
+		if *in.CashDropLimit < 0 {
+			return sqlc.AppSetting{}, fmt.Errorf("%w: batas setor kas tidak boleh negatif", ErrInvalidSettings)
+		}
+		cur.CashDropLimit = *in.CashDropLimit
+	}
+	if in.StaffAccessPolicy != nil {
+		pol := strings.ToUpper(strings.TrimSpace(*in.StaffAccessPolicy))
+		if pol != "OFF" && pol != "WIFI_ONLY" && pol != "GPS_RADIUS" && pol != "WIFI_OR_GPS" {
+			return sqlc.AppSetting{}, fmt.Errorf("%w: kebijakan akses kasir tidak valid", ErrInvalidSettings)
+		}
+		cur.StaffAccessPolicy = pol
+	}
+	if in.AllowedWifiIP != nil {
+		cur.AllowedWifiIp = strings.TrimSpace(*in.AllowedWifiIP)
+	}
+	if in.StoreLat != nil {
+		cur.StoreLat = *in.StoreLat
+	}
+	if in.StoreLng != nil {
+		cur.StoreLng = *in.StoreLng
+	}
+	if in.StoreGpsRadiusMeters != nil {
+		if *in.StoreGpsRadiusMeters <= 0 {
+			return sqlc.AppSetting{}, fmt.Errorf("%w: radius GPS harus > 0 meter", ErrInvalidSettings)
+		}
+		cur.StoreGpsRadiusMeters = *in.StoreGpsRadiusMeters
+	}
+	if in.FeatureBlindCashShift != nil {
+		cur.FeatureBlindCashShift = *in.FeatureBlindCashShift
+	}
+	if in.FeatureBatchExpiry != nil {
+		cur.FeatureBatchExpiry = *in.FeatureBatchExpiry
+	}
+	if in.FeatureTelegramAlert != nil {
+		cur.FeatureTelegramAlert = *in.FeatureTelegramAlert
+	}
+	if in.FeatureAllowNegativeStock != nil {
+		cur.FeatureAllowNegativeStock = *in.FeatureAllowNegativeStock
+	}
+
+	return s.queries.UpdateAppSettings(ctx, sqlc.UpdateAppSettingsParams{
+		TenantID:                  tenantID,
+		StoreName:                 cur.StoreName,
+		StoreAddress:              cur.StoreAddress,
+		StorePhone:                cur.StorePhone,
+		QrisStaticPayload:         cur.QrisStaticPayload,
+		StaffPaymentMode:          cur.StaffPaymentMode,
+		StaffCashApprovalLimit:    cur.StaffCashApprovalLimit,
+		CashDropLimit:             cur.CashDropLimit,
+		StaffAccessPolicy:         cur.StaffAccessPolicy,
+		AllowedWifiIp:             cur.AllowedWifiIp,
+		StoreLat:                  cur.StoreLat,
+		StoreLng:                  cur.StoreLng,
+		StoreGpsRadiusMeters:      cur.StoreGpsRadiusMeters,
+		FeatureBlindCashShift:     cur.FeatureBlindCashShift,
+		FeatureBatchExpiry:        cur.FeatureBatchExpiry,
+		FeatureTelegramAlert:      cur.FeatureTelegramAlert,
+		FeatureAllowNegativeStock: cur.FeatureAllowNegativeStock,
+	})
 }
 
 func isUniqueViolation(err error) bool {
