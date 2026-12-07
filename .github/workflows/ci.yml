@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-frontend-and-bridge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run frontend unit tests
+        run: node --test tests/js/prototype.test.mjs
+      - name: Run thermal bridge unit tests
+        run: python3 -m unittest discover -s tests/py
+
+  test-go:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: serambi
+          POSTGRES_PASSWORD: serambi_test
+          POSTGRES_DB: serambi_pos_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U serambi -d serambi_pos_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - name: Run Go tests (when go.mod exists)
+        env:
+          DATABASE_URL: postgres://serambi:serambi_test@127.0.0.1:5432/serambi_pos_test?sslmode=disable
+        run: |
+          if [ -f go.mod ]; then
+            go test -race ./...
+          else
+            echo "go.mod not initialized yet (Sprint 0); skipping go test."
+          fi
