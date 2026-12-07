@@ -14,6 +14,8 @@ Thumbs.db
 # Database Dumps, Private Backups & Real Store Data (NEVER commit!)
 *.i4bu
 *.sql
+!migrations/*.sql
+!internal/db/queries/*.sql
 *.dump
 *.csv
 storage/private/
