@@ -16,6 +16,7 @@ import (
 	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/customers"
 	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/db"
 	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/orders"
+	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/shifts"
 	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/storage"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -36,6 +37,7 @@ type RouterDeps struct {
 	Catalog     *catalog.Service
 	Customers   *customers.Service
 	Orders      *orders.Service
+	Shifts      *shifts.Service
 	MediaStore  storage.Store
 	MediaServer http.Handler
 	StaticFS    fs.FS
@@ -636,6 +638,115 @@ func NewRouterWithDeps(cfg config.Config, deps RouterDeps) http.Handler {
 						}
 						writeJSON(w, http.StatusOK, res)
 					})
+
+					or.With(StaffAccessMiddleware(deps.Auth)).Post("/{id}/installments", func(w http.ResponseWriter, r *http.Request) {
+						p, _ := PrincipalFromContext(r.Context())
+						orderID, err := db.ParseUUID(chi.URLParam(r, "id"))
+						if err != nil {
+							writeError(w, http.StatusBadRequest, "invalid_id", "ID transaksi tidak valid.")
+							return
+						}
+						var body orders.AddInstallmentInput
+						if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&body); err != nil {
+							writeError(w, http.StatusBadRequest, "bad_json", "Format JSON tidak valid.")
+							return
+						}
+						updated, err := deps.Orders.AddInstallment(r.Context(), p, orderID, body)
+						if err != nil {
+							writeOrderError(w, "installment_failed", err)
+							return
+						}
+						writeJSON(w, http.StatusOK, map[string]any{"order": updated})
+					})
+
+					or.With(RequireRole("OWNER", "MANAGER")).Post("/{id}/void", func(w http.ResponseWriter, r *http.Request) {
+						p, _ := PrincipalFromContext(r.Context())
+						orderID, err := db.ParseUUID(chi.URLParam(r, "id"))
+						if err != nil {
+							writeError(w, http.StatusBadRequest, "invalid_id", "ID transaksi tidak valid.")
+							return
+						}
+						var body orders.VoidOrderInput
+						if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&body); err != nil {
+							writeError(w, http.StatusBadRequest, "bad_json", "Format JSON tidak valid.")
+							return
+						}
+						voided, err := deps.Orders.VoidOrder(r.Context(), p, orderID, body.Reason)
+						if err != nil {
+							writeOrderError(w, "void_order_failed", err)
+							return
+						}
+						writeJSON(w, http.StatusOK, map[string]any{"order": voided})
+					})
+				})
+			}
+
+			if deps.Shifts != nil {
+				authed.Route("/shifts", func(sr chi.Router) {
+					sr.With(StaffAccessMiddleware(deps.Auth)).Get("/", func(w http.ResponseWriter, r *http.Request) {
+						p, _ := PrincipalFromContext(r.Context())
+						res, err := deps.Shifts.ListShifts(r.Context(), p.TenantID, p.Role)
+						if err != nil {
+							writeError(w, http.StatusInternalServerError, "shifts_list_error", "Gagal memuat data laci kas.")
+							return
+						}
+						writeJSON(w, http.StatusOK, res)
+					})
+
+					sr.With(StaffAccessMiddleware(deps.Auth)).Post("/open", func(w http.ResponseWriter, r *http.Request) {
+						p, _ := PrincipalFromContext(r.Context())
+						var body shifts.OpenShiftInput
+						if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&body); err != nil {
+							writeError(w, http.StatusBadRequest, "bad_json", "Format JSON tidak valid.")
+							return
+						}
+						created, err := deps.Shifts.OpenShift(r.Context(), p, body)
+						if err != nil {
+							writeShiftError(w, "open_shift_failed", err)
+							return
+						}
+						writeJSON(w, http.StatusCreated, map[string]any{"shift": created})
+					})
+
+					sr.With(StaffAccessMiddleware(deps.Auth)).Post("/{id}/cash-movements", func(w http.ResponseWriter, r *http.Request) {
+						p, _ := PrincipalFromContext(r.Context())
+						shiftID, err := db.ParseUUID(chi.URLParam(r, "id"))
+						if err != nil {
+							writeError(w, http.StatusBadRequest, "invalid_id", "ID shift tidak valid.")
+							return
+						}
+						var body shifts.RecordCashMovementInput
+						if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&body); err != nil {
+							writeError(w, http.StatusBadRequest, "bad_json", "Format JSON tidak valid.")
+							return
+						}
+						updated, err := deps.Shifts.RecordCashMovement(r.Context(), p, shiftID, body)
+						if err != nil {
+							writeShiftError(w, "cash_movement_failed", err)
+							return
+						}
+						writeJSON(w, http.StatusCreated, map[string]any{"shift": updated})
+					})
+
+					sr.With(StaffAccessMiddleware(deps.Auth)).Post("/{id}/close", func(w http.ResponseWriter, r *http.Request) {
+						p, _ := PrincipalFromContext(r.Context())
+						shiftID, err := db.ParseUUID(chi.URLParam(r, "id"))
+						if err != nil {
+							writeError(w, http.StatusBadRequest, "invalid_id", "ID shift tidak valid.")
+							return
+						}
+						var body shifts.CloseShiftInput
+						if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&body); err != nil {
+							writeError(w, http.StatusBadRequest, "bad_json", "Format JSON tidak valid.")
+							return
+						}
+						closed, err := deps.Shifts.CloseShift(r.Context(), p, shiftID, body)
+						if err != nil {
+							writeShiftError(w, "close_shift_failed", err)
+							return
+						}
+						writeJSON(w, http.StatusOK, map[string]any{"shift": closed})
+					})
 				})
 			}
 		})
@@ -653,8 +764,8 @@ func writeOrderError(w http.ResponseWriter, fallbackCode string, err error) {
 	switch {
 	case errors.Is(err, orders.ErrOrderNotFound):
 		writeError(w, http.StatusNotFound, "order_not_found", err.Error())
-	case errors.Is(err, orders.ErrForbiddenStaffOverride):
-		writeError(w, http.StatusForbidden, "forbidden_override", err.Error())
+	case errors.Is(err, orders.ErrForbiddenStaffOverride), errors.Is(err, orders.ErrForbidden):
+		writeError(w, http.StatusForbidden, "forbidden", err.Error())
 	case errors.Is(err, orders.ErrIdempotencyRequired):
 		writeError(w, http.StatusBadRequest, "idempotency_required", err.Error())
 	case errors.Is(err, orders.ErrInsufficientStock):
@@ -664,6 +775,21 @@ func writeOrderError(w http.ResponseWriter, fallbackCode string, err error) {
 	case errors.Is(err, orders.ErrShiftNotOpen):
 		writeError(w, http.StatusConflict, "shift_not_open", err.Error())
 	case errors.Is(err, orders.ErrInvalidInput):
+		writeError(w, http.StatusBadRequest, "invalid_input", err.Error())
+	default:
+		writeError(w, http.StatusBadRequest, fallbackCode, err.Error())
+	}
+}
+
+func writeShiftError(w http.ResponseWriter, fallbackCode string, err error) {
+	switch {
+	case errors.Is(err, shifts.ErrShiftNotFound):
+		writeError(w, http.StatusNotFound, "shift_not_found", err.Error())
+	case errors.Is(err, shifts.ErrShiftAlreadyOpen):
+		writeError(w, http.StatusConflict, "shift_already_open", err.Error())
+	case errors.Is(err, shifts.ErrShiftClosed):
+		writeError(w, http.StatusConflict, "shift_closed", err.Error())
+	case errors.Is(err, shifts.ErrInvalidInput):
 		writeError(w, http.StatusBadRequest, "invalid_input", err.Error())
 	default:
 		writeError(w, http.StatusBadRequest, fallbackCode, err.Error())

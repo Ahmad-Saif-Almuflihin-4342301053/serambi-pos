@@ -2738,10 +2738,11 @@ export function createPosApp() {
     async syncApiCatalogAndCustomers() {
       if (this.dataSource !== 'api' || !this.apiAuthenticated) return;
       try {
-        const [prodRes, custRes, ordRes] = await Promise.all([
+        const [prodRes, custRes, ordRes, shiftRes] = await Promise.all([
           apiClient.listProducts(),
           apiClient.listCustomers(),
           apiClient.listOrders(),
+          apiClient.listShifts(),
         ]);
         if (Array.isArray(prodRes?.products)) {
           this.products = prodRes.products;
@@ -2755,6 +2756,7 @@ export function createPosApp() {
           this.orders = ordRes.orders.map((o) => this.normalizeApiOrder(o));
           this._ordersEtag = ordRes.etag || '';
         }
+        this.applyApiShiftsPayload(shiftRes);
         this.startOrdersPolling();
       } catch (err) {
         this.pushToast(err.message || 'Gagal memuat data toko.');
@@ -2783,6 +2785,43 @@ export function createPosApp() {
           unit_hpp: it.unit_hpp != null ? Number(it.unit_hpp) : undefined,
         })),
       };
+    },
+
+    normalizeApiShift(sh) {
+      if (!sh || typeof sh !== 'object') return null;
+      const movements = Array.isArray(sh.movements) ? sh.movements : [];
+      return {
+        ...sh,
+        id: String(sh.id),
+        opening_cash: Number(sh.opening_cash || 0),
+        cash_in_sales: Number(sh.cash_in_sales || 0),
+        qris_in_sales: Number(sh.qris_in_sales || 0),
+        cash_out_total: Number(sh.cash_out_total || 0),
+        expected_cash: sh.expected_cash != null ? Number(sh.expected_cash) : undefined,
+        actual_cash: sh.actual_cash != null ? Number(sh.actual_cash) : null,
+        variance: sh.variance != null ? Number(sh.variance) : null,
+        movements: movements.map((m) => ({
+          ...m,
+          id: String(m.id),
+          amount: Number(m.amount || 0),
+          proof_data_url: m.proof_data_url || m.proof_key || null,
+        })),
+      };
+    },
+
+    applyApiShiftsPayload(shiftRes) {
+      if (!shiftRes || typeof shiftRes !== 'object') return;
+      const history = Array.isArray(shiftRes.history)
+        ? shiftRes.history.map((s) => this.normalizeApiShift(s)).filter(Boolean)
+        : [];
+      this.shiftHistory = history;
+      if (shiftRes.active_shift) {
+        this.shift = this.normalizeApiShift(shiftRes.active_shift);
+      } else if (history[0] && isSameLocalDay(history[0].closed_at, new Date())) {
+        this.shift = history[0];
+      } else {
+        this.shift = null;
+      }
     },
 
     upsertOrderRecord(order) {
@@ -4844,7 +4883,27 @@ export function createPosApp() {
         return;
       }
 
-      this.withSubmitLock(() => {
+      this.withSubmitLock(async () => {
+        if (this.dataSource === 'api') {
+          try {
+            const res = await apiClient.addInstallment(order.id, {
+              amount: amt,
+              payment_method: this.installmentMethod,
+            });
+            const updated = this.normalizeApiOrder(res?.order);
+            this.upsertOrderRecord(updated);
+            this.closeDialog('installmentDialog');
+            this.pushToast(
+              updated.status === 'PAID'
+                ? `Piutang ${updated.order_number} resmi LUNAS.`
+                : `Cicilan ${this.formatRp(amt)} tercatat.`
+            );
+            this.syncApiCatalogAndCustomers();
+          } catch (err) {
+            this.installmentError = err.message || 'Gagal mencatat cicilan.';
+          }
+          return;
+        }
         order.paid_total += amt;
         if (this.installmentMethod === 'CASH' && this.shift?.status === 'OPEN') {
           this.shift.cash_in_sales = Math.round((this.shift.cash_in_sales || 0) + amt);
@@ -4883,7 +4942,20 @@ export function createPosApp() {
       const order = this.voidTargetOrder;
       if (!order || order.status === 'VOIDED') return;
 
-      this.withSubmitLock(() => {
+      this.withSubmitLock(async () => {
+        if (this.dataSource === 'api') {
+          try {
+            const res = await apiClient.voidOrder(order.id, { reason });
+            const voided = this.normalizeApiOrder(res?.order);
+            this.upsertOrderRecord(voided);
+            this.closeDialog('voidDialog');
+            this.pushToast('Transaksi dibatalkan · Stok & kas diperbarui.');
+            this.syncApiCatalogAndCustomers();
+          } catch (err) {
+            this.pushToast(err.message || 'Gagal membatalkan transaksi.');
+          }
+          return;
+        }
         const prevStatus = order.status;
         order.status = 'VOIDED';
         order.void_reason = reason;
@@ -5778,7 +5850,27 @@ export function createPosApp() {
         return;
       }
 
-      this.withSubmitLock(() => {
+      this.withSubmitLock(async () => {
+        if (this.dataSource === 'api') {
+          try {
+            const proofKey = await apiClient.uploadDataUrlMedia(
+              this.movementForm.proof_data_url,
+              'cash-out.webp'
+            );
+            const res = await apiClient.recordCashMovement(this.shift.id, {
+              type: 'CASH_OUT',
+              amount,
+              notes,
+              proof_key: proofKey,
+            });
+            this.shift = this.normalizeApiShift(res?.shift);
+            this.closeDialog('cashOutDialog');
+            this.pushToast(`Kas keluar ${this.formatRp(amount)} tersimpan.`);
+          } catch (err) {
+            this.movementForm.error = err.message || 'Gagal mencatat kas keluar.';
+          }
+          return;
+        }
         const mv = {
           id: Date.now(),
           type: 'CASH_OUT',
@@ -5805,7 +5897,22 @@ export function createPosApp() {
         return;
       }
       const opening = parseRupiahInput(this.openShiftForm.opening_cash);
-      this.withSubmitLock(() => {
+      this.withSubmitLock(async () => {
+        if (this.dataSource === 'api') {
+          try {
+            const res = await apiClient.openShift({
+              pic_name: this.openShiftForm.pic_name.trim() || 'Karyawan 1',
+              opening_cash: opening,
+            });
+            this.shift = this.normalizeApiShift(res?.shift);
+            this.lastClosedSummary = null;
+            this.closeDialog('openShiftDialog');
+            this.pushToast(`Laci dibuka · PIC ${this.shift.pic_name}.`);
+          } catch (err) {
+            this.openShiftForm.error = err.message || 'Gagal membuka laci kas.';
+          }
+          return;
+        }
         this.shift = {
           id: Date.now(),
           status: 'OPEN',
@@ -5833,7 +5940,34 @@ export function createPosApp() {
         return;
       }
       const actual = parseRupiahInput(this.closeShiftForm.actual_cash);
-      this.withSubmitLock(() => {
+      this.withSubmitLock(async () => {
+        if (this.dataSource === 'api') {
+          try {
+            const res = await apiClient.closeShift(this.shift.id, { actual_cash: actual });
+            const closedShift = this.normalizeApiShift(res?.shift);
+            this.shift = closedShift;
+            this.shiftHistory = [
+              closedShift,
+              ...this.shiftHistory.filter((x) => String(x.id) !== String(closedShift.id)),
+            ];
+            this.lastClosedSummary = {
+              pic_name: closedShift.pic_name,
+              expected_cash: closedShift.expected_cash ?? 0,
+              actual_cash: closedShift.actual_cash ?? actual,
+              variance: closedShift.variance ?? 0,
+              closed_at: closedShift.closed_at,
+            };
+            this.closeDialog('closeShiftDialog');
+            this.pushToast(
+              this.role === 'STAFF'
+                ? 'Laci ditutup · Setoran fisik terkirim ke Owner.'
+                : `Laci ditutup · ${(closedShift.variance ?? 0) === 0 ? 'PAS' : 'Selisih ' + this.formatRp(closedShift.variance ?? 0)}.`
+            );
+          } catch (err) {
+            this.closeShiftForm.error = err.message || 'Gagal menutup shift.';
+          }
+          return;
+        }
         const expected = Math.round(this.shift.expected_cash);
         const variance = actual - expected;
         const bd = this.shiftBreakdown(this.shift);

@@ -173,3 +173,40 @@ FOR UPDATE;
 UPDATE cash_shifts
 SET expected_cash = expected_cash + $3
 WHERE id = $1 AND tenant_id = $2;
+
+-- name: ListOrderItemBatchesForOrder :many
+SELECT oib.id, oib.order_item_id, oi.product_id, oib.batch_id, oib.batch_code, oib.qty_base, oib.unit_cost
+FROM order_item_batches oib
+JOIN order_items oi ON oi.id = oib.order_item_id
+WHERE oib.tenant_id = $1 AND oi.order_id = $2;
+
+-- name: RestoreProductBatchRemainingQty :exec
+UPDATE product_batches
+SET remaining_qty = remaining_qty + $3
+WHERE tenant_id = $1 AND id = $2;
+
+-- name: UpdateOrderPaymentProgress :one
+UPDATE orders
+SET paid_total = $3,
+    status = $4
+WHERE id = $1 AND tenant_id = $2
+RETURNING *;
+
+-- name: MarkOrderVoided :one
+UPDATE orders
+SET status = 'VOIDED',
+    void_reason = $3,
+    voided_by = $4,
+    voided_at = NOW()
+WHERE id = $1 AND tenant_id = $2
+RETURNING *;
+
+-- name: SumOrderCashPaymentsByShift :many
+SELECT cash_shift_id, COALESCE(SUM(amount), 0)::bigint AS total
+FROM order_payments
+WHERE tenant_id = $1
+  AND order_id = $2
+  AND payment_method = 'CASH'
+  AND status = 'CONFIRMED'
+  AND cash_shift_id IS NOT NULL
+GROUP BY cash_shift_id;
