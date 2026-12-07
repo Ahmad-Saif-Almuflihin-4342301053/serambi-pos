@@ -30,6 +30,7 @@ var (
 	ErrShiftNotOpen           = errors.New("shift laci kasir belum dibuka")
 	ErrInvalidInput           = errors.New("data transaksi tidak valid")
 	ErrForbidden              = errors.New("aksi ini hanya diizinkan untuk Owner/Manager")
+	ErrQrisNotConfigured      = errors.New("QRIS statis toko belum didaftarkan oleh Owner di Pengaturan")
 )
 
 // CreateOrderItemInput represents one cart line sent by the client.
@@ -867,7 +868,7 @@ func (s *Service) GetOrderQRIS(ctx context.Context, tenantID, orderID pgtype.UUI
 	}
 	staticPayload := strings.TrimSpace(settings.QrisStaticPayload)
 	if staticPayload == "" {
-		staticPayload = qris.BuildFallbackStaticQRIS(settings.StoreName)
+		return QRISResponse{}, ErrQrisNotConfigured
 	}
 	dynamicPayload, err := qris.GenerateDynamicQRIS(staticPayload, amount)
 	if err != nil {
