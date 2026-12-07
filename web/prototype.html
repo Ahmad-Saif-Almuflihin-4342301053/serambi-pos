@@ -1737,7 +1737,7 @@
                         <div class="space-y-2.5">
                           <!-- Baris 1: Searchable Barang Combobox & Satuan -->
                           <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
-                            <div class="relative sm:col-span-8">
+                            <div class="relative sm:col-span-8" @click.outside="customerProductDropdownOpen = false">
                               <label for="cm-prod-search" class="block text-[11px] font-medium text-[var(--text-muted)]">Barang</label>
                               <input
                                 id="cm-prod-search"
