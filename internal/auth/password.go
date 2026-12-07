@@ -21,17 +21,13 @@ const (
 
 var ErrInvalidHash = errors.New("invalid argon2id hash format")
 
-// HashPassword hashes a plaintext password with Argon2id and a 16-byte random salt.
-func HashPassword(password string) (string, error) {
-	if len(password) < 8 {
-		return "", errors.New("password minimal 8 karakter")
-	}
+func hashSecretArgon2id(secret string) (string, error) {
 	salt := make([]byte, argonSaltLen)
 	if _, err := rand.Read(salt); err != nil {
 		return "", fmt.Errorf("generate salt: %w", err)
 	}
 
-	hash := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
+	hash := argon2.IDKey([]byte(secret), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
 	return fmt.Sprintf(
 		"$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
 		argon2.Version,
@@ -43,8 +39,19 @@ func HashPassword(password string) (string, error) {
 	), nil
 }
 
+// HashPassword hashes a plaintext password with Argon2id and a 16-byte random salt.
+func HashPassword(password string) (string, error) {
+	if len(password) < 8 {
+		return "", errors.New("password minimal 8 karakter")
+	}
+	return hashSecretArgon2id(password)
+}
+
 // VerifyPassword checks whether password matches the stored Argon2id PHC hash.
 func VerifyPassword(password, encodedHash string) (bool, error) {
+	if encodedHash == "" {
+		return false, ErrInvalidHash
+	}
 	parts := strings.Split(encodedHash, "$")
 	if len(parts) != 6 || parts[1] != "argon2id" {
 		return false, ErrInvalidHash

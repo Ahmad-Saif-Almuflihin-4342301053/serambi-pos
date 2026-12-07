@@ -258,7 +258,7 @@ type TenantCounter struct {
 type User struct {
 	ID           pgtype.UUID        `json:"id"`
 	TenantID     pgtype.UUID        `json:"tenant_id"`
-	Email        string             `json:"email"`
+	Email        pgtype.Text        `json:"email"`
 	FullName     string             `json:"full_name"`
 	PasswordHash string             `json:"password_hash"`
 	Role         string             `json:"role"`
@@ -266,4 +266,7 @@ type User struct {
 	IsActive     bool               `json:"is_active"`
 	CreatedAt    pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
+	GoogleSub    pgtype.Text        `json:"google_sub"`
+	Username     string             `json:"username"`
+	PinHash      string             `json:"pin_hash"`
 }

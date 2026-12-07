@@ -13,9 +13,12 @@ type Config struct {
 	DatabaseURL     string
 	SaasMode        bool
 	TrialDays       int
-	StorageDriver   string
-	LocalStorageDir string
-	AllowedOrigins  []string
+	StorageDriver      string
+	LocalStorageDir    string
+	AllowedOrigins     []string
+	GoogleClientID     string
+	GoogleClientSecret string
+	GoogleRedirectURL  string
 }
 
 // Load reads configuration from environment variables with safe development defaults.
@@ -69,10 +72,18 @@ func Load() Config {
 		DatabaseURL:     strings.TrimSpace(os.Getenv("DATABASE_URL")),
 		SaasMode:        saasMode,
 		TrialDays:       trialDays,
-		StorageDriver:   storageDriver,
-		LocalStorageDir: localStorageDir,
-		AllowedOrigins:  origins,
+		StorageDriver:      storageDriver,
+		LocalStorageDir:    localStorageDir,
+		AllowedOrigins:     origins,
+		GoogleClientID:     strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID")),
+		GoogleClientSecret: strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_SECRET")),
+		GoogleRedirectURL:  strings.TrimSpace(os.Getenv("GOOGLE_REDIRECT_URL")),
 	}
+}
+
+// GoogleEnabled reports whether Google OAuth credentials are configured.
+func (c Config) GoogleEnabled() bool {
+	return c.GoogleClientID != "" && c.GoogleClientSecret != "" && c.GoogleRedirectURL != ""
 }
 
 // IsProduction returns true when running in production (e.g. Heroku).

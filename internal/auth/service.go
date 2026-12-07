@@ -18,9 +18,12 @@ import (
 
 var (
 	ErrEmailTaken         = errors.New("email sudah terdaftar")
-	ErrInvalidCredentials = errors.New("email atau password salah")
+	ErrUsernameTaken      = errors.New("username kasir sudah digunakan di toko ini")
+	ErrInvalidCredentials = errors.New("email/PIN atau kredensial salah")
 	ErrSessionInvalid     = errors.New("sesi tidak valid atau sudah berakhir")
 	ErrUserInactive       = errors.New("akun pengguna nonaktif")
+	ErrStaffNotFound      = errors.New("akun kasir tidak ditemukan")
+	ErrRegistrationClosed = errors.New("pendaftaran toko baru ditutup (SAAS_MODE=false)")
 )
 
 // Principal represents the authenticated actor and tenant bound to a verified DB session.
@@ -28,7 +31,8 @@ type Principal struct {
 	SessionID          pgtype.UUID `json:"-"`
 	TenantID           pgtype.UUID `json:"tenant_id"`
 	UserID             pgtype.UUID `json:"user_id"`
-	Email              string      `json:"email"`
+	Email              string      `json:"email,omitempty"`
+	Username           string      `json:"username,omitempty"`
 	FullName           string      `json:"full_name"`
 	Role               string      `json:"role"`
 	IsSuperadmin       bool        `json:"is_superadmin"`
@@ -40,13 +44,43 @@ type Principal struct {
 
 // RegisterInput holds data required to onboard a new tenant store + OWNER user.
 type RegisterInput struct {
-	StoreName  string `json:"store_name"`
-	FullName   string `json:"full_name"`
-	Email      string `json:"email"`
-	Phone      string `json:"phone"`
-	Password   string `json:"password"`
-	UserAgent  string `json:"-"`
-	IPAddress  string `json:"-"`
+	StoreName string `json:"store_name"`
+	FullName  string `json:"full_name"`
+	Email     string `json:"email"`
+	Phone     string `json:"phone"`
+	Password  string `json:"password"`
+	UserAgent string `json:"-"`
+	IPAddress string `json:"-"`
+}
+
+// CreateStaffInput holds owner-supplied details to provision a kasir/manager PIN account.
+type CreateStaffInput struct {
+	FullName string `json:"full_name"`
+	Username string `json:"username"`
+	PIN      string `json:"pin"`
+	Role     string `json:"role"`
+}
+
+// UpdateStaffInput allows Owner to toggle active status or reset the 6-digit PIN.
+type UpdateStaffInput struct {
+	IsActive *bool   `json:"is_active,omitempty"`
+	PIN      *string `json:"pin,omitempty"`
+}
+
+// StaffSummary is returned to Owner when managing store staff (never includes hashes).
+type StaffSummary struct {
+	ID       pgtype.UUID `json:"id"`
+	Username string      `json:"username"`
+	FullName string      `json:"full_name"`
+	Role     string      `json:"role"`
+	IsActive bool        `json:"is_active"`
+}
+
+// StaffRosterEntry is returned to a shared store terminal for quick name selection before entering a 6-digit PIN.
+type StaffRosterEntry struct {
+	Username string `json:"username"`
+	FullName string `json:"full_name"`
+	Role     string `json:"role"`
 }
 
 // AuthResult contains the authenticated principal alongside the opaque session token.
@@ -75,22 +109,57 @@ func NewService(pool *pgxpool.Pool, trialDays int) *Service {
 	}
 }
 
-// RegisterTenantOwner atomically creates a tenant (TRIAL), its OWNER user, default settings, and session.
-func (s *Service) RegisterTenantOwner(ctx context.Context, in RegisterInput) (AuthResult, error) {
-	storeName := strings.TrimSpace(in.StoreName)
-	fullName := strings.TrimSpace(in.FullName)
-	email := strings.ToLower(strings.TrimSpace(in.Email))
-	phone := strings.TrimSpace(in.Phone)
-
-	if storeName == "" || fullName == "" || !strings.Contains(email, "@") {
-		return AuthResult{}, errors.New("nama toko, nama lengkap, dan email valid wajib diisi")
+func (s *Service) issueSessionForUser(ctx context.Context, user sqlc.User, tenant sqlc.Tenant, userAgent, ipAddr string) (AuthResult, error) {
+	if !user.IsActive {
+		return AuthResult{}, ErrUserInactive
 	}
-
-	pwHash, err := HashPassword(in.Password)
+	rawToken, tokenHash, err := GenerateSessionToken()
 	if err != nil {
 		return AuthResult{}, err
 	}
 
+	now := time.Now().UTC()
+	sessionExpires := now.Add(SessionTTL)
+
+	sess, err := s.queries.CreateSession(ctx, sqlc.CreateSessionParams{
+		TenantID:  user.TenantID,
+		UserID:    user.ID,
+		TokenHash: tokenHash,
+		UserAgent: trimMax(userAgent, 255),
+		IpAddress: trimMax(ipAddr, 64),
+		ExpiresAt: pgtype.Timestamptz{Time: sessionExpires, Valid: true},
+	})
+	if err != nil {
+		return AuthResult{}, fmt.Errorf("create session: %w", err)
+	}
+
+	var subEnds *time.Time
+	if tenant.SubscriptionEndsAt.Valid {
+		t := tenant.SubscriptionEndsAt.Time
+		subEnds = &t
+	}
+
+	return AuthResult{
+		Principal: Principal{
+			SessionID:          sess.ID,
+			TenantID:           tenant.ID,
+			UserID:             user.ID,
+			Email:              user.Email.String,
+			Username:           user.Username,
+			FullName:           user.FullName,
+			Role:               user.Role,
+			IsSuperadmin:       user.IsSuperadmin,
+			TenantSlug:         tenant.Slug,
+			StoreName:          tenant.StoreName,
+			PlanCode:           tenant.PlanCode,
+			SubscriptionStatus: ResolveSubscriptionStatus(tenant.SubscriptionStatus, tenant.TrialEndsAt.Time, subEnds, now),
+		},
+		RawToken:  rawToken,
+		ExpiresAt: sessionExpires,
+	}, nil
+}
+
+func (s *Service) createTenantWithOwner(ctx context.Context, storeName, fullName, email, phone, pwHash, googleSub, ua, ip string) (AuthResult, error) {
 	rawToken, tokenHash, err := GenerateSessionToken()
 	if err != nil {
 		return AuthResult{}, err
@@ -126,9 +195,12 @@ func (s *Service) RegisterTenantOwner(ctx context.Context, in RegisterInput) (Au
 
 	user, err := q.CreateUser(ctx, sqlc.CreateUserParams{
 		TenantID:     tenant.ID,
-		Email:        email,
+		Email:        pgtype.Text{String: email, Valid: email != ""},
+		GoogleSub:    pgtype.Text{String: googleSub, Valid: googleSub != ""},
+		Username:     "",
 		FullName:     fullName,
 		PasswordHash: pwHash,
+		PinHash:      "",
 		Role:         "OWNER",
 		IsSuperadmin: false,
 		IsActive:     true,
@@ -152,8 +224,8 @@ func (s *Service) RegisterTenantOwner(ctx context.Context, in RegisterInput) (Au
 		TenantID:  tenant.ID,
 		UserID:    user.ID,
 		TokenHash: tokenHash,
-		UserAgent: trimMax(in.UserAgent, 255),
-		IpAddress: trimMax(in.IPAddress, 64),
+		UserAgent: trimMax(ua, 255),
+		IpAddress: trimMax(ip, 64),
 		ExpiresAt: pgtype.Timestamptz{Time: sessionExpires, Valid: true},
 	})
 	if err != nil {
@@ -169,7 +241,8 @@ func (s *Service) RegisterTenantOwner(ctx context.Context, in RegisterInput) (Au
 			SessionID:          sess.ID,
 			TenantID:           tenant.ID,
 			UserID:             user.ID,
-			Email:              user.Email,
+			Email:              user.Email.String,
+			Username:           user.Username,
 			FullName:           user.FullName,
 			Role:               user.Role,
 			IsSuperadmin:       user.IsSuperadmin,
@@ -181,6 +254,72 @@ func (s *Service) RegisterTenantOwner(ctx context.Context, in RegisterInput) (Au
 		RawToken:  rawToken,
 		ExpiresAt: sessionExpires,
 	}, nil
+}
+
+// RegisterTenantOwner atomically creates a tenant (TRIAL), its OWNER user, default settings, and session.
+func (s *Service) RegisterTenantOwner(ctx context.Context, in RegisterInput) (AuthResult, error) {
+	storeName := strings.TrimSpace(in.StoreName)
+	fullName := strings.TrimSpace(in.FullName)
+	email := strings.ToLower(strings.TrimSpace(in.Email))
+	phone := strings.TrimSpace(in.Phone)
+
+	if storeName == "" || fullName == "" || !strings.Contains(email, "@") {
+		return AuthResult{}, errors.New("nama toko, nama lengkap, dan email valid wajib diisi")
+	}
+
+	pwHash, err := HashPassword(in.Password)
+	if err != nil {
+		return AuthResult{}, err
+	}
+
+	return s.createTenantWithOwner(ctx, storeName, fullName, email, phone, pwHash, "", in.UserAgent, in.IPAddress)
+}
+
+// LoginOrRegisterWithGoogle logs in an existing Google/email Owner or provisions a new TRIAL store when saasMode is true.
+func (s *Service) LoginOrRegisterWithGoogle(ctx context.Context, profile GoogleUserProfile, saasMode bool, ua, ip string) (AuthResult, error) {
+	email := strings.ToLower(strings.TrimSpace(profile.Email))
+	sub := strings.TrimSpace(profile.Sub)
+	if sub == "" || !strings.Contains(email, "@") {
+		return AuthResult{}, ErrInvalidCredentials
+	}
+
+	if user, err := s.queries.GetUserByGoogleSub(ctx, pgtype.Text{String: sub, Valid: true}); err == nil {
+		tenant, err := s.queries.GetTenantByID(ctx, user.TenantID)
+		if err != nil {
+			return AuthResult{}, fmt.Errorf("lookup tenant: %w", err)
+		}
+		return s.issueSessionForUser(ctx, user, tenant, ua, ip)
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return AuthResult{}, fmt.Errorf("lookup google_sub: %w", err)
+	}
+
+	if user, err := s.queries.GetUserByEmail(ctx, email); err == nil {
+		if err := s.queries.LinkUserGoogleSub(ctx, sqlc.LinkUserGoogleSubParams{
+			ID:        user.ID,
+			GoogleSub: pgtype.Text{String: sub, Valid: true},
+			TenantID:  user.TenantID,
+		}); err != nil {
+			return AuthResult{}, fmt.Errorf("link google_sub: %w", err)
+		}
+		tenant, err := s.queries.GetTenantByID(ctx, user.TenantID)
+		if err != nil {
+			return AuthResult{}, fmt.Errorf("lookup tenant: %w", err)
+		}
+		return s.issueSessionForUser(ctx, user, tenant, ua, ip)
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return AuthResult{}, fmt.Errorf("lookup email: %w", err)
+	}
+
+	if !saasMode {
+		return AuthResult{}, ErrRegistrationClosed
+	}
+
+	fullName := strings.TrimSpace(profile.Name)
+	if fullName == "" {
+		fullName = strings.Split(email, "@")[0]
+	}
+	storeName := "Toko " + fullName
+	return s.createTenantWithOwner(ctx, storeName, fullName, email, "", "", sub, ua, ip)
 }
 
 // Login authenticates email + password and persists a new revocable DB session.
@@ -198,10 +337,6 @@ func (s *Service) Login(ctx context.Context, email, password, userAgent, ipAddr 
 		return AuthResult{}, fmt.Errorf("lookup user: %w", err)
 	}
 
-	if !user.IsActive {
-		return AuthResult{}, ErrUserInactive
-	}
-
 	ok, err := VerifyPassword(password, user.PasswordHash)
 	if err != nil || !ok {
 		return AuthResult{}, ErrInvalidCredentials
@@ -211,50 +346,191 @@ func (s *Service) Login(ctx context.Context, email, password, userAgent, ipAddr 
 	if err != nil {
 		return AuthResult{}, fmt.Errorf("lookup tenant: %w", err)
 	}
+	return s.issueSessionForUser(ctx, user, tenant, userAgent, ipAddr)
+}
 
-	rawToken, tokenHash, err := GenerateSessionToken()
-	if err != nil {
-		return AuthResult{}, err
+// CreateStaff provisions an owner-managed kasir/manager user with a 6-digit Argon2id PIN.
+func (s *Service) CreateStaff(ctx context.Context, tenantID pgtype.UUID, in CreateStaffInput) (StaffSummary, error) {
+	fullName := strings.TrimSpace(in.FullName)
+	username := strings.ToLower(strings.TrimSpace(in.Username))
+	role := strings.ToUpper(strings.TrimSpace(in.Role))
+	if role == "" {
+		role = "STAFF"
+	}
+	if role != "STAFF" && role != "MANAGER" {
+		return StaffSummary{}, errors.New("role karyawan harus STAFF atau MANAGER")
+	}
+	if fullName == "" || len(username) < 2 || strings.ContainsAny(username, " \t\r\n") {
+		return StaffSummary{}, errors.New("nama lengkap dan username tanpa spasi wajib diisi")
 	}
 
-	now := time.Now().UTC()
-	sessionExpires := now.Add(SessionTTL)
+	pinHash, err := HashPIN(strings.TrimSpace(in.PIN))
+	if err != nil {
+		return StaffSummary{}, err
+	}
 
-	sess, err := s.queries.CreateSession(ctx, sqlc.CreateSessionParams{
-		TenantID:  user.TenantID,
-		UserID:    user.ID,
-		TokenHash: tokenHash,
-		UserAgent: trimMax(userAgent, 255),
-		IpAddress: trimMax(ipAddr, 64),
-		ExpiresAt: pgtype.Timestamptz{Time: sessionExpires, Valid: true},
+	row, err := s.queries.CreateStaffUser(ctx, sqlc.CreateStaffUserParams{
+		TenantID: tenantID,
+		Username: username,
+		FullName: fullName,
+		PinHash:  pinHash,
+		Role:     role,
 	})
 	if err != nil {
-		return AuthResult{}, fmt.Errorf("create session: %w", err)
+		if isUniqueViolation(err) {
+			return StaffSummary{}, ErrUsernameTaken
+		}
+		return StaffSummary{}, fmt.Errorf("create staff user: %w", err)
 	}
 
-	var subEnds *time.Time
-	if tenant.SubscriptionEndsAt.Valid {
-		t := tenant.SubscriptionEndsAt.Time
-		subEnds = &t
-	}
-
-	return AuthResult{
-		Principal: Principal{
-			SessionID:          sess.ID,
-			TenantID:           tenant.ID,
-			UserID:             user.ID,
-			Email:              user.Email,
-			FullName:           user.FullName,
-			Role:               user.Role,
-			IsSuperadmin:       user.IsSuperadmin,
-			TenantSlug:         tenant.Slug,
-			StoreName:          tenant.StoreName,
-			PlanCode:           tenant.PlanCode,
-			SubscriptionStatus: ResolveSubscriptionStatus(tenant.SubscriptionStatus, tenant.TrialEndsAt.Time, subEnds, now),
-		},
-		RawToken:  rawToken,
-		ExpiresAt: sessionExpires,
+	return StaffSummary{
+		ID:       row.ID,
+		Username: row.Username,
+		FullName: row.FullName,
+		Role:     row.Role,
+		IsActive: row.IsActive,
 	}, nil
+}
+
+// ListTenantStaff lists staff and manager accounts belonging to tenantID.
+func (s *Service) ListTenantStaff(ctx context.Context, tenantID pgtype.UUID) ([]StaffSummary, error) {
+	rows, err := s.queries.ListStaffUsersByTenant(ctx, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("list staff: %w", err)
+	}
+	out := make([]StaffSummary, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, StaffSummary{
+			ID:       r.ID,
+			Username: r.Username,
+			FullName: r.FullName,
+			Role:     r.Role,
+			IsActive: r.IsActive,
+		})
+	}
+	return out, nil
+}
+
+// ListPublicStaffRoster returns active kasir names/usernames for a store slug so shared terminals can pick a kasir before PIN entry.
+func (s *Service) ListPublicStaffRoster(ctx context.Context, tenantSlug string) (string, []StaffRosterEntry, error) {
+	slug := strings.TrimSpace(tenantSlug)
+	if slug == "" {
+		return "", nil, errors.New("kode toko wajib diisi")
+	}
+	tenant, err := s.queries.GetTenantBySlug(ctx, slug)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", nil, ErrStaffNotFound
+		}
+		return "", nil, fmt.Errorf("lookup tenant slug: %w", err)
+	}
+	rows, err := s.queries.ListPublicStaffRosterBySlug(ctx, slug)
+	if err != nil {
+		return "", nil, fmt.Errorf("list public staff roster: %w", err)
+	}
+	roster := make([]StaffRosterEntry, 0, len(rows))
+	for _, r := range rows {
+		roster = append(roster, StaffRosterEntry{
+			Username: r.Username,
+			FullName: r.FullName,
+			Role:     r.Role,
+		})
+	}
+	return tenant.StoreName, roster, nil
+}
+
+// UpdateStaff updates active status and/or 6-digit PIN for a tenant's staff member; deactivating revokes all DB sessions immediately.
+func (s *Service) UpdateStaff(ctx context.Context, tenantID, staffID pgtype.UUID, in UpdateStaffInput) (StaffSummary, error) {
+	var updated sqlc.UpdateStaffActiveStatusRow
+	found := false
+
+	if in.PIN != nil && strings.TrimSpace(*in.PIN) != "" {
+		pinHash, err := HashPIN(strings.TrimSpace(*in.PIN))
+		if err != nil {
+			return StaffSummary{}, err
+		}
+		r, err := s.queries.UpdateStaffPin(ctx, sqlc.UpdateStaffPinParams{
+			ID:       staffID,
+			TenantID: tenantID,
+			PinHash:  pinHash,
+		})
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return StaffSummary{}, ErrStaffNotFound
+			}
+			return StaffSummary{}, fmt.Errorf("update staff pin: %w", err)
+		}
+		updated = sqlc.UpdateStaffActiveStatusRow(r)
+		found = true
+	}
+
+	if in.IsActive != nil {
+		r, err := s.queries.UpdateStaffActiveStatus(ctx, sqlc.UpdateStaffActiveStatusParams{
+			ID:       staffID,
+			TenantID: tenantID,
+			IsActive: *in.IsActive,
+		})
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return StaffSummary{}, ErrStaffNotFound
+			}
+			return StaffSummary{}, fmt.Errorf("update staff active status: %w", err)
+		}
+		updated = r
+		found = true
+
+		if !*in.IsActive {
+			if err := s.queries.RevokeAllUserSessions(ctx, sqlc.RevokeAllUserSessionsParams{
+				TenantID: tenantID,
+				UserID:   staffID,
+			}); err != nil {
+				return StaffSummary{}, fmt.Errorf("revoke deactivated staff sessions: %w", err)
+			}
+		}
+	}
+
+	if !found {
+		return StaffSummary{}, errors.New("tidak ada perubahan yang dikirim")
+	}
+
+	return StaffSummary{
+		ID:       updated.ID,
+		Username: updated.Username,
+		FullName: updated.FullName,
+		Role:     updated.Role,
+		IsActive: updated.IsActive,
+	}, nil
+}
+
+// LoginStaffPIN verifies tenant slug + staff username + 6-digit PIN and issues a DB session.
+func (s *Service) LoginStaffPIN(ctx context.Context, tenantSlug, username, pin, ua, ip string) (AuthResult, error) {
+	slug := strings.TrimSpace(tenantSlug)
+	uname := strings.ToLower(strings.TrimSpace(username))
+	if slug == "" || uname == "" || !IsValidSixDigitPIN(strings.TrimSpace(pin)) {
+		return AuthResult{}, ErrInvalidCredentials
+	}
+
+	user, err := s.queries.GetStaffByTenantSlugAndUsername(ctx, sqlc.GetStaffByTenantSlugAndUsernameParams{
+		Slug:  slug,
+		Lower: uname,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return AuthResult{}, ErrInvalidCredentials
+		}
+		return AuthResult{}, fmt.Errorf("lookup staff user: %w", err)
+	}
+
+	ok, err := VerifyPIN(strings.TrimSpace(pin), user.PinHash)
+	if err != nil || !ok {
+		return AuthResult{}, ErrInvalidCredentials
+	}
+
+	tenant, err := s.queries.GetTenantByID(ctx, user.TenantID)
+	if err != nil {
+		return AuthResult{}, fmt.Errorf("lookup tenant: %w", err)
+	}
+	return s.issueSessionForUser(ctx, user, tenant, ua, ip)
 }
 
 // Logout immediately revokes the session in PostgreSQL.
@@ -291,7 +567,8 @@ func (s *Service) Authenticate(ctx context.Context, rawToken string) (Principal,
 		SessionID:          row.SessionID,
 		TenantID:           row.TenantID,
 		UserID:             row.UserID,
-		Email:              row.Email,
+		Email:              row.Email.String,
+		Username:           row.Username,
 		FullName:           row.FullName,
 		Role:               row.Role,
 		IsSuperadmin:       row.IsSuperadmin,
