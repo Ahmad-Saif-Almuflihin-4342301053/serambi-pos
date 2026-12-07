@@ -101,6 +101,44 @@ export const apiClient = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
+  async listOrders({ status = '', etag = '' } = {}) {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+    const headers = {};
+    if (etag) headers['If-None-Match'] = etag;
+    const res = await fetch(`/api/v1/orders${qs}`, {
+      credentials: 'same-origin',
+      headers,
+    });
+    if (res.status === 304) {
+      return { notModified: true, etag };
+    }
+    const ct = res.headers.get('content-type') || '';
+    const data = ct.includes('application/json') ? await res.json().catch(() => null) : null;
+    if (!res.ok) {
+      throw new ApiError(res.status, data?.error, data?.message || res.statusText);
+    }
+    return {
+      notModified: false,
+      etag: res.headers.get('ETag') || '',
+      orders: Array.isArray(data?.orders) ? data.orders : [],
+    };
+  },
+  createOrder: (payload, idempotencyKey) =>
+    requestJson('/api/v1/orders', {
+      method: 'POST',
+      headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {},
+      body: JSON.stringify(payload),
+    }),
+  confirmOrder: (id, payload) =>
+    requestJson(`/api/v1/orders/${encodeURIComponent(id)}/confirm`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  approveOrder: (id) =>
+    requestJson(`/api/v1/orders/${encodeURIComponent(id)}/approve`, {
+      method: 'POST',
+    }),
+  getOrderQris: (id) => requestJson(`/api/v1/orders/${encodeURIComponent(id)}/qris`),
   async uploadDataUrlMedia(dataUrl, filename = 'photo.webp') {
     if (!dataUrl || !String(dataUrl).startsWith('data:')) return dataUrl || '';
     const blobRes = await fetch(dataUrl);
