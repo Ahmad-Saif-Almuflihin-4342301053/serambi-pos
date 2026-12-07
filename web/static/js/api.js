@@ -138,6 +138,32 @@ export const apiClient = {
     requestJson(`/api/v1/orders/${encodeURIComponent(id)}/approve`, {
       method: 'POST',
     }),
+  addInstallment: (id, payload) =>
+    requestJson(`/api/v1/orders/${encodeURIComponent(id)}/installments`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  voidOrder: (id, payload) =>
+    requestJson(`/api/v1/orders/${encodeURIComponent(id)}/void`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  listShifts: () => requestJson('/api/v1/shifts'),
+  openShift: (payload) =>
+    requestJson('/api/v1/shifts/open', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  recordCashMovement: (shiftId, payload) =>
+    requestJson(`/api/v1/shifts/${encodeURIComponent(shiftId)}/cash-movements`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  closeShift: (shiftId, payload) =>
+    requestJson(`/api/v1/shifts/${encodeURIComponent(shiftId)}/close`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   getOrderQris: (id) => requestJson(`/api/v1/orders/${encodeURIComponent(id)}/qris`),
   async uploadDataUrlMedia(dataUrl, filename = 'photo.webp') {
     if (!dataUrl || !String(dataUrl).startsWith('data:')) return dataUrl || '';

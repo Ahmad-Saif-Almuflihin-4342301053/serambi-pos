@@ -29,6 +29,7 @@ var (
 	ErrIdempotencyRequired    = errors.New("header Idempotency-Key wajib diisi")
 	ErrShiftNotOpen           = errors.New("shift laci kasir belum dibuka")
 	ErrInvalidInput           = errors.New("data transaksi tidak valid")
+	ErrForbidden              = errors.New("aksi ini hanya diizinkan untuk Owner/Manager")
 )
 
 // CreateOrderItemInput represents one cart line sent by the client.
@@ -494,6 +495,300 @@ func (s *Service) ApproveOrder(ctx context.Context, p auth.Principal, orderID pg
 		return nil, fmt.Errorf("commit approve order: %w", err)
 	}
 	return view, nil
+}
+
+// AddInstallmentInput represents a receivable payment against an UNPAID order.
+type AddInstallmentInput struct {
+	Amount        int64  `json:"amount"`
+	PaymentMethod string `json:"payment_method"`
+}
+
+// VoidOrderInput represents a void/cancellation request with mandatory reason.
+type VoidOrderInput struct {
+	Reason string `json:"reason"`
+}
+
+// AddInstallment records a partial or full payment on an UNPAID order.
+func (s *Service) AddInstallment(ctx context.Context, p auth.Principal, orderID pgtype.UUID, in AddInstallmentInput) (any, error) {
+	pm := strings.ToUpper(strings.TrimSpace(in.PaymentMethod))
+	if pm == "" {
+		pm = "CASH"
+	}
+	if pm != "CASH" && pm != "QRIS" && pm != "TRANSFER" {
+		return nil, fmt.Errorf("%w: metode pembayaran cicilan tidak valid", ErrInvalidInput)
+	}
+	if in.Amount <= 0 {
+		return nil, fmt.Errorf("%w: nominal cicilan harus lebih dari 0", ErrInvalidInput)
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin installment: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	q := s.queries.WithTx(tx)
+
+	ord, err := q.LockOrderByID(ctx, sqlc.LockOrderByIDParams{ID: orderID, TenantID: p.TenantID})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrOrderNotFound
+		}
+		return nil, fmt.Errorf("lock order: %w", err)
+	}
+	if ord.Status != "UNPAID" {
+		return nil, fmt.Errorf("%w: hanya nota piutang (UNPAID) yang bisa dicicil", ErrInvalidOrderState)
+	}
+
+	remaining := ord.GrandTotal - ord.PaidTotal
+	if in.Amount > remaining {
+		return nil, fmt.Errorf("%w: nominal melebihi sisa piutang (%d)", ErrInvalidInput, remaining)
+	}
+
+	var cashShiftID pgtype.UUID
+	if pm == "CASH" {
+		if shift, err := q.LockOpenCashShiftByTenant(ctx, p.TenantID); err == nil {
+			cashShiftID = shift.ID
+			_ = q.AddCashShiftExpectedCash(ctx, sqlc.AddCashShiftExpectedCashParams{
+				ID:           shift.ID,
+				TenantID:     p.TenantID,
+				ExpectedCash: in.Amount,
+			})
+		}
+	}
+
+	if _, err := q.CreateOrderPayment(ctx, sqlc.CreateOrderPaymentParams{
+		TenantID:      p.TenantID,
+		OrderID:       ord.ID,
+		PaymentMethod: pm,
+		Amount:        in.Amount,
+		Status:        "CONFIRMED",
+		CashShiftID:   cashShiftID,
+		RecordedBy:    p.UserID,
+		ApprovedBy:    p.UserID,
+	}); err != nil {
+		return nil, fmt.Errorf("create installment payment: %w", err)
+	}
+
+	newPaid := ord.PaidTotal + in.Amount
+	nextStatus := "UNPAID"
+	if newPaid >= ord.GrandTotal {
+		nextStatus = "PAID"
+	}
+
+	updated, err := q.UpdateOrderPaymentProgress(ctx, sqlc.UpdateOrderPaymentProgressParams{
+		ID:        ord.ID,
+		TenantID:  p.TenantID,
+		PaidTotal: newPaid,
+		Status:    nextStatus,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("update order payment progress: %w", err)
+	}
+
+	meta, _ := json.Marshal(map[string]any{
+		"order_number":   ord.OrderNumber,
+		"amount":         in.Amount,
+		"payment_method": pm,
+		"paid_total":     newPaid,
+		"status":         nextStatus,
+	})
+	_, _ = q.InsertActivityLog(ctx, sqlc.InsertActivityLogParams{
+		TenantID:   p.TenantID,
+		ActorID:    p.UserID,
+		Action:     "ORDER_INSTALLMENT",
+		EntityType: "order",
+		EntityID:   ord.ID.String(),
+		Metadata:   meta,
+	})
+
+	view, err := s.buildOrderView(ctx, q, p.TenantID, p.Role, updated)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit installment: %w", err)
+	}
+	return view, nil
+}
+
+// VoidOrder cancels an order (OWNER/MANAGER only), restores FEFO batch stock & current stock, and adjusts open cash shift.
+func (s *Service) VoidOrder(ctx context.Context, p auth.Principal, orderID pgtype.UUID, reason string) (any, error) {
+	if !isManagementRole(p.Role) {
+		return nil, ErrForbidden
+	}
+	cleanReason := strings.TrimSpace(reason)
+	if cleanReason == "" {
+		return nil, fmt.Errorf("%w: alasan pembatalan (void) wajib diisi", ErrInvalidInput)
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin void order: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	q := s.queries.WithTx(tx)
+
+	ord, err := q.LockOrderByID(ctx, sqlc.LockOrderByIDParams{ID: orderID, TenantID: p.TenantID})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrOrderNotFound
+		}
+		return nil, fmt.Errorf("lock order: %w", err)
+	}
+	if ord.Status == "VOIDED" {
+		return nil, fmt.Errorf("%w: transaksi sudah berstatus VOIDED", ErrInvalidOrderState)
+	}
+
+	prevStatus := ord.Status
+	if prevStatus != "PENDING" {
+		if err := restoreOrderStockOnVoid(ctx, q, p, ord.ID, cleanReason); err != nil {
+			return nil, err
+		}
+	}
+
+	if prevStatus == "PAID" || prevStatus == "UNPAID" {
+		cashByShift, err := q.SumOrderCashPaymentsByShift(ctx, sqlc.SumOrderCashPaymentsByShiftParams{
+			TenantID: p.TenantID,
+			OrderID:  ord.ID,
+		})
+		if err == nil {
+			for _, row := range cashByShift {
+				if !row.CashShiftID.Valid || row.Total <= 0 {
+					continue
+				}
+				if sh, err := q.LockShiftByID(ctx, sqlc.LockShiftByIDParams{ID: row.CashShiftID, TenantID: p.TenantID}); err == nil && sh.Status == "OPEN" {
+					_ = q.AddCashShiftExpectedCash(ctx, sqlc.AddCashShiftExpectedCashParams{
+						ID:           sh.ID,
+						TenantID:     p.TenantID,
+						ExpectedCash: -row.Total,
+					})
+				}
+			}
+		}
+	}
+
+	voided, err := q.MarkOrderVoided(ctx, sqlc.MarkOrderVoidedParams{
+		ID:         ord.ID,
+		TenantID:   p.TenantID,
+		VoidReason: cleanReason,
+		VoidedBy:   p.UserID,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("mark order voided: %w", err)
+	}
+
+	meta, _ := json.Marshal(map[string]any{
+		"order_number": ord.OrderNumber,
+		"prev_status":  prevStatus,
+		"reason":       cleanReason,
+	})
+	_, _ = q.InsertActivityLog(ctx, sqlc.InsertActivityLogParams{
+		TenantID:   p.TenantID,
+		ActorID:    p.UserID,
+		Action:     "ORDER_VOIDED",
+		EntityType: "order",
+		EntityID:   ord.ID.String(),
+		Metadata:   meta,
+	})
+
+	view, err := s.buildOrderView(ctx, q, p.TenantID, p.Role, voided)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit void order: %w", err)
+	}
+	return view, nil
+}
+
+func restoreOrderStockOnVoid(ctx context.Context, q *sqlc.Queries, p auth.Principal, orderID pgtype.UUID, reason string) error {
+	items, err := q.ListOrderItemsByOrder(ctx, sqlc.ListOrderItemsByOrderParams{
+		TenantID: p.TenantID,
+		OrderID:  orderID,
+	})
+	if err != nil {
+		return fmt.Errorf("list order items for void: %w", err)
+	}
+	batchAllocs, err := q.ListOrderItemBatchesForOrder(ctx, sqlc.ListOrderItemBatchesForOrderParams{
+		TenantID: p.TenantID,
+		OrderID:  orderID,
+	})
+	if err != nil {
+		return fmt.Errorf("list order item batches for void: %w", err)
+	}
+
+	restoredByItem := make(map[string]bool)
+	for _, b := range batchAllocs {
+		restoredByItem[b.OrderItemID.String()] = true
+		if err := q.RestoreProductBatchRemainingQty(ctx, sqlc.RestoreProductBatchRemainingQtyParams{
+			TenantID:     p.TenantID,
+			ID:           b.BatchID,
+			RemainingQty: b.QtyBase,
+		}); err != nil {
+			return fmt.Errorf("restore batch qty: %w", err)
+		}
+		_, _ = q.InsertStockMovement(ctx, sqlc.InsertStockMovementParams{
+			TenantID:     p.TenantID,
+			ProductID:    b.ProductID,
+			BatchID:      pgtype.UUID{Bytes: b.BatchID.Bytes, Valid: true},
+			MovementType: "VOID_IN",
+			QtyDelta:     b.QtyBase,
+			UnitCost:     b.UnitCost,
+			ReferenceID:  pgtype.UUID{Bytes: orderID.Bytes, Valid: true},
+			Reason:       reason,
+			CreatedBy:    p.UserID,
+		})
+	}
+
+	deltaByProduct := make(map[string]float64)
+	prodUUIDs := make(map[string]pgtype.UUID)
+	for _, it := range items {
+		baseQty := roundQty3(db.FloatFromNumeric(it.Qty) * db.FloatFromNumeric(it.ConversionQty))
+		pidStr := it.ProductID.String()
+		deltaByProduct[pidStr] = roundQty3(deltaByProduct[pidStr] + baseQty)
+		prodUUIDs[pidStr] = it.ProductID
+
+		if !restoredByItem[it.ID.String()] && baseQty > 0 {
+			conv := db.FloatFromNumeric(it.ConversionQty)
+			unitBaseCost := 0.0
+			if conv > 0 && it.UnitHpp > 0 {
+				unitBaseCost = float64(it.UnitHpp) / conv
+			}
+			_, _ = q.InsertStockMovement(ctx, sqlc.InsertStockMovementParams{
+				TenantID:     p.TenantID,
+				ProductID:    it.ProductID,
+				MovementType: "VOID_IN",
+				QtyDelta:     db.NumericFromFloat(baseQty, 3),
+				UnitCost:     db.NumericFromFloat(unitBaseCost, 4),
+				ReferenceID:  pgtype.UUID{Bytes: orderID.Bytes, Valid: true},
+				Reason:       reason,
+				CreatedBy:    p.UserID,
+			})
+		}
+	}
+
+	for pidStr, addQty := range deltaByProduct {
+		if addQty <= 0 {
+			continue
+		}
+		prod, err := q.LockProductByID(ctx, sqlc.LockProductByIDParams{
+			ID:       prodUUIDs[pidStr],
+			TenantID: p.TenantID,
+		})
+		if err != nil {
+			return fmt.Errorf("lock product for void: %w", err)
+		}
+		nextStock := roundQty3(db.FloatFromNumeric(prod.CurrentStock) + addQty)
+		if _, err := q.UpdateProductStockAndCost(ctx, sqlc.UpdateProductStockAndCostParams{
+			ID:           prod.ID,
+			TenantID:     p.TenantID,
+			CurrentStock: db.NumericFromFloat(nextStock, 3),
+			CostPrice:    prod.CostPrice,
+		}); err != nil {
+			return fmt.Errorf("restore product stock: %w", err)
+		}
+	}
+	return nil
 }
 
 // ListOrders returns tenant orders (with optional status filter), role-redacted HPP, and strong ETag.

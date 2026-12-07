@@ -523,6 +523,56 @@ func (q *Queries) ListOrderItemBatchesByTenant(ctx context.Context, tenantID pgt
 	return items, nil
 }
 
+const listOrderItemBatchesForOrder = `-- name: ListOrderItemBatchesForOrder :many
+SELECT oib.id, oib.order_item_id, oi.product_id, oib.batch_id, oib.batch_code, oib.qty_base, oib.unit_cost
+FROM order_item_batches oib
+JOIN order_items oi ON oi.id = oib.order_item_id
+WHERE oib.tenant_id = $1 AND oi.order_id = $2
+`
+
+type ListOrderItemBatchesForOrderParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	OrderID  pgtype.UUID `json:"order_id"`
+}
+
+type ListOrderItemBatchesForOrderRow struct {
+	ID          pgtype.UUID    `json:"id"`
+	OrderItemID pgtype.UUID    `json:"order_item_id"`
+	ProductID   pgtype.UUID    `json:"product_id"`
+	BatchID     pgtype.UUID    `json:"batch_id"`
+	BatchCode   string         `json:"batch_code"`
+	QtyBase     pgtype.Numeric `json:"qty_base"`
+	UnitCost    pgtype.Numeric `json:"unit_cost"`
+}
+
+func (q *Queries) ListOrderItemBatchesForOrder(ctx context.Context, arg ListOrderItemBatchesForOrderParams) ([]ListOrderItemBatchesForOrderRow, error) {
+	rows, err := q.db.Query(ctx, listOrderItemBatchesForOrder, arg.TenantID, arg.OrderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOrderItemBatchesForOrderRow{}
+	for rows.Next() {
+		var i ListOrderItemBatchesForOrderRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrderItemID,
+			&i.ProductID,
+			&i.BatchID,
+			&i.BatchCode,
+			&i.QtyBase,
+			&i.UnitCost,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOrderItemsByOrder = `-- name: ListOrderItemsByOrder :many
 SELECT id, tenant_id, order_id, product_id, sku, name, unit_name, conversion_qty, qty, unit_price, price_reason, unit_hpp, line_total FROM order_items
 WHERE tenant_id = $1 AND order_id = $2
@@ -824,6 +874,58 @@ func (q *Queries) LockSellableBatchesFEFO(ctx context.Context, arg LockSellableB
 	return items, nil
 }
 
+const markOrderVoided = `-- name: MarkOrderVoided :one
+UPDATE orders
+SET status = 'VOIDED',
+    void_reason = $3,
+    voided_by = $4,
+    voided_at = NOW()
+WHERE id = $1 AND tenant_id = $2
+RETURNING id, tenant_id, order_number, idempotency_key, customer_id, customer_name, queue_label, status, channel, payment_method, grand_total, paid_total, total_hpp, cash_received, change_amount, cash_shift_id, created_by, approved_by, ordered_at, void_reason, voided_by, voided_at
+`
+
+type MarkOrderVoidedParams struct {
+	ID         pgtype.UUID `json:"id"`
+	TenantID   pgtype.UUID `json:"tenant_id"`
+	VoidReason string      `json:"void_reason"`
+	VoidedBy   pgtype.UUID `json:"voided_by"`
+}
+
+func (q *Queries) MarkOrderVoided(ctx context.Context, arg MarkOrderVoidedParams) (Order, error) {
+	row := q.db.QueryRow(ctx, markOrderVoided,
+		arg.ID,
+		arg.TenantID,
+		arg.VoidReason,
+		arg.VoidedBy,
+	)
+	var i Order
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.OrderNumber,
+		&i.IdempotencyKey,
+		&i.CustomerID,
+		&i.CustomerName,
+		&i.QueueLabel,
+		&i.Status,
+		&i.Channel,
+		&i.PaymentMethod,
+		&i.GrandTotal,
+		&i.PaidTotal,
+		&i.TotalHpp,
+		&i.CashReceived,
+		&i.ChangeAmount,
+		&i.CashShiftID,
+		&i.CreatedBy,
+		&i.ApprovedBy,
+		&i.OrderedAt,
+		&i.VoidReason,
+		&i.VoidedBy,
+		&i.VoidedAt,
+	)
+	return i, err
+}
+
 const nextTenantCounter = `-- name: NextTenantCounter :one
 INSERT INTO tenant_counters (tenant_id, counter_key, last_value)
 VALUES ($1, $2, 1)
@@ -842,6 +944,64 @@ func (q *Queries) NextTenantCounter(ctx context.Context, arg NextTenantCounterPa
 	var last_value int64
 	err := row.Scan(&last_value)
 	return last_value, err
+}
+
+const restoreProductBatchRemainingQty = `-- name: RestoreProductBatchRemainingQty :exec
+UPDATE product_batches
+SET remaining_qty = remaining_qty + $3
+WHERE tenant_id = $1 AND id = $2
+`
+
+type RestoreProductBatchRemainingQtyParams struct {
+	TenantID     pgtype.UUID    `json:"tenant_id"`
+	ID           pgtype.UUID    `json:"id"`
+	RemainingQty pgtype.Numeric `json:"remaining_qty"`
+}
+
+func (q *Queries) RestoreProductBatchRemainingQty(ctx context.Context, arg RestoreProductBatchRemainingQtyParams) error {
+	_, err := q.db.Exec(ctx, restoreProductBatchRemainingQty, arg.TenantID, arg.ID, arg.RemainingQty)
+	return err
+}
+
+const sumOrderCashPaymentsByShift = `-- name: SumOrderCashPaymentsByShift :many
+SELECT cash_shift_id, COALESCE(SUM(amount), 0)::bigint AS total
+FROM order_payments
+WHERE tenant_id = $1
+  AND order_id = $2
+  AND payment_method = 'CASH'
+  AND status = 'CONFIRMED'
+  AND cash_shift_id IS NOT NULL
+GROUP BY cash_shift_id
+`
+
+type SumOrderCashPaymentsByShiftParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	OrderID  pgtype.UUID `json:"order_id"`
+}
+
+type SumOrderCashPaymentsByShiftRow struct {
+	CashShiftID pgtype.UUID `json:"cash_shift_id"`
+	Total       int64       `json:"total"`
+}
+
+func (q *Queries) SumOrderCashPaymentsByShift(ctx context.Context, arg SumOrderCashPaymentsByShiftParams) ([]SumOrderCashPaymentsByShiftRow, error) {
+	rows, err := q.db.Query(ctx, sumOrderCashPaymentsByShift, arg.TenantID, arg.OrderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SumOrderCashPaymentsByShiftRow{}
+	for rows.Next() {
+		var i SumOrderCashPaymentsByShiftRow
+		if err := rows.Scan(&i.CashShiftID, &i.Total); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const updateOrderOnConfirm = `-- name: UpdateOrderOnConfirm :one
@@ -895,6 +1055,56 @@ func (q *Queries) UpdateOrderOnConfirm(ctx context.Context, arg UpdateOrderOnCon
 		arg.CustomerID,
 		arg.CustomerName,
 		arg.QueueLabel,
+	)
+	var i Order
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.OrderNumber,
+		&i.IdempotencyKey,
+		&i.CustomerID,
+		&i.CustomerName,
+		&i.QueueLabel,
+		&i.Status,
+		&i.Channel,
+		&i.PaymentMethod,
+		&i.GrandTotal,
+		&i.PaidTotal,
+		&i.TotalHpp,
+		&i.CashReceived,
+		&i.ChangeAmount,
+		&i.CashShiftID,
+		&i.CreatedBy,
+		&i.ApprovedBy,
+		&i.OrderedAt,
+		&i.VoidReason,
+		&i.VoidedBy,
+		&i.VoidedAt,
+	)
+	return i, err
+}
+
+const updateOrderPaymentProgress = `-- name: UpdateOrderPaymentProgress :one
+UPDATE orders
+SET paid_total = $3,
+    status = $4
+WHERE id = $1 AND tenant_id = $2
+RETURNING id, tenant_id, order_number, idempotency_key, customer_id, customer_name, queue_label, status, channel, payment_method, grand_total, paid_total, total_hpp, cash_received, change_amount, cash_shift_id, created_by, approved_by, ordered_at, void_reason, voided_by, voided_at
+`
+
+type UpdateOrderPaymentProgressParams struct {
+	ID        pgtype.UUID `json:"id"`
+	TenantID  pgtype.UUID `json:"tenant_id"`
+	PaidTotal int64       `json:"paid_total"`
+	Status    string      `json:"status"`
+}
+
+func (q *Queries) UpdateOrderPaymentProgress(ctx context.Context, arg UpdateOrderPaymentProgressParams) (Order, error) {
+	row := q.db.QueryRow(ctx, updateOrderPaymentProgress,
+		arg.ID,
+		arg.TenantID,
+		arg.PaidTotal,
+		arg.Status,
 	)
 	var i Order
 	err := row.Scan(

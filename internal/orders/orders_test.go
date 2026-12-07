@@ -390,3 +390,102 @@ func TestOrderTenantIsolationAndStaffNoHpp(t *testing.T) {
 		t.Fatalf("expected ErrOrderNotFound across tenants on ApproveOrder, got %v", err)
 	}
 }
+
+func TestInstallmentsAndVoidOrder(t *testing.T) {
+	env := openOrderTestEnv(t)
+	ctx := context.Background()
+	owner, staff := setupTenantAndStaff(t, env, "voidinst")
+
+	// Seed product with 10 base stock across 2 FEFO batches (4 + 6), price 5.000
+	prod := seedFEFOProduct(t, env, owner.Principal, "Gula Pasir", 5000, 4, 6)
+
+	// 1. Create UNPAID order for 6 pcs = 30.000, DP 10.000 CASH (consumes 4 from B-EARLY + 2 from B-LATE)
+	created, err := env.ordSvc.CreateOrder(ctx, staff.Principal, "idem-voidinst-1", orders.CreateOrderInput{
+		PayMethod: "UNPAID",
+		DPAmount:  10000,
+		DPMethod:  "CASH",
+		Items: []orders.CreateOrderItemInput{
+			{ProductID: prod.ID, Unit: "pcs", Qty: 6},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateOrder UNPAID: %v", err)
+	}
+	ordID, _ := db.ParseUUID(created.Order.(orders.OrderPublicView).ID)
+
+	// Overpayment (> remaining 20.000) rejected
+	if _, err := env.ordSvc.AddInstallment(ctx, staff.Principal, ordID, orders.AddInstallmentInput{
+		Amount:        25000,
+		PaymentMethod: "CASH",
+	}); !errors.Is(err, orders.ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput on overpay, got %v", err)
+	}
+
+	// Partial installment 10.000 stays UNPAID
+	part, err := env.ordSvc.AddInstallment(ctx, staff.Principal, ordID, orders.AddInstallmentInput{
+		Amount:        10000,
+		PaymentMethod: "QRIS",
+	})
+	if err != nil {
+		t.Fatalf("AddInstallment partial: %v", err)
+	}
+	pv := part.(orders.OrderPublicView)
+	if pv.Status != "UNPAID" || pv.PaidTotal != 20000 {
+		t.Fatalf("expected UNPAID paid=20000, got status=%s paid=%d", pv.Status, pv.PaidTotal)
+	}
+
+	// Final installment 10.000 transitions to PAID
+	full, err := env.ordSvc.AddInstallment(ctx, staff.Principal, ordID, orders.AddInstallmentInput{
+		Amount:        10000,
+		PaymentMethod: "CASH",
+	})
+	if err != nil {
+		t.Fatalf("AddInstallment full: %v", err)
+	}
+	fv := full.(orders.OrderPublicView)
+	if fv.Status != "PAID" || fv.PaidTotal != 30000 {
+		t.Fatalf("expected PAID paid=30000, got status=%s paid=%d", fv.Status, fv.PaidTotal)
+	}
+
+	// Verify stock before void is 4
+	prodsBefore, _, err := env.catSvc.ListProducts(ctx, owner.Principal.TenantID, "OWNER")
+	if err != nil {
+		t.Fatalf("ListProducts before void: %v", err)
+	}
+	pBefore := prodsBefore[0].(catalog.ProductOwnerView)
+	if pBefore.Stock != 4 {
+		t.Fatalf("expected stock=4 before void, got %.2f", pBefore.Stock)
+	}
+
+	// STAFF cannot VoidOrder
+	if _, err := env.ordSvc.VoidOrder(ctx, staff.Principal, ordID, "Kasir salah input"); !errors.Is(err, orders.ErrForbidden) {
+		t.Fatalf("expected ErrForbidden for STAFF void, got %v", err)
+	}
+
+	// OWNER VoidOrder succeeds and restores stock + batches back to 10 (4 + 6)
+	voided, err := env.ordSvc.VoidOrder(ctx, owner.Principal, ordID, "Salah input qty pelanggan")
+	if err != nil {
+		t.Fatalf("VoidOrder OWNER: %v", err)
+	}
+	vv := voided.(orders.OrderOwnerView)
+	if vv.Status != "VOIDED" || vv.VoidReason != "Salah input qty pelanggan" {
+		t.Fatalf("unexpected voided order: %+v", vv)
+	}
+
+	prodsAfter, _, err := env.catSvc.ListProducts(ctx, owner.Principal.TenantID, "OWNER")
+	if err != nil {
+		t.Fatalf("ListProducts after void: %v", err)
+	}
+	pAfter := prodsAfter[0].(catalog.ProductOwnerView)
+	if pAfter.Stock != 10 {
+		t.Fatalf("expected restored stock=10 after void, got %.2f", pAfter.Stock)
+	}
+	if len(pAfter.Batches) != 2 || pAfter.Batches[0].RemainingQty != 4 || pAfter.Batches[1].RemainingQty != 6 {
+		t.Fatalf("expected restored batch qtys 4 & 6, got %+v", pAfter.Batches)
+	}
+
+	// Double-void rejected
+	if _, err := env.ordSvc.VoidOrder(ctx, owner.Principal, ordID, "Void kedua"); !errors.Is(err, orders.ErrInvalidOrderState) {
+		t.Fatalf("expected ErrInvalidOrderState on double void, got %v", err)
+	}
+}
