@@ -156,7 +156,7 @@ func TestHealthzAndEmbeddedUI(t *testing.T) {
 	// Embedded prototype UI
 	recUI := httptest.NewRecorder()
 	router.ServeHTTP(recUI, httptest.NewRequest(http.MethodGet, "/prototype.html", nil))
-	if recUI.Code != http.StatusOK || !strings.Contains(recUI.Body.String(), "Serambi POS") {
+	if recUI.Code != http.StatusOK || !strings.Contains(recUI.Body.String(), "Toko Oren Berkah") {
 		t.Fatalf("expected embedded prototype.html 200 OK, got %d", recUI.Code)
 	}
 
