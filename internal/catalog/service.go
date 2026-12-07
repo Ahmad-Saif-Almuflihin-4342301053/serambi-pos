@@ -1,0 +1,903 @@
+package catalog
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/db"
+	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/db/sqlc"
+	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/storage"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+var (
+	ErrProductNotFound = errors.New("barang tidak ditemukan")
+	ErrBatchNotFound   = errors.New("batch tidak ditemukan")
+	ErrDuplicateSKU    = errors.New("SKU atau barcode sudah digunakan")
+)
+
+// UnitPayload matches the frontend product unit JSON structure.
+type UnitPayload struct {
+	Unit            string   `json:"unit"`
+	Conversion      float64  `json:"conversion"`
+	Barcode         *string  `json:"barcode"`
+	RetailPrice     int64    `json:"retail_price"`
+	WholesaleMinQty *float64 `json:"wholesale_min_qty"`
+	WholesalePrice  *int64   `json:"wholesale_price"`
+}
+
+// BatchInput is used when creating/editing product batches.
+type BatchInput struct {
+	Code         string  `json:"code"`
+	ExpiryDate   string  `json:"expiry_date"`
+	RemainingQty float64 `json:"remaining_qty"`
+	UnitCost     float64 `json:"unit_cost"`
+	SellPrice    *int64  `json:"sell_price,omitempty"`
+	Notes        string  `json:"notes"`
+	ReceivedAt   string  `json:"received_at,omitempty"`
+}
+
+// BatchPublicView omits unit_cost for STAFF.
+type BatchPublicView struct {
+	Code         string  `json:"code"`
+	ExpiryDate   string  `json:"expiry_date"`
+	RemainingQty float64 `json:"remaining_qty"`
+	SellPrice    *int64  `json:"sell_price,omitempty"`
+	Notes        string  `json:"notes"`
+	ReceivedAt   string  `json:"received_at"`
+}
+
+// BatchOwnerView includes unit_cost for OWNER/MANAGER.
+type BatchOwnerView struct {
+	BatchPublicView
+	UnitCost float64 `json:"unit_cost"`
+}
+
+// ProductPublicView omits cost_price and batch unit_cost for STAFF.
+type ProductPublicView struct {
+	ID          string            `json:"id"`
+	SKU         string            `json:"sku"`
+	Alias       string            `json:"alias"`
+	Name        string            `json:"name"`
+	Rack        string            `json:"rack"`
+	BaseUnit    string            `json:"base_unit"`
+	Stock       float64           `json:"stock"`
+	MinStock    float64           `json:"min_stock"`
+	TrackExpiry bool              `json:"track_expiry"`
+	PhotoURL    string            `json:"photo_url"`
+	IsActive    bool              `json:"is_active"`
+	Batches     []BatchPublicView `json:"batches"`
+	Units       []UnitPayload     `json:"units"`
+}
+
+// ProductOwnerView includes cost_price and batch unit_cost for OWNER/MANAGER.
+type ProductOwnerView struct {
+	ID          string           `json:"id"`
+	SKU         string           `json:"sku"`
+	Alias       string           `json:"alias"`
+	Name        string           `json:"name"`
+	Rack        string           `json:"rack"`
+	BaseUnit    string           `json:"base_unit"`
+	Stock       float64          `json:"stock"`
+	MinStock    float64          `json:"min_stock"`
+	CostPrice   float64          `json:"cost_price"`
+	TrackExpiry bool             `json:"track_expiry"`
+	PhotoURL    string           `json:"photo_url"`
+	IsActive    bool             `json:"is_active"`
+	Batches     []BatchOwnerView `json:"batches"`
+	Units       []UnitPayload    `json:"units"`
+}
+
+// SaveProductInput covers both CreateProduct and UpdateProduct payloads.
+type SaveProductInput struct {
+	SKU         string        `json:"sku"`
+	Alias       string        `json:"alias"`
+	Name        string        `json:"name"`
+	Rack        string        `json:"rack"`
+	CostPrice   float64       `json:"cost_price"`
+	Stock       float64       `json:"stock"`
+	MinStock    float64       `json:"min_stock"`
+	TrackExpiry bool          `json:"track_expiry"`
+	PhotoURL    string        `json:"photo_url"`
+	IsActive    *bool         `json:"is_active,omitempty"`
+	Units       []UnitPayload `json:"units"`
+	Batches     []BatchInput  `json:"batches"`
+}
+
+// StockInInput handles multi-unit restock conversions.
+type StockInInput struct {
+	UnitName     string  `json:"unit_name"`
+	Qty          float64 `json:"qty"`
+	UnitBuyPrice int64   `json:"unit_buy_price"`
+	SellPrice    int64   `json:"sell_price"`
+	ExpiryDate   string  `json:"expiry_date"`
+	Notes        string  `json:"notes"`
+}
+
+// WriteOffInput handles batch expiry/damage removal or supplier returns.
+type WriteOffInput struct {
+	BatchCode string  `json:"batch_code"`
+	Qty       float64 `json:"qty"`
+	Type      string  `json:"type"` // EXPIRED_DAMAGED | RETURN_SUPPLIER
+	Reason    string  `json:"reason"`
+}
+
+// WriteOffResult summarizes a completed batch write-off.
+type WriteOffResult struct {
+	ProductID   string  `json:"product_id"`
+	BatchCode   string  `json:"batch_code"`
+	Type        string  `json:"type"`
+	Qty         float64 `json:"qty"`
+	LossAmount  int64   `json:"loss_amount"`
+	NewStock    float64 `json:"new_stock"`
+}
+
+// Service manages tenant-scoped products, units, FEFO batches, stock-in, and write-offs.
+type Service struct {
+	pool    *pgxpool.Pool
+	queries *sqlc.Queries
+	store   storage.Store
+}
+
+// NewService constructs a catalog Service.
+func NewService(pool *pgxpool.Pool, store storage.Store) *Service {
+	return &Service{
+		pool:    pool,
+		queries: sqlc.New(pool),
+		store:   store,
+	}
+}
+
+// ListProducts loads tenant products with units and FEFO batches, redacting all HPP fields for STAFF.
+func (s *Service) ListProducts(ctx context.Context, tenantID pgtype.UUID, role string) ([]any, string, error) {
+	prods, err := s.queries.ListProductsByTenant(ctx, tenantID)
+	if err != nil {
+		return nil, "", fmt.Errorf("list products: %w", err)
+	}
+	units, err := s.queries.ListProductUnitsByTenant(ctx, tenantID)
+	if err != nil {
+		return nil, "", fmt.Errorf("list units: %w", err)
+	}
+	batches, err := s.queries.ListProductBatchesByTenant(ctx, tenantID)
+	if err != nil {
+		return nil, "", fmt.Errorf("list batches: %w", err)
+	}
+
+	unitsByProd := make(map[string][]UnitPayload)
+	for _, u := range units {
+		pid := u.ProductID.String()
+		var bar *string
+		if u.Barcode.Valid && u.Barcode.String != "" {
+			v := u.Barcode.String
+			bar = &v
+		}
+		var minQ *float64
+		if u.WholesaleMinQty.Valid {
+			v := db.FloatFromNumeric(u.WholesaleMinQty)
+			minQ = &v
+		}
+		var wsPrice *int64
+		if u.WholesalePrice.Valid {
+			v := u.WholesalePrice.Int64
+			wsPrice = &v
+		}
+		unitsByProd[pid] = append(unitsByProd[pid], UnitPayload{
+			Unit:            u.UnitName,
+			Conversion:      db.FloatFromNumeric(u.ConversionQty),
+			Barcode:         bar,
+			RetailPrice:     u.RetailPrice,
+			WholesaleMinQty: minQ,
+			WholesalePrice:  wsPrice,
+		})
+	}
+
+	batchesByProd := make(map[string][]sqlc.ProductBatch)
+	for _, b := range batches {
+		pid := b.ProductID.String()
+		batchesByProd[pid] = append(batchesByProd[pid], b)
+	}
+
+	isMgmt := strings.EqualFold(role, "OWNER") || strings.EqualFold(role, "MANAGER")
+	out := make([]any, 0, len(prods))
+
+	for _, p := range prods {
+		pid := p.ID.String()
+		uList := unitsByProd[pid]
+		if uList == nil {
+			uList = []UnitPayload{}
+		}
+
+		rawBatches := batchesByProd[pid]
+		sort.SliceStable(rawBatches, func(i, j int) bool {
+			di := rawBatches[i].ExpiryDate
+			dj := rawBatches[j].ExpiryDate
+			if di.Valid != dj.Valid {
+				return di.Valid
+			}
+			if di.Valid && !di.Time.Equal(dj.Time) {
+				return di.Time.Before(dj.Time)
+			}
+			return rawBatches[i].ReceivedAt.Time.Before(rawBatches[j].ReceivedAt.Time)
+		})
+
+		photoURL := p.PhotoKey
+		if s.store != nil && p.PhotoKey != "" {
+			photoURL = s.store.PublicURL(p.PhotoKey)
+		}
+
+		if isMgmt {
+			ownerBatches := make([]BatchOwnerView, 0, len(rawBatches))
+			for _, b := range rawBatches {
+				ownerBatches = append(ownerBatches, BatchOwnerView{
+					BatchPublicView: toPublicBatch(b),
+					UnitCost:        db.FloatFromNumeric(b.UnitCost),
+				})
+			}
+			out = append(out, ProductOwnerView{
+				ID:          pid,
+				SKU:         p.Sku,
+				Alias:       p.Alias,
+				Name:        p.Name,
+				Rack:        p.RackLocation,
+				BaseUnit:    p.BaseUnit,
+				Stock:       db.FloatFromNumeric(p.CurrentStock),
+				MinStock:    db.FloatFromNumeric(p.MinStock),
+				CostPrice:   db.FloatFromNumeric(p.CostPrice),
+				TrackExpiry: p.TrackExpiry,
+				PhotoURL:    photoURL,
+				IsActive:    p.IsActive,
+				Batches:     ownerBatches,
+				Units:       uList,
+			})
+		} else {
+			pubBatches := make([]BatchPublicView, 0, len(rawBatches))
+			for _, b := range rawBatches {
+				pubBatches = append(pubBatches, toPublicBatch(b))
+			}
+			out = append(out, ProductPublicView{
+				ID:          pid,
+				SKU:         p.Sku,
+				Alias:       p.Alias,
+				Name:        p.Name,
+				Rack:        p.RackLocation,
+				BaseUnit:    p.BaseUnit,
+				Stock:       db.FloatFromNumeric(p.CurrentStock),
+				MinStock:    db.FloatFromNumeric(p.MinStock),
+				TrackExpiry: p.TrackExpiry,
+				PhotoURL:    photoURL,
+				IsActive:    p.IsActive,
+				Batches:     pubBatches,
+				Units:       uList,
+			})
+		}
+	}
+
+	rawJSON, _ := json.Marshal(out)
+	sum := sha256.Sum256(rawJSON)
+	etag := `"` + hex.EncodeToString(sum[:12]) + `"`
+	return out, etag, nil
+}
+
+// CreateProduct inserts a new product, its multi-units, and optional expiry batches atomically.
+func (s *Service) CreateProduct(ctx context.Context, tenantID, actorID pgtype.UUID, in SaveProductInput) (ProductOwnerView, error) {
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		return ProductOwnerView{}, errors.New("nama barang wajib diisi")
+	}
+	baseUnit, cleanUnits, err := validateUnits(in.Units)
+	if err != nil {
+		return ProductOwnerView{}, err
+	}
+
+	stock := math.Max(0, roundQty3(in.Stock))
+	if in.TrackExpiry && len(in.Batches) > 0 {
+		stock = 0
+		for _, b := range in.Batches {
+			stock += math.Max(0, roundQty3(b.RemainingQty))
+		}
+		stock = roundQty3(stock)
+	}
+
+	sku := strings.ToUpper(strings.TrimSpace(in.SKU))
+	if sku == "" {
+		sku = generateSKU(name)
+	}
+	rack := strings.ToUpper(strings.TrimSpace(in.Rack))
+	if rack == "" {
+		rack = "RAK A1"
+	}
+	isActive := true
+	if in.IsActive != nil {
+		isActive = *in.IsActive
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return ProductOwnerView{}, fmt.Errorf("begin create product: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	q := s.queries.WithTx(tx)
+
+	prod, err := q.CreateProduct(ctx, sqlc.CreateProductParams{
+		TenantID:     tenantID,
+		Sku:          sku,
+		Alias:        strings.TrimSpace(in.Alias),
+		Name:         name,
+		RackLocation: rack,
+		BaseUnit:     baseUnit,
+		CostPrice:    db.NumericFromFloat(in.CostPrice, 4),
+		CurrentStock: db.NumericFromFloat(stock, 3),
+		MinStock:     db.NumericFromFloat(math.Max(0, roundQty3(in.MinStock)), 3),
+		TrackExpiry:  in.TrackExpiry,
+		PhotoKey:     strings.TrimSpace(in.PhotoURL),
+		IsActive:     isActive,
+	})
+	if err != nil {
+		if isUniqueErr(err) {
+			return ProductOwnerView{}, ErrDuplicateSKU
+		}
+		return ProductOwnerView{}, fmt.Errorf("create product: %w", err)
+	}
+
+	if err := syncUnits(ctx, q, tenantID, prod.ID, cleanUnits); err != nil {
+		if isUniqueErr(err) {
+			return ProductOwnerView{}, ErrDuplicateSKU
+		}
+		return ProductOwnerView{}, err
+	}
+
+	if len(in.Batches) > 0 {
+		if err := replaceBatches(ctx, q, tenantID, prod.ID, in.CostPrice, in.Batches); err != nil {
+			return ProductOwnerView{}, err
+		}
+	}
+
+	if stock > 0 {
+		_, _ = q.InsertStockMovement(ctx, sqlc.InsertStockMovementParams{
+			TenantID:     tenantID,
+			ProductID:    prod.ID,
+			MovementType: "STOCK_IN",
+			QtyDelta:     db.NumericFromFloat(stock, 3),
+			UnitCost:     db.NumericFromFloat(in.CostPrice, 4),
+			Reason:       "Stok awal barang baru",
+			CreatedBy:    actorID,
+		})
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return ProductOwnerView{}, fmt.Errorf("commit create product: %w", err)
+	}
+	return s.findOwnerProduct(ctx, tenantID, prod.ID)
+}
+
+// UpdateProduct updates product metadata, units (preserving unit IDs for FK integrity), and batches.
+func (s *Service) UpdateProduct(ctx context.Context, tenantID, productID pgtype.UUID, in SaveProductInput) (ProductOwnerView, error) {
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		return ProductOwnerView{}, errors.New("nama barang wajib diisi")
+	}
+	baseUnit, cleanUnits, err := validateUnits(in.Units)
+	if err != nil {
+		return ProductOwnerView{}, err
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return ProductOwnerView{}, fmt.Errorf("begin update product: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	q := s.queries.WithTx(tx)
+
+	existing, err := q.LockProductByID(ctx, sqlc.LockProductByIDParams{
+		ID:       productID,
+		TenantID: tenantID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ProductOwnerView{}, ErrProductNotFound
+		}
+		return ProductOwnerView{}, fmt.Errorf("lock product: %w", err)
+	}
+
+	stock := db.FloatFromNumeric(existing.CurrentStock)
+	if in.TrackExpiry || len(in.Batches) > 0 {
+		stock = 0
+		for _, b := range in.Batches {
+			stock += math.Max(0, roundQty3(b.RemainingQty))
+		}
+		stock = roundQty3(stock)
+	}
+
+	rack := strings.ToUpper(strings.TrimSpace(in.Rack))
+	if rack == "" {
+		rack = existing.RackLocation
+	}
+	isActive := existing.IsActive
+	if in.IsActive != nil {
+		isActive = *in.IsActive
+	}
+
+	if _, err := q.UpdateProduct(ctx, sqlc.UpdateProductParams{
+		ID:           productID,
+		TenantID:     tenantID,
+		Alias:        strings.TrimSpace(in.Alias),
+		Name:         name,
+		RackLocation: rack,
+		BaseUnit:     baseUnit,
+		CostPrice:    db.NumericFromFloat(in.CostPrice, 4),
+		CurrentStock: db.NumericFromFloat(stock, 3),
+		MinStock:     db.NumericFromFloat(math.Max(0, roundQty3(in.MinStock)), 3),
+		TrackExpiry:  in.TrackExpiry,
+		PhotoKey:     strings.TrimSpace(in.PhotoURL),
+		IsActive:     isActive,
+	}); err != nil {
+		return ProductOwnerView{}, fmt.Errorf("update product: %w", err)
+	}
+
+	if err := syncUnits(ctx, q, tenantID, productID, cleanUnits); err != nil {
+		if isUniqueErr(err) {
+			return ProductOwnerView{}, ErrDuplicateSKU
+		}
+		return ProductOwnerView{}, err
+	}
+
+	if in.TrackExpiry || len(in.Batches) > 0 {
+		if err := q.DeleteProductBatchesByProduct(ctx, sqlc.DeleteProductBatchesByProductParams{
+			TenantID:  tenantID,
+			ProductID: productID,
+		}); err != nil {
+			return ProductOwnerView{}, fmt.Errorf("clear batches: %w", err)
+		}
+		if err := replaceBatches(ctx, q, tenantID, productID, in.CostPrice, in.Batches); err != nil {
+			return ProductOwnerView{}, err
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return ProductOwnerView{}, fmt.Errorf("commit update product: %w", err)
+	}
+	return s.findOwnerProduct(ctx, tenantID, productID)
+}
+
+// StockIn adds converted base-unit stock, creates/updates FEFO batch, updates cost, and emits price alerts if cost increased.
+func (s *Service) StockIn(ctx context.Context, tenantID, actorID, productID pgtype.UUID, in StockInInput) (ProductOwnerView, error) {
+	if in.Qty <= 0 {
+		return ProductOwnerView{}, errors.New("jumlah stok masuk harus > 0")
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return ProductOwnerView{}, fmt.Errorf("begin stock in: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	q := s.queries.WithTx(tx)
+
+	prod, err := q.LockProductByID(ctx, sqlc.LockProductByIDParams{
+		ID:       productID,
+		TenantID: tenantID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ProductOwnerView{}, ErrProductNotFound
+		}
+		return ProductOwnerView{}, fmt.Errorf("lock product: %w", err)
+	}
+
+	units, err := q.ListProductUnitsByProduct(ctx, sqlc.ListProductUnitsByProductParams{
+		TenantID:  tenantID,
+		ProductID: productID,
+	})
+	if err != nil {
+		return ProductOwnerView{}, fmt.Errorf("list product units: %w", err)
+	}
+
+	conv := 1.0
+	for _, u := range units {
+		if strings.EqualFold(u.UnitName, strings.TrimSpace(in.UnitName)) {
+			conv = db.FloatFromNumeric(u.ConversionQty)
+			break
+		}
+	}
+	if conv <= 0 {
+		conv = 1
+	}
+
+	addedBaseQty := roundQty3(in.Qty * conv)
+	oldCost := db.FloatFromNumeric(prod.CostPrice)
+	newUnitCost := oldCost
+	if in.UnitBuyPrice > 0 {
+		newUnitCost = math.Round(float64(in.UnitBuyPrice) / conv)
+	}
+
+	var batchID pgtype.UUID
+	if prod.TrackExpiry || strings.TrimSpace(in.ExpiryDate) != "" {
+		expDate, err := parseNullableDate(in.ExpiryDate)
+		if err != nil {
+			return ProductOwnerView{}, err
+		}
+		if prod.TrackExpiry && !expDate.Valid {
+			return ProductOwnerView{}, errors.New("barang berkadaluarsa wajib diisi tanggal EXP (YYYY-MM-DD)")
+		}
+		var customSell pgtype.Int8
+		if in.SellPrice > 0 {
+			customSell = pgtype.Int8{Int64: in.SellPrice, Valid: true}
+		}
+		code := fmt.Sprintf("IN-%04d", time.Now().UnixMilli()%10000)
+		b, err := q.UpsertProductBatch(ctx, sqlc.UpsertProductBatchParams{
+			TenantID:        tenantID,
+			ProductID:       productID,
+			BatchCode:       code,
+			ExpiryDate:      expDate,
+			InitialQty:      db.NumericFromFloat(addedBaseQty, 3),
+			RemainingQty:    db.NumericFromFloat(addedBaseQty, 3),
+			UnitCost:        db.NumericFromFloat(newUnitCost, 4),
+			CustomSellPrice: customSell,
+			Notes:           strings.TrimSpace(in.Notes),
+			ReceivedAt:      pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
+		})
+		if err != nil {
+			return ProductOwnerView{}, fmt.Errorf("create stock batch: %w", err)
+		}
+		batchID = b.ID
+	}
+
+	newStock := roundQty3(db.FloatFromNumeric(prod.CurrentStock) + addedBaseQty)
+	if _, err := q.UpdateProductStockAndCost(ctx, sqlc.UpdateProductStockAndCostParams{
+		ID:           productID,
+		TenantID:     tenantID,
+		CurrentStock: db.NumericFromFloat(newStock, 3),
+		CostPrice:    db.NumericFromFloat(newUnitCost, 4),
+	}); err != nil {
+		return ProductOwnerView{}, fmt.Errorf("update stock & cost: %w", err)
+	}
+
+	if in.SellPrice > 0 {
+		for _, u := range units {
+			uConv := db.FloatFromNumeric(u.ConversionQty)
+			nextRetail := int64(math.Round(float64(in.SellPrice) * uConv))
+			if err := q.UpdateProductUnitRetailPrice(ctx, sqlc.UpdateProductUnitRetailPriceParams{
+				ID:          u.ID,
+				TenantID:    tenantID,
+				ProductID:   productID,
+				RetailPrice: nextRetail,
+			}); err != nil {
+				return ProductOwnerView{}, fmt.Errorf("update unit retail price: %w", err)
+			}
+		}
+	}
+
+	if _, err := q.InsertStockMovement(ctx, sqlc.InsertStockMovementParams{
+		TenantID:     tenantID,
+		ProductID:    productID,
+		BatchID:      batchID,
+		MovementType: "STOCK_IN",
+		QtyDelta:     db.NumericFromFloat(addedBaseQty, 3),
+		UnitCost:     db.NumericFromFloat(newUnitCost, 4),
+		Reason:       strings.TrimSpace(in.Notes),
+		CreatedBy:    actorID,
+	}); err != nil {
+		return ProductOwnerView{}, fmt.Errorf("insert stock movement: %w", err)
+	}
+
+	if newUnitCost > oldCost && oldCost > 0 {
+		_, _ = q.InsertPriceAlert(ctx, sqlc.InsertPriceAlertParams{
+			TenantID:  tenantID,
+			ProductID: productID,
+			Message:   fmt.Sprintf("HPP %s naik dari Rp %.0f menjadi Rp %.0f/%s", prod.Name, oldCost, newUnitCost, prod.BaseUnit),
+			OldCost:   db.NumericFromFloat(oldCost, 4),
+			NewCost:   db.NumericFromFloat(newUnitCost, 4),
+		})
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return ProductOwnerView{}, fmt.Errorf("commit stock in: %w", err)
+	}
+	return s.findOwnerProduct(ctx, tenantID, productID)
+}
+
+// WriteOff atomically deducts a specific batch and logs EXPIRED_DAMAGED loss or RETURN_SUPPLIER (0 loss).
+func (s *Service) WriteOff(ctx context.Context, tenantID, actorID, productID pgtype.UUID, in WriteOffInput) (WriteOffResult, error) {
+	if in.Qty <= 0 {
+		return WriteOffResult{}, errors.New("jumlah penarikan harus > 0")
+	}
+	wType := strings.ToUpper(strings.TrimSpace(in.Type))
+	if wType != "EXPIRED_DAMAGED" && wType != "RETURN_SUPPLIER" {
+		return WriteOffResult{}, errors.New("tipe penarikan harus EXPIRED_DAMAGED atau RETURN_SUPPLIER")
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return WriteOffResult{}, fmt.Errorf("begin write-off: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	q := s.queries.WithTx(tx)
+
+	prod, err := q.LockProductByID(ctx, sqlc.LockProductByIDParams{
+		ID:       productID,
+		TenantID: tenantID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return WriteOffResult{}, ErrProductNotFound
+		}
+		return WriteOffResult{}, fmt.Errorf("lock product: %w", err)
+	}
+
+	batch, err := q.LockProductBatchByCode(ctx, sqlc.LockProductBatchByCodeParams{
+		TenantID:  tenantID,
+		ProductID: productID,
+		BatchCode: strings.TrimSpace(in.BatchCode),
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return WriteOffResult{}, ErrBatchNotFound
+		}
+		return WriteOffResult{}, fmt.Errorf("lock batch: %w", err)
+	}
+
+	qty := roundQty3(in.Qty)
+	rem := db.FloatFromNumeric(batch.RemainingQty)
+	if qty > rem {
+		return WriteOffResult{}, fmt.Errorf("stok batch tersisa %.3f, tidak cukup untuk ditarik %.3f", rem, qty)
+	}
+
+	nextRem := roundQty3(rem - qty)
+	if _, err := q.UpdateProductBatchRemaining(ctx, sqlc.UpdateProductBatchRemainingParams{
+		ID:           batch.ID,
+		TenantID:     tenantID,
+		ProductID:    productID,
+		RemainingQty: db.NumericFromFloat(nextRem, 3),
+	}); err != nil {
+		return WriteOffResult{}, fmt.Errorf("update batch remaining: %w", err)
+	}
+
+	newStock := math.Max(0, roundQty3(db.FloatFromNumeric(prod.CurrentStock)-qty))
+	if _, err := q.UpdateProductStockAndCost(ctx, sqlc.UpdateProductStockAndCostParams{
+		ID:           productID,
+		TenantID:     tenantID,
+		CurrentStock: db.NumericFromFloat(newStock, 3),
+		CostPrice:    prod.CostPrice,
+	}); err != nil {
+		return WriteOffResult{}, fmt.Errorf("update product stock: %w", err)
+	}
+
+	unitCost := db.FloatFromNumeric(batch.UnitCost)
+	if unitCost <= 0 {
+		unitCost = db.FloatFromNumeric(prod.CostPrice)
+	}
+	var lossAmount int64
+	movType := "WRITE_OFF_RETURN"
+	if wType == "EXPIRED_DAMAGED" {
+		movType = "WRITE_OFF_DAMAGED"
+		lossAmount = int64(math.Round(qty * unitCost))
+	}
+
+	if _, err := q.InsertStockMovement(ctx, sqlc.InsertStockMovementParams{
+		TenantID:     tenantID,
+		ProductID:    productID,
+		BatchID:      batch.ID,
+		MovementType: movType,
+		QtyDelta:     db.NumericFromFloat(-qty, 3),
+		UnitCost:     db.NumericFromFloat(unitCost, 4),
+		LossAmount:   lossAmount,
+		Reason:       strings.TrimSpace(in.Reason),
+		CreatedBy:    actorID,
+	}); err != nil {
+		return WriteOffResult{}, fmt.Errorf("insert write-off movement: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return WriteOffResult{}, fmt.Errorf("commit write-off: %w", err)
+	}
+
+	return WriteOffResult{
+		ProductID:  productID.String(),
+		BatchCode:  batch.BatchCode,
+		Type:       wType,
+		Qty:        qty,
+		LossAmount: lossAmount,
+		NewStock:   newStock,
+	}, nil
+}
+
+func (s *Service) findOwnerProduct(ctx context.Context, tenantID, productID pgtype.UUID) (ProductOwnerView, error) {
+	items, _, err := s.ListProducts(ctx, tenantID, "OWNER")
+	if err != nil {
+		return ProductOwnerView{}, err
+	}
+	target := productID.String()
+	for _, it := range items {
+		if view, ok := it.(ProductOwnerView); ok && view.ID == target {
+			return view, nil
+		}
+	}
+	return ProductOwnerView{}, ErrProductNotFound
+}
+
+func toPublicBatch(b sqlc.ProductBatch) BatchPublicView {
+	exp := ""
+	if b.ExpiryDate.Valid {
+		exp = b.ExpiryDate.Time.Format("2006-01-02")
+	}
+	var sell *int64
+	if b.CustomSellPrice.Valid {
+		v := b.CustomSellPrice.Int64
+		sell = &v
+	}
+	return BatchPublicView{
+		Code:         b.BatchCode,
+		ExpiryDate:   exp,
+		RemainingQty: db.FloatFromNumeric(b.RemainingQty),
+		SellPrice:    sell,
+		Notes:        b.Notes,
+		ReceivedAt:   b.ReceivedAt.Time.UTC().Format(time.RFC3339),
+	}
+}
+
+func validateUnits(units []UnitPayload) (string, []UnitPayload, error) {
+	if len(units) == 0 {
+		return "", nil, errors.New("minimal harus ada 1 satuan jual")
+	}
+	seen := make(map[string]struct{}, len(units))
+	cleaned := make([]UnitPayload, 0, len(units))
+	baseUnit := ""
+	for _, u := range units {
+		name := strings.ToUpper(strings.TrimSpace(u.Unit))
+		if name == "" || u.Conversion <= 0 || u.RetailPrice < 0 {
+			return "", nil, errors.New("nama satuan, konversi > 0, dan harga jual valid wajib diisi")
+		}
+		if _, dup := seen[name]; dup {
+			return "", nil, fmt.Errorf("satuan %s duplikat", name)
+		}
+		seen[name] = struct{}{}
+		u.Unit = name
+		cleaned = append(cleaned, u)
+		if math.Abs(u.Conversion-1.0) < 0.0001 && baseUnit == "" {
+			baseUnit = name
+		}
+	}
+	if baseUnit == "" {
+		baseUnit = cleaned[0].Unit
+	}
+	return baseUnit, cleaned, nil
+}
+
+func syncUnits(ctx context.Context, q *sqlc.Queries, tenantID, productID pgtype.UUID, units []UnitPayload) error {
+	names := make([]string, 0, len(units))
+	for _, u := range units {
+		names = append(names, u.Unit)
+		var bar pgtype.Text
+		if u.Barcode != nil && strings.TrimSpace(*u.Barcode) != "" {
+			bar = pgtype.Text{String: strings.TrimSpace(*u.Barcode), Valid: true}
+		}
+		var wsMin pgtype.Numeric
+		if u.WholesaleMinQty != nil && *u.WholesaleMinQty > 0 {
+			wsMin = db.NumericFromFloat(*u.WholesaleMinQty, 3)
+		}
+		var wsPrice pgtype.Int8
+		if u.WholesalePrice != nil && *u.WholesalePrice >= 0 {
+			wsPrice = pgtype.Int8{Int64: *u.WholesalePrice, Valid: true}
+		}
+		if _, err := q.UpsertProductUnit(ctx, sqlc.UpsertProductUnitParams{
+			TenantID:        tenantID,
+			ProductID:       productID,
+			UnitName:        u.Unit,
+			ConversionQty:   db.NumericFromFloat(u.Conversion, 3),
+			Barcode:         bar,
+			RetailPrice:     u.RetailPrice,
+			WholesaleMinQty: wsMin,
+			WholesalePrice:  wsPrice,
+		}); err != nil {
+			return fmt.Errorf("upsert unit %s: %w", u.Unit, err)
+		}
+	}
+	if err := q.DeleteRemovedProductUnits(ctx, sqlc.DeleteRemovedProductUnitsParams{
+		TenantID:  tenantID,
+		ProductID: productID,
+		Column3:   names,
+	}); err != nil {
+		return fmt.Errorf("delete removed units: %w", err)
+	}
+	return nil
+}
+
+func replaceBatches(ctx context.Context, q *sqlc.Queries, tenantID, productID pgtype.UUID, defaultCost float64, batches []BatchInput) error {
+	for idx, b := range batches {
+		expDate, err := parseNullableDate(b.ExpiryDate)
+		if err != nil {
+			return err
+		}
+		code := strings.TrimSpace(b.Code)
+		if code == "" {
+			code = fmt.Sprintf("B-%04d-%d", time.Now().UnixMilli()%10000, idx+1)
+		}
+		uCost := b.UnitCost
+		if uCost <= 0 {
+			uCost = defaultCost
+		}
+		var customSell pgtype.Int8
+		if b.SellPrice != nil && *b.SellPrice > 0 {
+			customSell = pgtype.Int8{Int64: *b.SellPrice, Valid: true}
+		}
+		recAt := time.Now().UTC()
+		if b.ReceivedAt != "" {
+			if parsed, err := time.Parse(time.RFC3339, b.ReceivedAt); err == nil {
+				recAt = parsed
+			}
+		}
+		qty := math.Max(0, roundQty3(b.RemainingQty))
+		if _, err := q.UpsertProductBatch(ctx, sqlc.UpsertProductBatchParams{
+			TenantID:        tenantID,
+			ProductID:       productID,
+			BatchCode:       code,
+			ExpiryDate:      expDate,
+			InitialQty:      db.NumericFromFloat(qty, 3),
+			RemainingQty:    db.NumericFromFloat(qty, 3),
+			UnitCost:        db.NumericFromFloat(uCost, 4),
+			CustomSellPrice: customSell,
+			Notes:           strings.TrimSpace(b.Notes),
+			ReceivedAt:      pgtype.Timestamptz{Time: recAt, Valid: true},
+		}); err != nil {
+			return fmt.Errorf("upsert batch %s: %w", code, err)
+		}
+	}
+	return nil
+}
+
+func parseNullableDate(s string) (pgtype.Date, error) {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		return pgtype.Date{Valid: false}, nil
+	}
+	t, err := time.Parse("2006-01-02", trimmed)
+	if err != nil {
+		return pgtype.Date{}, fmt.Errorf("format tanggal EXP harus YYYY-MM-DD (%q)", trimmed)
+	}
+	return pgtype.Date{Time: t, Valid: true}, nil
+}
+
+func generateSKU(name string) string {
+	var b strings.Builder
+	lastDash := false
+	for _, r := range strings.ToUpper(name) {
+		switch {
+		case (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9'):
+			b.WriteRune(r)
+			lastDash = false
+		case !lastDash && b.Len() > 0:
+			b.WriteByte('-')
+			lastDash = true
+		}
+		if b.Len() >= 10 {
+			break
+		}
+	}
+	prefix := strings.Trim(b.String(), "-")
+	if prefix == "" {
+		prefix = "BRG"
+	}
+	suf := make([]byte, 2)
+	_, _ = rand.Read(suf)
+	return prefix + "-" + strings.ToUpper(hex.EncodeToString(suf))
+}
+
+func roundQty3(v float64) float64 {
+	return math.Round(v*1000) / 1000
+}
+
+func isUniqueErr(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+}
