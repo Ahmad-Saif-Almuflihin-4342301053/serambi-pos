@@ -2284,7 +2284,9 @@ export function createPosApp() {
     },
     editingOrderId: null,
     searchQuery: '',
+    txSearchQuery: '',
     stockSearchQuery: '',
+    desktopReportInlineOpen: false,
     searchShake: false,
     isListeningVoice: false,
     voiceTarget: '',
@@ -2596,7 +2598,11 @@ export function createPosApp() {
       this.editingOrderId = null;
       this.txStep = 1;
       this.searchQuery = '';
+      this.txSearchQuery = '';
       this.stockSearchQuery = '';
+      this.desktopReportInlineOpen = false;
+      this.activeOrderDetail = null;
+      this.activeProductDetail = null;
       this.reportSubTab = 'keuangan';
       this.showProfitBreakdown = false;
       this.reportPeriod = '30d';
@@ -2997,8 +3003,23 @@ export function createPosApp() {
     },
 
     get filteredOrders() {
+      const q = String(this.txSearchQuery || '').trim().toLowerCase();
       return this.orders
         .filter((o) => o.status === this.orderFilter)
+        .filter((o) => {
+          if (!q) return true;
+          const hay = [
+            o.order_number,
+            o.customer_name,
+            o.queue_label,
+            o.created_by,
+            ...(o.items || []).map((i) => i.name),
+          ]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase();
+          return hay.includes(q);
+        })
         .sort((a, b) => new Date(b.ordered_at) - new Date(a.ordered_at));
     },
 
@@ -4302,6 +4323,14 @@ export function createPosApp() {
     },
 
     // --- Order Detail Modal & Actions ---
+    selectOrder(order) {
+      if (!order) return;
+      this.activeOrderDetail = order;
+      if (typeof window === 'undefined' || window.innerWidth < 1024) {
+        this.openDialog('orderDetailDialog');
+      }
+    },
+
     openOrderDetail(order) {
       if (!order) return;
       this.activeOrderDetail = order;
@@ -4640,7 +4669,16 @@ export function createPosApp() {
       await this.checkThermalPrinterStatus();
     },
 
-    // --- Product Row Popup & Shared Dynamic Multi-Unit Helpers ---
+    // --- Product Row Popup / Desktop Inline Detail & Shared Dynamic Multi-Unit Helpers ---
+    selectProduct(product) {
+      if (!product) return;
+      if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
+        this.activeProductDetail = this.activeProductDetail?.id === product.id ? null : product;
+        return;
+      }
+      this.openProductPopup(product);
+    },
+
     openProductPopup(product) {
       if (!product) return;
       if (this.role === 'OWNER') {
@@ -5296,6 +5334,10 @@ export function createPosApp() {
       this.activeReportKey = key;
       this.reportSearchQuery = '';
       this.reportVisibleLimit = 20;
+      if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
+        this.desktopReportInlineOpen = true;
+        return;
+      }
       this.openDialog('reportDialog');
     },
 
