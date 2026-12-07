@@ -12,7 +12,8 @@
   --wise-mint-hover: #DFECCF;
 
   --canvas-bg: #FFFFFF;
-  --canvas-desktop: #F6F7F5;
+  --canvas-desktop: #FFFFFF;
+  --canvas-sidebar: #FAFAF9;
   --canvas-surface: #FFFFFF;
   --canvas-subtle: #F2F4F2;
   --border-subtle: #ECEEEB;
@@ -33,6 +34,7 @@
   :root:not(:has(> head > meta[name="color-scheme"][content="light"])) {
     --canvas-bg: #0F172A;
     --canvas-desktop: #0B1220;
+    --canvas-sidebar: #111827;
     --canvas-surface: #1E293B;
     --canvas-subtle: #293548;
     --border-subtle: rgba(255, 255, 255, 0.08);
@@ -55,6 +57,7 @@
   color-scheme: dark;
   --canvas-bg: #0F172A;
   --canvas-desktop: #0B1220;
+  --canvas-sidebar: #111827;
   --canvas-surface: #1E293B;
   --canvas-subtle: #293548;
   --border-subtle: rgba(255, 255, 255, 0.08);
@@ -101,8 +104,10 @@ html, body {
   scrollbar-width: none;
 }
 
-input, textarea, select {
-  font-size: max(1rem, 1em);
+@media (max-width: 1023px) {
+  input, textarea, select {
+    font-size: max(1rem, 1em);
+  }
 }
 
 :where(a:any-link, button, input, select, textarea):focus-visible {
@@ -149,6 +154,17 @@ dialog.wise-modal {
     max-height: 88dvh;
     border: 1px solid var(--border-subtle);
     border-radius: 1.5rem;
+  }
+
+  dialog.wise-modal.wise-modal-wide,
+  dialog.wise-sheet.wise-modal-wide {
+    max-width: 48rem;
+  }
+
+  dialog.wise-modal.wise-modal-pos {
+    max-width: 68rem;
+    height: 88dvh;
+    max-height: 88dvh;
   }
 }
 
