@@ -2421,6 +2421,8 @@ export function createPosApp() {
     reportPeriod: '30d', // 'today' | '7d' | '30d' | 'custom'
     reportStartDate: '',
     reportEndDate: '',
+    apiReportSummary: null,
+    apiSettings: null,
     selectedChartBarIndex: null,
     activeReportKey: 'fast',
     reportSearchQuery: '',
@@ -2738,12 +2740,31 @@ export function createPosApp() {
     async syncApiCatalogAndCustomers() {
       if (this.dataSource !== 'api' || !this.apiAuthenticated) return;
       try {
-        const [prodRes, custRes, ordRes, shiftRes] = await Promise.all([
+        const isMgmt = this.role === 'OWNER' || this.role === 'MANAGER';
+        const [prodRes, custRes, ordRes, shiftRes, settingsRes, reportRes] = await Promise.all([
           apiClient.listProducts(),
           apiClient.listCustomers(),
           apiClient.listOrders(),
           apiClient.listShifts(),
+          apiClient.getSettings().catch(() => null),
+          isMgmt
+            ? apiClient.getReportSummary({
+                period: this.reportPeriod,
+                from: this.reportStartDate,
+                to: this.reportEndDate,
+              }).catch(() => null)
+            : Promise.resolve(null),
         ]);
+        if (settingsRes && typeof settingsRes === 'object') {
+          this.apiSettings = settingsRes;
+          this.customStaticQris = settingsRes.qris_static_payload || '';
+          if (settingsRes.store_name) this.store.name = settingsRes.store_name;
+          if (settingsRes.store_address !== undefined) this.store.address = settingsRes.store_address;
+          if (settingsRes.store_phone !== undefined) this.store.phone = settingsRes.store_phone;
+        }
+        if (reportRes && typeof reportRes === 'object') {
+          this.apiReportSummary = reportRes;
+        }
         if (Array.isArray(prodRes?.products)) {
           this.products = prodRes.products;
         }
@@ -6025,7 +6046,31 @@ export function createPosApp() {
       this.pushToast(toastMsg);
     },
 
+    async downloadApiReportCsv(type, fallbackFilename, successLabel) {
+      const url = apiClient.reportExportUrl(type, {
+        period: this.reportPeriod,
+        from: this.reportStartDate,
+        to: this.reportEndDate,
+      });
+      const res = await fetch(url, { credentials: 'same-origin' });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        throw new Error(data?.message || 'Gagal mengunduh laporan CSV.');
+      }
+      const csvText = await res.text();
+      this.downloadCsvFile(fallbackFilename, csvText, successLabel);
+    },
+
     exportMonthlyCsv() {
+      if (this.dataSource === 'api') {
+        this.closeDialog('exportDialog');
+        this.downloadApiReportCsv(
+          'sales',
+          `serambi-barang-${this.reportPeriod}-${toLocalDateKey(new Date())}.csv`,
+          `CSV Rekap Barang (${this.reportPeriodLabel}) diunduh dari server.`
+        ).catch((err) => this.pushToast(err.message || 'Gagal mengekspor CSV barang.'));
+        return;
+      }
       const sorted = [...this.ownerDashboard.salesMatrix].sort(
         (a, b) => b.revenue - a.revenue || b.qty_sold - a.qty_sold
       );
@@ -6039,6 +6084,15 @@ export function createPosApp() {
     },
 
     exportShiftCsv() {
+      if (this.dataSource === 'api') {
+        this.closeDialog('exportDialog');
+        this.downloadApiReportCsv(
+          'shifts',
+          `serambi-shift-laci-${this.reportPeriod}-${toLocalDateKey(new Date())}.csv`,
+          `CSV Shift & Arus Kas (${this.reportPeriodLabel}) diunduh dari server.`
+        ).catch((err) => this.pushToast(err.message || 'Gagal mengekspor CSV shift.'));
+        return;
+      }
       const { startMs, endMs } = getPeriodBounds(this.reportPeriod, new Date(), this.customReportRange);
       const allShifts = [this.shift, ...(this.shiftHistory || [])].filter((sh) => {
         if (!sh) return false;
@@ -6062,6 +6116,32 @@ export function createPosApp() {
 
     saveCustomStaticQris() {
       const val = this.qrisSettingsInput.trim();
+      if (val) {
+        const check = validateQrisPayload(val);
+        if (!check.valid) {
+          this.qrisSettingsError = check.error;
+          return;
+        }
+      }
+      if (this.dataSource === 'api') {
+        this.withSubmitLock(async () => {
+          try {
+            const updated = await apiClient.updateSettings({ qris_static_payload: val });
+            this.apiSettings = updated;
+            this.customStaticQris = updated?.qris_static_payload || val;
+            this.closeDialog('qrisSettingsDialog');
+            if (!val) {
+              this.pushToast('QRIS toko dikosongkan.');
+            } else {
+              const meta = extractQrisMeta(val);
+              this.pushToast(`QRIS "${meta.merchantName}" disimpan ke server.`);
+            }
+          } catch (err) {
+            this.qrisSettingsError = err.message || 'Gagal menyimpan QRIS ke server.';
+          }
+        });
+        return;
+      }
       if (!val) {
         this.customStaticQris = '';
         this.saveState();
@@ -6069,16 +6149,24 @@ export function createPosApp() {
         this.pushToast('QRIS dikembalikan ke data dummy bawaan.');
         return;
       }
-      const check = validateQrisPayload(val);
-      if (!check.valid) {
-        this.qrisSettingsError = check.error;
-        return;
-      }
       this.customStaticQris = val;
       this.saveState();
       this.closeDialog('qrisSettingsDialog');
       const meta = extractQrisMeta(val);
       this.pushToast(`QRIS "${meta.merchantName}" disimpan lokal di browser ini.`);
+    },
+
+    async saveApiSettings(patch) {
+      if (this.dataSource !== 'api') return null;
+      const updated = await apiClient.updateSettings(patch);
+      this.apiSettings = updated;
+      if (updated?.store_name) this.store.name = updated.store_name;
+      if (updated?.store_address !== undefined) this.store.address = updated.store_address;
+      if (updated?.store_phone !== undefined) this.store.phone = updated.store_phone;
+      if (updated?.qris_static_payload !== undefined) {
+        this.customStaticQris = updated.qris_static_payload || '';
+      }
+      return updated;
     },
   };
 }

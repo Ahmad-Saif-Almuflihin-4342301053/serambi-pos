@@ -650,6 +650,93 @@ func (q *Queries) RevokeSessionByHash(ctx context.Context, tokenHash string) err
 	return err
 }
 
+const updateAppSettings = `-- name: UpdateAppSettings :one
+UPDATE app_settings
+SET store_name = $2,
+    store_address = $3,
+    store_phone = $4,
+    qris_static_payload = $5,
+    staff_payment_mode = $6,
+    staff_cash_approval_limit = $7,
+    cash_drop_limit = $8,
+    staff_access_policy = $9,
+    allowed_wifi_ip = $10,
+    store_lat = $11,
+    store_lng = $12,
+    store_gps_radius_meters = $13,
+    feature_blind_cash_shift = $14,
+    feature_batch_expiry = $15,
+    feature_telegram_alert = $16,
+    feature_allow_negative_stock = $17,
+    updated_at = NOW()
+WHERE tenant_id = $1
+RETURNING tenant_id, store_name, store_address, store_phone, qris_static_payload, staff_payment_mode, staff_cash_approval_limit, cash_drop_limit, staff_access_policy, allowed_wifi_ip, store_lat, store_lng, store_gps_radius_meters, feature_blind_cash_shift, feature_batch_expiry, feature_telegram_alert, feature_allow_negative_stock, updated_at
+`
+
+type UpdateAppSettingsParams struct {
+	TenantID                  pgtype.UUID `json:"tenant_id"`
+	StoreName                 string      `json:"store_name"`
+	StoreAddress              string      `json:"store_address"`
+	StorePhone                string      `json:"store_phone"`
+	QrisStaticPayload         string      `json:"qris_static_payload"`
+	StaffPaymentMode          string      `json:"staff_payment_mode"`
+	StaffCashApprovalLimit    int64       `json:"staff_cash_approval_limit"`
+	CashDropLimit             int64       `json:"cash_drop_limit"`
+	StaffAccessPolicy         string      `json:"staff_access_policy"`
+	AllowedWifiIp             string      `json:"allowed_wifi_ip"`
+	StoreLat                  float64     `json:"store_lat"`
+	StoreLng                  float64     `json:"store_lng"`
+	StoreGpsRadiusMeters      int32       `json:"store_gps_radius_meters"`
+	FeatureBlindCashShift     bool        `json:"feature_blind_cash_shift"`
+	FeatureBatchExpiry        bool        `json:"feature_batch_expiry"`
+	FeatureTelegramAlert      bool        `json:"feature_telegram_alert"`
+	FeatureAllowNegativeStock bool        `json:"feature_allow_negative_stock"`
+}
+
+func (q *Queries) UpdateAppSettings(ctx context.Context, arg UpdateAppSettingsParams) (AppSetting, error) {
+	row := q.db.QueryRow(ctx, updateAppSettings,
+		arg.TenantID,
+		arg.StoreName,
+		arg.StoreAddress,
+		arg.StorePhone,
+		arg.QrisStaticPayload,
+		arg.StaffPaymentMode,
+		arg.StaffCashApprovalLimit,
+		arg.CashDropLimit,
+		arg.StaffAccessPolicy,
+		arg.AllowedWifiIp,
+		arg.StoreLat,
+		arg.StoreLng,
+		arg.StoreGpsRadiusMeters,
+		arg.FeatureBlindCashShift,
+		arg.FeatureBatchExpiry,
+		arg.FeatureTelegramAlert,
+		arg.FeatureAllowNegativeStock,
+	)
+	var i AppSetting
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreName,
+		&i.StoreAddress,
+		&i.StorePhone,
+		&i.QrisStaticPayload,
+		&i.StaffPaymentMode,
+		&i.StaffCashApprovalLimit,
+		&i.CashDropLimit,
+		&i.StaffAccessPolicy,
+		&i.AllowedWifiIp,
+		&i.StoreLat,
+		&i.StoreLng,
+		&i.StoreGpsRadiusMeters,
+		&i.FeatureBlindCashShift,
+		&i.FeatureBatchExpiry,
+		&i.FeatureTelegramAlert,
+		&i.FeatureAllowNegativeStock,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const updateStaffActiveStatus = `-- name: UpdateStaffActiveStatus :one
 UPDATE users
 SET is_active = $3,

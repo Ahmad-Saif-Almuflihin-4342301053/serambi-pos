@@ -128,6 +128,28 @@ SELECT * FROM app_settings
 WHERE tenant_id = $1
 LIMIT 1;
 
+-- name: UpdateAppSettings :one
+UPDATE app_settings
+SET store_name = $2,
+    store_address = $3,
+    store_phone = $4,
+    qris_static_payload = $5,
+    staff_payment_mode = $6,
+    staff_cash_approval_limit = $7,
+    cash_drop_limit = $8,
+    staff_access_policy = $9,
+    allowed_wifi_ip = $10,
+    store_lat = $11,
+    store_lng = $12,
+    store_gps_radius_meters = $13,
+    feature_blind_cash_shift = $14,
+    feature_batch_expiry = $15,
+    feature_telegram_alert = $16,
+    feature_allow_negative_stock = $17,
+    updated_at = NOW()
+WHERE tenant_id = $1
+RETURNING *;
+
 -- name: CreateSession :one
 INSERT INTO sessions (
     tenant_id,
