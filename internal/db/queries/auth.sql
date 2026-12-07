@@ -26,20 +26,92 @@ LIMIT 1;
 INSERT INTO users (
     tenant_id,
     email,
+    google_sub,
+    username,
     full_name,
     password_hash,
+    pin_hash,
     role,
     is_superadmin,
     is_active
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
 )
 RETURNING *;
 
 -- name: GetUserByEmail :one
 SELECT * FROM users
-WHERE lower(email) = lower($1)
+WHERE email IS NOT NULL AND lower(email) = lower($1)
 LIMIT 1;
+
+-- name: GetUserByGoogleSub :one
+SELECT * FROM users
+WHERE google_sub = $1
+LIMIT 1;
+
+-- name: LinkUserGoogleSub :exec
+UPDATE users
+SET google_sub = $2,
+    updated_at = NOW()
+WHERE id = $1
+  AND tenant_id = $3;
+
+-- name: CreateStaffUser :one
+INSERT INTO users (
+    tenant_id,
+    username,
+    full_name,
+    pin_hash,
+    role,
+    is_superadmin,
+    is_active
+) VALUES (
+    $1, $2, $3, $4, $5, FALSE, TRUE
+)
+RETURNING id, tenant_id, username, full_name, role, is_active, created_at, updated_at;
+
+-- name: ListStaffUsersByTenant :many
+SELECT id, tenant_id, username, full_name, role, is_active, created_at, updated_at
+FROM users
+WHERE tenant_id = $1
+  AND role IN ('STAFF', 'MANAGER')
+ORDER BY created_at ASC;
+
+-- name: ListPublicStaffRosterBySlug :many
+SELECT u.username, u.full_name, u.role
+FROM users u
+JOIN tenants t ON t.id = u.tenant_id
+WHERE t.slug = $1
+  AND u.is_active = TRUE
+  AND u.username <> ''
+  AND u.pin_hash <> ''
+ORDER BY u.full_name ASC;
+
+-- name: GetStaffByTenantSlugAndUsername :one
+SELECT u.*
+FROM users u
+JOIN tenants t ON t.id = u.tenant_id
+WHERE t.slug = $1
+  AND lower(u.username) = lower($2)
+LIMIT 1;
+
+-- name: UpdateStaffActiveStatus :one
+UPDATE users
+SET is_active = $3,
+    updated_at = NOW()
+WHERE id = $1
+  AND tenant_id = $2
+  AND role IN ('STAFF', 'MANAGER')
+RETURNING id, tenant_id, username, full_name, role, is_active, created_at, updated_at;
+
+-- name: UpdateStaffPin :one
+UPDATE users
+SET pin_hash = $3,
+    updated_at = NOW()
+WHERE id = $1
+  AND tenant_id = $2
+  AND role IN ('STAFF', 'MANAGER')
+RETURNING id, tenant_id, username, full_name, role, is_active, created_at, updated_at;
 
 -- name: CreateAppSettings :one
 INSERT INTO app_settings (
@@ -76,6 +148,7 @@ SELECT
     s.user_id,
     s.expires_at,
     u.email,
+    u.username,
     u.full_name,
     u.role,
     u.is_superadmin,

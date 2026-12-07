@@ -15,6 +15,7 @@ import {
   extractQrisMeta,
   renderQrToCanvas,
 } from './qrisEmvco.js';
+import { apiClient, LAST_TENANT_SLUG_KEY } from './api.js';
 
 const STORAGE_KEY = 'serambi_proto_state_v6';
 const SCHEME_KEY = 'serambi_color_scheme';
@@ -2434,6 +2435,29 @@ export function createPosApp() {
     desktopExportMenuOpen: false,
     expandedDesktopShiftId: null,
     mobileDrawerOpen: false,
+    dataSource: 'demo',
+    apiAuthReady: true,
+    apiAuthenticated: false,
+    apiUser: null,
+    apiProviders: { saas_mode: true, google_enabled: false },
+    authTab: 'owner',
+    authMode: 'login',
+    authForm: {
+      store_name: '',
+      full_name: '',
+      email: '',
+      phone: '',
+      password: '',
+      tenant_slug: '',
+      username: '',
+      pin: '',
+      error: '',
+      busy: false,
+    },
+    staffRoster: [],
+    staffRosterStore: '',
+    staffAccounts: [],
+    staffForm: { full_name: '', username: '', pin: '', role: 'STAFF', error: '' },
     _tour: null,
     _openDrawerEl: null,
     _closeDrawerEl: null,
@@ -2442,6 +2466,7 @@ export function createPosApp() {
       this.loadState();
       this.loadTourProgress();
       this.syncColorScheme();
+      this.initApiAuth();
       try {
         this.showWelcomePrompt =
           this.tutorialEnabled &&
@@ -2663,6 +2688,166 @@ export function createPosApp() {
     },
 
     // --- Role & Navigation ---
+    async initApiAuth() {
+      const providers = await apiClient.probeProviders();
+      if (!providers) return;
+      this.dataSource = 'api';
+      this.apiProviders = providers;
+      this.apiAuthReady = false;
+      try {
+        const lastSlug = localStorage.getItem(LAST_TENANT_SLUG_KEY) || '';
+        if (lastSlug) this.authForm.tenant_slug = lastSlug;
+      } catch {}
+      try {
+        const me = await apiClient.getMe();
+        if (me?.user) {
+          await this.applyAuthenticatedUser(me.user);
+        }
+      } catch {
+        this.apiAuthenticated = false;
+        this.apiUser = null;
+        if (this.authForm.tenant_slug) {
+          await this.loadStaffRoster();
+        }
+      } finally {
+        this.apiAuthReady = true;
+      }
+    },
+
+    async applyAuthenticatedUser(user) {
+      this.apiAuthenticated = true;
+      this.apiUser = user;
+      this.role = user.role === 'STAFF' ? 'STAFF' : 'OWNER';
+      this.store = { ...this.store, name: user.store_name || this.store.name };
+      this.validateRoleTab();
+      try {
+        if (user.tenant_slug) localStorage.setItem(LAST_TENANT_SLUG_KEY, user.tenant_slug);
+      } catch {}
+      this.authForm.error = '';
+      this.authForm.password = '';
+      this.authForm.pin = '';
+      if (this.role === 'OWNER') {
+        await this.loadStaffAccounts();
+      }
+    },
+
+    async loadStaffRoster() {
+      const slug = String(this.authForm.tenant_slug || '').trim();
+      if (!slug) {
+        this.staffRoster = [];
+        this.staffRosterStore = '';
+        return;
+      }
+      try {
+        const res = await apiClient.getStaffRoster(slug);
+        this.staffRoster = Array.isArray(res?.staff) ? res.staff : [];
+        this.staffRosterStore = res?.store_name || '';
+        this.authForm.error = '';
+      } catch (err) {
+        this.staffRoster = [];
+        this.staffRosterStore = '';
+        this.authForm.error = err.message || 'Kode toko tidak ditemukan.';
+      }
+    },
+
+    async submitAuthOwner() {
+      this.authForm.error = '';
+      this.authForm.busy = true;
+      try {
+        const res =
+          this.authMode === 'register'
+            ? await apiClient.registerOwner({
+                store_name: this.authForm.store_name,
+                full_name: this.authForm.full_name,
+                email: this.authForm.email,
+                phone: this.authForm.phone,
+                password: this.authForm.password,
+              })
+            : await apiClient.loginEmail(this.authForm.email, this.authForm.password);
+        if (res?.user) {
+          await this.applyAuthenticatedUser(res.user);
+          this.pushToast(`Selamat datang, ${res.user.full_name}`);
+        }
+      } catch (err) {
+        this.authForm.error = err.message || 'Gagal autentikasi.';
+      } finally {
+        this.authForm.busy = false;
+      }
+    },
+
+    async submitAuthPin() {
+      this.authForm.error = '';
+      this.authForm.busy = true;
+      try {
+        const res = await apiClient.loginPin(
+          this.authForm.tenant_slug,
+          this.authForm.username,
+          this.authForm.pin
+        );
+        if (res?.user) {
+          await this.applyAuthenticatedUser(res.user);
+          this.pushToast(`Halo ${res.user.full_name}, shift kasir siap.`);
+        }
+      } catch (err) {
+        this.authForm.error = err.message || 'PIN atau username salah.';
+      } finally {
+        this.authForm.busy = false;
+      }
+    },
+
+    async logoutApiSession() {
+      try {
+        await apiClient.logout();
+      } catch {}
+      this.apiAuthenticated = false;
+      this.apiUser = null;
+      this.staffAccounts = [];
+      this.desktopProfileMenuOpen = false;
+      this.closeMobileDrawer(true);
+      if (this.authForm.tenant_slug) {
+        await this.loadStaffRoster();
+      }
+      this.pushToast('Berhasil keluar dari akun.');
+    },
+
+    async loadStaffAccounts() {
+      if (this.dataSource !== 'api' || this.role !== 'OWNER') return;
+      try {
+        const res = await apiClient.listStaff();
+        this.staffAccounts = Array.isArray(res?.staff) ? res.staff : [];
+      } catch {
+        this.staffAccounts = [];
+      }
+    },
+
+    async submitCreateStaff() {
+      this.staffForm.error = '';
+      try {
+        await apiClient.createStaff({
+          full_name: this.staffForm.full_name,
+          username: this.staffForm.username,
+          pin: this.staffForm.pin,
+          role: this.staffForm.role,
+        });
+        this.staffForm = { full_name: '', username: '', pin: '', role: 'STAFF', error: '' };
+        await this.loadStaffAccounts();
+        this.pushToast('Akun kasir berhasil dibuat.');
+      } catch (err) {
+        this.staffForm.error = err.message || 'Gagal membuat akun kasir.';
+      }
+    },
+
+    async toggleStaffActive(staff) {
+      if (!staff) return;
+      try {
+        await apiClient.updateStaff(staff.id, { is_active: !staff.is_active });
+        await this.loadStaffAccounts();
+        this.pushToast(staff.is_active ? `Akses ${staff.full_name} dicabut.` : `${staff.full_name} diaktifkan kembali.`);
+      } catch (err) {
+        this.pushToast(err.message || 'Gagal memperbarui status kasir.');
+      }
+    },
+
     switchRole(nextRole) {
       this.role = nextRole;
       this.validateRoleTab();

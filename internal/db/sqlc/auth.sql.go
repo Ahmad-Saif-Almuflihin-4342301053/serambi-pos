@@ -101,6 +101,62 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (S
 	return i, err
 }
 
+const createStaffUser = `-- name: CreateStaffUser :one
+INSERT INTO users (
+    tenant_id,
+    username,
+    full_name,
+    pin_hash,
+    role,
+    is_superadmin,
+    is_active
+) VALUES (
+    $1, $2, $3, $4, $5, FALSE, TRUE
+)
+RETURNING id, tenant_id, username, full_name, role, is_active, created_at, updated_at
+`
+
+type CreateStaffUserParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	Username string      `json:"username"`
+	FullName string      `json:"full_name"`
+	PinHash  string      `json:"pin_hash"`
+	Role     string      `json:"role"`
+}
+
+type CreateStaffUserRow struct {
+	ID        pgtype.UUID        `json:"id"`
+	TenantID  pgtype.UUID        `json:"tenant_id"`
+	Username  string             `json:"username"`
+	FullName  string             `json:"full_name"`
+	Role      string             `json:"role"`
+	IsActive  bool               `json:"is_active"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) CreateStaffUser(ctx context.Context, arg CreateStaffUserParams) (CreateStaffUserRow, error) {
+	row := q.db.QueryRow(ctx, createStaffUser,
+		arg.TenantID,
+		arg.Username,
+		arg.FullName,
+		arg.PinHash,
+		arg.Role,
+	)
+	var i CreateStaffUserRow
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Username,
+		&i.FullName,
+		&i.Role,
+		&i.IsActive,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const createTenant = `-- name: CreateTenant :one
 INSERT INTO tenants (
     slug,
@@ -158,22 +214,28 @@ const createUser = `-- name: CreateUser :one
 INSERT INTO users (
     tenant_id,
     email,
+    google_sub,
+    username,
     full_name,
     password_hash,
+    pin_hash,
     role,
     is_superadmin,
     is_active
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
 )
-RETURNING id, tenant_id, email, full_name, password_hash, role, is_superadmin, is_active, created_at, updated_at
+RETURNING id, tenant_id, email, full_name, password_hash, role, is_superadmin, is_active, created_at, updated_at, google_sub, username, pin_hash
 `
 
 type CreateUserParams struct {
 	TenantID     pgtype.UUID `json:"tenant_id"`
-	Email        string      `json:"email"`
+	Email        pgtype.Text `json:"email"`
+	GoogleSub    pgtype.Text `json:"google_sub"`
+	Username     string      `json:"username"`
 	FullName     string      `json:"full_name"`
 	PasswordHash string      `json:"password_hash"`
+	PinHash      string      `json:"pin_hash"`
 	Role         string      `json:"role"`
 	IsSuperadmin bool        `json:"is_superadmin"`
 	IsActive     bool        `json:"is_active"`
@@ -183,8 +245,11 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 	row := q.db.QueryRow(ctx, createUser,
 		arg.TenantID,
 		arg.Email,
+		arg.GoogleSub,
+		arg.Username,
 		arg.FullName,
 		arg.PasswordHash,
+		arg.PinHash,
 		arg.Role,
 		arg.IsSuperadmin,
 		arg.IsActive,
@@ -201,6 +266,9 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.IsActive,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.GoogleSub,
+		&i.Username,
+		&i.PinHash,
 	)
 	return i, err
 }
@@ -244,6 +312,7 @@ SELECT
     s.user_id,
     s.expires_at,
     u.email,
+    u.username,
     u.full_name,
     u.role,
     u.is_superadmin,
@@ -268,7 +337,8 @@ type GetSessionPrincipalByHashRow struct {
 	TenantID           pgtype.UUID        `json:"tenant_id"`
 	UserID             pgtype.UUID        `json:"user_id"`
 	ExpiresAt          pgtype.Timestamptz `json:"expires_at"`
-	Email              string             `json:"email"`
+	Email              pgtype.Text        `json:"email"`
+	Username           string             `json:"username"`
 	FullName           string             `json:"full_name"`
 	Role               string             `json:"role"`
 	IsSuperadmin       bool               `json:"is_superadmin"`
@@ -290,6 +360,7 @@ func (q *Queries) GetSessionPrincipalByHash(ctx context.Context, tokenHash strin
 		&i.UserID,
 		&i.ExpiresAt,
 		&i.Email,
+		&i.Username,
 		&i.FullName,
 		&i.Role,
 		&i.IsSuperadmin,
@@ -300,6 +371,41 @@ func (q *Queries) GetSessionPrincipalByHash(ctx context.Context, tokenHash strin
 		&i.SubscriptionStatus,
 		&i.TrialEndsAt,
 		&i.SubscriptionEndsAt,
+	)
+	return i, err
+}
+
+const getStaffByTenantSlugAndUsername = `-- name: GetStaffByTenantSlugAndUsername :one
+SELECT u.id, u.tenant_id, u.email, u.full_name, u.password_hash, u.role, u.is_superadmin, u.is_active, u.created_at, u.updated_at, u.google_sub, u.username, u.pin_hash
+FROM users u
+JOIN tenants t ON t.id = u.tenant_id
+WHERE t.slug = $1
+  AND lower(u.username) = lower($2)
+LIMIT 1
+`
+
+type GetStaffByTenantSlugAndUsernameParams struct {
+	Slug  string `json:"slug"`
+	Lower string `json:"lower"`
+}
+
+func (q *Queries) GetStaffByTenantSlugAndUsername(ctx context.Context, arg GetStaffByTenantSlugAndUsernameParams) (User, error) {
+	row := q.db.QueryRow(ctx, getStaffByTenantSlugAndUsername, arg.Slug, arg.Lower)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Email,
+		&i.FullName,
+		&i.PasswordHash,
+		&i.Role,
+		&i.IsSuperadmin,
+		&i.IsActive,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.GoogleSub,
+		&i.Username,
+		&i.PinHash,
 	)
 	return i, err
 }
@@ -357,8 +463,8 @@ func (q *Queries) GetTenantBySlug(ctx context.Context, slug string) (Tenant, err
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, tenant_id, email, full_name, password_hash, role, is_superadmin, is_active, created_at, updated_at FROM users
-WHERE lower(email) = lower($1)
+SELECT id, tenant_id, email, full_name, password_hash, role, is_superadmin, is_active, created_at, updated_at, google_sub, username, pin_hash FROM users
+WHERE email IS NOT NULL AND lower(email) = lower($1)
 LIMIT 1
 `
 
@@ -376,8 +482,142 @@ func (q *Queries) GetUserByEmail(ctx context.Context, lower string) (User, error
 		&i.IsActive,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.GoogleSub,
+		&i.Username,
+		&i.PinHash,
 	)
 	return i, err
+}
+
+const getUserByGoogleSub = `-- name: GetUserByGoogleSub :one
+SELECT id, tenant_id, email, full_name, password_hash, role, is_superadmin, is_active, created_at, updated_at, google_sub, username, pin_hash FROM users
+WHERE google_sub = $1
+LIMIT 1
+`
+
+func (q *Queries) GetUserByGoogleSub(ctx context.Context, googleSub pgtype.Text) (User, error) {
+	row := q.db.QueryRow(ctx, getUserByGoogleSub, googleSub)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Email,
+		&i.FullName,
+		&i.PasswordHash,
+		&i.Role,
+		&i.IsSuperadmin,
+		&i.IsActive,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.GoogleSub,
+		&i.Username,
+		&i.PinHash,
+	)
+	return i, err
+}
+
+const linkUserGoogleSub = `-- name: LinkUserGoogleSub :exec
+UPDATE users
+SET google_sub = $2,
+    updated_at = NOW()
+WHERE id = $1
+  AND tenant_id = $3
+`
+
+type LinkUserGoogleSubParams struct {
+	ID        pgtype.UUID `json:"id"`
+	GoogleSub pgtype.Text `json:"google_sub"`
+	TenantID  pgtype.UUID `json:"tenant_id"`
+}
+
+func (q *Queries) LinkUserGoogleSub(ctx context.Context, arg LinkUserGoogleSubParams) error {
+	_, err := q.db.Exec(ctx, linkUserGoogleSub, arg.ID, arg.GoogleSub, arg.TenantID)
+	return err
+}
+
+const listPublicStaffRosterBySlug = `-- name: ListPublicStaffRosterBySlug :many
+SELECT u.username, u.full_name, u.role
+FROM users u
+JOIN tenants t ON t.id = u.tenant_id
+WHERE t.slug = $1
+  AND u.is_active = TRUE
+  AND u.username <> ''
+  AND u.pin_hash <> ''
+ORDER BY u.full_name ASC
+`
+
+type ListPublicStaffRosterBySlugRow struct {
+	Username string `json:"username"`
+	FullName string `json:"full_name"`
+	Role     string `json:"role"`
+}
+
+func (q *Queries) ListPublicStaffRosterBySlug(ctx context.Context, slug string) ([]ListPublicStaffRosterBySlugRow, error) {
+	rows, err := q.db.Query(ctx, listPublicStaffRosterBySlug, slug)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPublicStaffRosterBySlugRow{}
+	for rows.Next() {
+		var i ListPublicStaffRosterBySlugRow
+		if err := rows.Scan(&i.Username, &i.FullName, &i.Role); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listStaffUsersByTenant = `-- name: ListStaffUsersByTenant :many
+SELECT id, tenant_id, username, full_name, role, is_active, created_at, updated_at
+FROM users
+WHERE tenant_id = $1
+  AND role IN ('STAFF', 'MANAGER')
+ORDER BY created_at ASC
+`
+
+type ListStaffUsersByTenantRow struct {
+	ID        pgtype.UUID        `json:"id"`
+	TenantID  pgtype.UUID        `json:"tenant_id"`
+	Username  string             `json:"username"`
+	FullName  string             `json:"full_name"`
+	Role      string             `json:"role"`
+	IsActive  bool               `json:"is_active"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) ListStaffUsersByTenant(ctx context.Context, tenantID pgtype.UUID) ([]ListStaffUsersByTenantRow, error) {
+	rows, err := q.db.Query(ctx, listStaffUsersByTenant, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListStaffUsersByTenantRow{}
+	for rows.Next() {
+		var i ListStaffUsersByTenantRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Username,
+			&i.FullName,
+			&i.Role,
+			&i.IsActive,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const revokeAllUserSessions = `-- name: RevokeAllUserSessions :exec
@@ -408,4 +648,90 @@ WHERE token_hash = $1
 func (q *Queries) RevokeSessionByHash(ctx context.Context, tokenHash string) error {
 	_, err := q.db.Exec(ctx, revokeSessionByHash, tokenHash)
 	return err
+}
+
+const updateStaffActiveStatus = `-- name: UpdateStaffActiveStatus :one
+UPDATE users
+SET is_active = $3,
+    updated_at = NOW()
+WHERE id = $1
+  AND tenant_id = $2
+  AND role IN ('STAFF', 'MANAGER')
+RETURNING id, tenant_id, username, full_name, role, is_active, created_at, updated_at
+`
+
+type UpdateStaffActiveStatusParams struct {
+	ID       pgtype.UUID `json:"id"`
+	TenantID pgtype.UUID `json:"tenant_id"`
+	IsActive bool        `json:"is_active"`
+}
+
+type UpdateStaffActiveStatusRow struct {
+	ID        pgtype.UUID        `json:"id"`
+	TenantID  pgtype.UUID        `json:"tenant_id"`
+	Username  string             `json:"username"`
+	FullName  string             `json:"full_name"`
+	Role      string             `json:"role"`
+	IsActive  bool               `json:"is_active"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) UpdateStaffActiveStatus(ctx context.Context, arg UpdateStaffActiveStatusParams) (UpdateStaffActiveStatusRow, error) {
+	row := q.db.QueryRow(ctx, updateStaffActiveStatus, arg.ID, arg.TenantID, arg.IsActive)
+	var i UpdateStaffActiveStatusRow
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Username,
+		&i.FullName,
+		&i.Role,
+		&i.IsActive,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const updateStaffPin = `-- name: UpdateStaffPin :one
+UPDATE users
+SET pin_hash = $3,
+    updated_at = NOW()
+WHERE id = $1
+  AND tenant_id = $2
+  AND role IN ('STAFF', 'MANAGER')
+RETURNING id, tenant_id, username, full_name, role, is_active, created_at, updated_at
+`
+
+type UpdateStaffPinParams struct {
+	ID       pgtype.UUID `json:"id"`
+	TenantID pgtype.UUID `json:"tenant_id"`
+	PinHash  string      `json:"pin_hash"`
+}
+
+type UpdateStaffPinRow struct {
+	ID        pgtype.UUID        `json:"id"`
+	TenantID  pgtype.UUID        `json:"tenant_id"`
+	Username  string             `json:"username"`
+	FullName  string             `json:"full_name"`
+	Role      string             `json:"role"`
+	IsActive  bool               `json:"is_active"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) UpdateStaffPin(ctx context.Context, arg UpdateStaffPinParams) (UpdateStaffPinRow, error) {
+	row := q.db.QueryRow(ctx, updateStaffPin, arg.ID, arg.TenantID, arg.PinHash)
+	var i UpdateStaffPinRow
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Username,
+		&i.FullName,
+		&i.Role,
+		&i.IsActive,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }

@@ -59,6 +59,128 @@
     </div>
 
     <!-- ========================================================= -->
+    <!-- API HYBRID AUTH SCREEN (Active only in DATA_SOURCE=api)   -->
+    <!-- ========================================================= -->
+    <template x-if="dataSource === 'api' && apiAuthReady && !apiAuthenticated">
+      <div class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[var(--canvas-bg)] p-4 sm:p-6">
+        <div class="w-full max-w-[440px] space-y-6 py-6">
+          <div class="space-y-1 text-center">
+            <div class="text-xs font-bold tracking-wider text-[var(--status-paid)] uppercase">Serambi POS SaaS</div>
+            <h1 class="text-[28px] leading-tight font-extrabold tracking-tight text-[var(--text-primary)]">Masuk ke Toko</h1>
+            <p class="text-xs text-[var(--text-muted)]">Owner masuk via Google atau email; kasir cukup pakai PIN 6 digit.</p>
+          </div>
+
+          <div class="grid grid-cols-2 rounded-full bg-[var(--canvas-subtle)] p-1 text-xs font-bold" role="tablist" aria-label="Pilih jalur masuk">
+            <button type="button" role="tab" :aria-selected="authTab === 'owner'" @click="authTab = 'owner'; authForm.error = ''" :class="authTab === 'owner' ? 'bg-[var(--canvas-surface)] text-[var(--text-primary)] shadow-xs' : 'text-[var(--text-muted)]'" class="min-h-[38px] rounded-full transition">Owner Toko</button>
+            <button type="button" role="tab" :aria-selected="authTab === 'staff'" @click="authTab = 'staff'; authForm.error = ''" :class="authTab === 'staff' ? 'bg-[var(--canvas-surface)] text-[var(--text-primary)] shadow-xs' : 'text-[var(--text-muted)]'" class="min-h-[38px] rounded-full transition">Kasir (PIN)</button>
+          </div>
+
+          <!-- OWNER TAB -->
+          <template x-if="authTab === 'owner'">
+            <div class="space-y-4">
+              <template x-if="apiProviders.google_enabled">
+                <a href="/api/v1/auth/google/start" class="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full border border-[var(--border-strong)] bg-[var(--canvas-surface)] text-sm font-bold text-[var(--text-primary)] transition hover:bg-[var(--canvas-subtle)]">
+                  <span>Masuk 1-Klik dengan Google</span>
+                </a>
+              </template>
+
+              <form @submit.prevent="submitAuthOwner()" class="space-y-3 border-t border-[var(--border-subtle)] pt-4">
+                <div class="flex items-center justify-between text-xs">
+                  <span class="font-bold text-[var(--text-muted)] uppercase" x-text="authMode === 'register' ? 'Daftar Toko Baru (Trial 14 Hari)' : 'Masuk Pakai Email'"></span>
+                  <template x-if="apiProviders.saas_mode">
+                    <button type="button" @click="authMode = authMode === 'login' ? 'register' : 'login'; authForm.error = ''" class="font-bold text-[#163300] dark:text-[#9FE870] hover:underline" x-text="authMode === 'login' ? 'Daftar toko baru' : 'Sudah punya akun?'"></button>
+                  </template>
+                </div>
+
+                <template x-if="authMode === 'register'">
+                  <div class="space-y-2.5">
+                    <div>
+                      <label for="auth-store" class="block text-xs font-medium text-[var(--text-muted)]">Nama Toko</label>
+                      <input id="auth-store" x-model="authForm.store_name" type="text" required placeholder="Contoh: Toko Serambi Berkah" class="mt-1 min-h-[42px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3.5 text-sm">
+                    </div>
+                    <div class="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label for="auth-name" class="block text-xs font-medium text-[var(--text-muted)]">Nama Owner</label>
+                        <input id="auth-name" x-model="authForm.full_name" type="text" required placeholder="Nama lengkap" class="mt-1 min-h-[42px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3.5 text-sm">
+                      </div>
+                      <div>
+                        <label for="auth-phone" class="block text-xs font-medium text-[var(--text-muted)]">No. WhatsApp</label>
+                        <input id="auth-phone" x-model="authForm.phone" type="tel" placeholder="0812..." class="mt-1 min-h-[42px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3.5 text-sm">
+                      </div>
+                    </div>
+                  </div>
+                </template>
+
+                <div>
+                  <label for="auth-email" class="block text-xs font-medium text-[var(--text-muted)]">Email</label>
+                  <input id="auth-email" x-model="authForm.email" type="email" required placeholder="owner@toko.com" class="mt-1 min-h-[42px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3.5 text-sm">
+                </div>
+                <div>
+                  <label for="auth-pass" class="block text-xs font-medium text-[var(--text-muted)]">Kata Sandi</label>
+                  <input id="auth-pass" x-model="authForm.password" type="password" required minlength="8" placeholder="Minimal 8 karakter" class="mt-1 min-h-[42px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3.5 text-sm">
+                </div>
+
+                <template x-if="authForm.error">
+                  <p role="alert" class="py-1 pl-3 text-xs font-semibold text-[var(--status-unpaid)]" style="border-left: 3px solid var(--status-unpaid);" x-text="authForm.error"></p>
+                </template>
+
+                <button type="submit" :disabled="authForm.busy" :class="authForm.busy ? 'opacity-50 pointer-events-none' : ''" class="min-h-[46px] w-full rounded-full bg-[#9FE870] text-sm font-bold text-[#163300] hover:bg-[#8FE05E]">
+                  <span x-show="!authForm.busy" x-text="authMode === 'register' ? 'Buat Toko & Mulai Trial' : 'Masuk Sebagai Owner'"></span>
+                  <span x-show="authForm.busy">Memproses...</span>
+                </button>
+              </form>
+            </div>
+          </template>
+
+          <!-- STAFF PIN TAB -->
+          <template x-if="authTab === 'staff'">
+            <form @submit.prevent="submitAuthPin()" class="space-y-4">
+              <div>
+                <label for="auth-slug" class="block text-xs font-medium text-[var(--text-muted)]">Kode Toko (otomatis terisi di PC kasir)</label>
+                <div class="mt-1 flex gap-2">
+                  <input id="auth-slug" x-model="authForm.tenant_slug" type="text" required placeholder="misal: toko-serambi-a1b2c3" class="min-h-[42px] min-w-0 flex-1 rounded-xl bg-[var(--canvas-subtle)] px-3.5 font-mono text-xs">
+                  <button type="button" @click="loadStaffRoster()" class="min-h-[42px] shrink-0 rounded-xl bg-[var(--wise-mint)] px-3.5 text-xs font-bold text-[#163300] dark:text-[#9FE870]">Muat Kasir</button>
+                </div>
+                <p class="mt-1 text-[11px] font-semibold text-[var(--status-paid)]" x-show="staffRosterStore" x-text="'Toko: ' + staffRosterStore"></p>
+              </div>
+
+              <template x-if="staffRoster.length > 0">
+                <div class="space-y-1.5">
+                  <div class="text-xs font-medium text-[var(--text-muted)]">Pilih Nama Kasir</div>
+                  <div class="flex flex-wrap gap-2">
+                    <template x-for="st in staffRoster" :key="'roster-' + st.username">
+                      <button type="button" @click="authForm.username = st.username" :class="authForm.username === st.username ? 'bg-[#163300] text-white' : 'bg-[var(--canvas-subtle)] text-[var(--text-primary)]'" class="min-h-[38px] rounded-full px-3.5 text-xs font-bold transition" x-text="st.full_name"></button>
+                    </template>
+                  </div>
+                </div>
+              </template>
+
+              <div class="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label for="auth-uname" class="block text-xs font-medium text-[var(--text-muted)]">Username Kasir</label>
+                  <input id="auth-uname" x-model="authForm.username" type="text" required placeholder="kasir1" class="mt-1 min-h-[42px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3.5 text-sm">
+                </div>
+                <div>
+                  <label for="auth-pin" class="block text-xs font-medium text-[var(--text-muted)]">PIN (6 Digit)</label>
+                  <input id="auth-pin" x-model="authForm.pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="••••••" class="mt-1 min-h-[42px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3.5 font-mono text-base tracking-widest">
+                </div>
+              </div>
+
+              <template x-if="authForm.error">
+                <p role="alert" class="py-1 pl-3 text-xs font-semibold text-[var(--status-unpaid)]" style="border-left: 3px solid var(--status-unpaid);" x-text="authForm.error"></p>
+              </template>
+
+              <button type="submit" :disabled="authForm.busy" :class="authForm.busy ? 'opacity-50 pointer-events-none' : ''" class="min-h-[46px] w-full rounded-full bg-[#9FE870] text-sm font-bold text-[#163300] hover:bg-[#8FE05E]">
+                <span x-show="!authForm.busy">Masuk Shift Kasir</span>
+                <span x-show="authForm.busy">Memverifikasi PIN...</span>
+              </button>
+            </form>
+          </template>
+        </div>
+      </div>
+    </template>
+
+    <!-- ========================================================= -->
     <!-- DESKTOP LEFT SIDEBAR (Clean Nav + Waskita Profile Popover)-->
     <!-- ========================================================= -->
     <aside class="hidden lg:sticky lg:top-0 lg:flex lg:h-dvh lg:w-[252px] lg:shrink-0 lg:flex-col lg:justify-between border-r border-[var(--border-subtle)] bg-[var(--canvas-sidebar)] p-5">
@@ -160,11 +282,11 @@
       <div class="relative border-t border-[var(--border-subtle)] pt-3" @click.outside="desktopProfileMenuOpen = false">
         <div x-show="desktopProfileMenuOpen" class="absolute right-0 bottom-full left-0 z-40 mb-2 overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-surface)] p-2 shadow-xl">
             <div class="px-2.5 py-2">
-              <div class="truncate text-xs font-extrabold text-[var(--text-primary)]" x-text="role === 'OWNER' ? 'Owner' : 'Karyawan 1'"></div>
-              <div class="truncate text-[11px] text-[var(--text-muted)]" x-text="store.name"></div>
+              <div class="truncate text-xs font-extrabold text-[var(--text-primary)]" x-text="dataSource === 'api' && apiUser ? apiUser.full_name : (role === 'OWNER' ? 'Owner' : 'Karyawan 1')"></div>
+              <div class="truncate text-[11px] text-[var(--text-muted)]" x-text="dataSource === 'api' && apiUser ? (store.name + ' · ' + apiUser.tenant_slug) : store.name"></div>
             </div>
 
-            <div class="my-1 border-t border-[var(--border-subtle)] pt-1.5">
+            <div class="my-1 border-t border-[var(--border-subtle)] pt-1.5" x-show="dataSource === 'demo'">
               <div class="px-2.5 pb-1 text-[10px] font-bold tracking-wide text-[var(--text-subtle)] uppercase">Ganti Akun</div>
               <button
                 type="button"
@@ -185,6 +307,18 @@
                 <span class="font-extrabold text-[#163300] dark:text-[#9FE870]" x-show="role === 'STAFF'" aria-hidden="true">✓</span>
               </button>
             </div>
+
+            <template x-if="dataSource === 'api' && apiAuthenticated">
+              <div class="my-1 border-t border-[var(--border-subtle)] pt-1.5">
+                <button
+                  type="button"
+                  @click="logoutApiSession()"
+                  class="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs font-bold text-[var(--status-unpaid)] transition hover:bg-[var(--canvas-subtle)]">
+                  <span>Ganti Kasir / Keluar Akun</span>
+                  <span>&rarr;</span>
+                </button>
+              </div>
+            </template>
 
             <div class="mt-1 space-y-0.5 border-t border-[var(--border-subtle)] pt-1.5">
               <button
@@ -263,7 +397,7 @@
             </div>
 
             <!-- Account / Role Switcher (Waskita-inspired clean list) -->
-            <div class="space-y-2">
+            <div class="space-y-2" x-show="dataSource === 'demo'">
               <div class="text-[11px] font-bold tracking-wide text-[var(--text-muted)] uppercase">Ganti Akun</div>
               <div class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]" role="group" aria-label="Pilih Akun Aktif">
                 <button
@@ -2421,11 +2555,45 @@
                       </div>
                     </div>
 
-                    <button type="button" @click="resetDemoState(true)" class="flex min-h-[50px] w-full items-center justify-between py-2.5 text-left text-[var(--status-unpaid)] transition hover:opacity-80">
+                    <button type="button" @click="resetDemoState(true)" x-show="dataSource === 'demo'" class="flex min-h-[50px] w-full items-center justify-between py-2.5 text-left text-[var(--status-unpaid)] transition hover:opacity-80">
                       <span class="font-semibold">Reset Data Simulasi</span>
                       <span>›</span>
                     </button>
+                    <button type="button" @click="logoutApiSession()" x-show="dataSource === 'api' && apiAuthenticated" class="flex min-h-[50px] w-full items-center justify-between py-2.5 text-left text-[var(--status-unpaid)] transition hover:opacity-80">
+                      <span class="font-semibold">Keluar Akun / Ganti Kasir</span>
+                      <span>›</span>
+                    </button>
                   </div>
+
+                  <!-- OWNER ONLY (API MODE): KELOLA AKUN KASIR (PIN 6 DIGIT) -->
+                  <template x-if="dataSource === 'api' && role === 'OWNER'">
+                    <div class="space-y-3 border-t border-[var(--border-subtle)] pt-4">
+                      <div>
+                        <h2 class="text-base font-bold text-[var(--text-primary)]">Akun Kasir (PIN 6 Digit)</h2>
+                        <p class="mt-0.5 text-xs text-[var(--text-muted)]">Kode toko: <code class="font-mono font-bold text-[var(--text-primary)]" x-text="apiUser?.tenant_slug || '-'"></code>. Kasir masuk memakai username &amp; PIN 6 digit.</p>
+                      </div>
+                      <form @submit.prevent="submitCreateStaff()" class="grid grid-cols-2 gap-2 text-xs">
+                        <input x-model="staffForm.full_name" type="text" required placeholder="Nama lengkap kasir" class="min-h-[38px] rounded-xl bg-[var(--canvas-subtle)] px-3">
+                        <input x-model="staffForm.username" type="text" required placeholder="username (mis. kasir1)" class="min-h-[38px] rounded-xl bg-[var(--canvas-subtle)] px-3">
+                        <input x-model="staffForm.pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="PIN 6 digit" class="min-h-[38px] rounded-xl bg-[var(--canvas-subtle)] px-3 font-mono">
+                        <button type="submit" class="min-h-[38px] rounded-full bg-[#9FE870] font-bold text-[#163300]">+ Tambah Kasir</button>
+                      </form>
+                      <template x-if="staffForm.error">
+                        <p class="text-xs font-semibold text-[var(--status-unpaid)]" x-text="staffForm.error"></p>
+                      </template>
+                      <ul class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)] text-xs" x-show="staffAccounts.length > 0">
+                        <template x-for="st in staffAccounts" :key="st.id">
+                          <li class="flex items-center justify-between gap-2 py-2.5">
+                            <div>
+                              <div class="font-bold text-[var(--text-primary)]" x-text="st.full_name + ' (@' + st.username + ')'"></div>
+                              <div class="text-[11px] text-[var(--text-muted)]" x-text="st.role + ' · ' + (st.is_active ? 'Aktif' : 'Nonaktif')"></div>
+                            </div>
+                            <button type="button" @click="toggleStaffActive(st)" :class="st.is_active ? 'text-[var(--status-unpaid)]' : 'text-[var(--status-paid)]'" class="min-h-[32px] rounded-full bg-[var(--canvas-subtle)] px-3 font-bold" x-text="st.is_active ? 'Nonaktifkan' : 'Aktifkan'"></button>
+                          </li>
+                        </template>
+                      </ul>
+                    </div>
+                  </template>
                 </div>
 
                 <!-- Right Column: Inline QRIS Statis Toko -->
