@@ -2474,7 +2474,19 @@ export function createPosApp() {
         }
         if (e.key === '/' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) {
           e.preventDefault();
-          this.openNewTransaction();
+          queueMicrotask(() => {
+            if (this.activeTab === 'barang') {
+              document.getElementById('stok-search')?.focus();
+            } else if (this.activeTab === 'pelanggan') {
+              document.getElementById('pelanggan-search')?.focus();
+            } else if (this.activeTab === 'transaksi') {
+              document.getElementById('tx-list-search')?.focus();
+            } else if (this.activeTab === 'kasir') {
+              this.$refs.desktopSearchInput?.focus();
+            } else {
+              this.openNewTransaction();
+            }
+          });
         }
       });
 
@@ -2657,27 +2669,49 @@ export function createPosApp() {
     },
 
     validateRoleTab() {
+      if (this.activeTab === 'kasir' && typeof window !== 'undefined' && window.innerWidth < 1024) {
+        this.activeTab = 'beranda';
+        return;
+      }
       if (this.role === 'STAFF') {
-        if (!['beranda', 'transaksi', 'laci', 'barang', 'pengaturan'].includes(this.activeTab)) {
+        if (!['beranda', 'kasir', 'transaksi', 'laci', 'barang', 'pengaturan'].includes(this.activeTab)) {
           this.activeTab = 'beranda';
         }
-      } else if (!['beranda', 'transaksi', 'laci', 'barang', 'laporan'].includes(this.activeTab)) {
+      } else if (!['beranda', 'kasir', 'transaksi', 'laci', 'barang', 'laporan', 'pelanggan', 'pengaturan'].includes(this.activeTab)) {
         this.activeTab = 'beranda';
       }
     },
 
-    // --- Wise 2-Step Full-Screen Transaction Flow ---
+    // --- Wise 2-Step Full-Screen (Mobile) & Split-Pane (Desktop) Transaction Flow ---
+    focusKasirSearchInput() {
+      this.$nextTick(() => {
+        if (window.innerWidth >= 1024 && this.activeTab === 'kasir') {
+          this.$refs.desktopSearchInput?.focus();
+        } else {
+          this.$refs.searchInput?.focus();
+        }
+      });
+    },
+
     openNewTransaction() {
       this.txStep = 1;
       this.checkoutError = '';
+      if (window.innerWidth >= 1024) {
+        this.activeTab = 'kasir';
+        this.focusKasirSearchInput();
+        return;
+      }
       this.openDialog('txDialog');
-      this.$nextTick(() => this.$refs.searchInput?.focus());
+      this.focusKasirSearchInput();
     },
 
-    closeTxDialog() {
+    closeTxDialog(keepKasirTab = false) {
       this.txStep = 1;
       this.checkoutError = '';
       this.closeDialog('txDialog');
+      if (this.activeTab === 'kasir' && !keepKasirTab) {
+        this.activeTab = 'beranda';
+      }
     },
 
     goToPayStep() {
@@ -3644,7 +3678,7 @@ export function createPosApp() {
       }
       this.searchQuery = '';
       this.pushToast(`${qty} ${selectedUnit.unit} ${product.name} masuk keranjang.`);
-      this.$nextTick(() => this.$refs.searchInput?.focus());
+      this.focusKasirSearchInput();
     },
 
     addProductDirect(product) {
@@ -4037,6 +4071,9 @@ export function createPosApp() {
           if (this.$refs.qrisCanvas) {
             renderQrToCanvas(this.$refs.qrisCanvas, this.dynamicQrisPayload, 180);
           }
+          if (this.$refs.qrisCanvasDesktop) {
+            renderQrToCanvas(this.$refs.qrisCanvasDesktop, this.dynamicQrisPayload, 200);
+          }
         });
       } catch (err) {
         this.pushToast(err.message);
@@ -4122,7 +4159,7 @@ export function createPosApp() {
           this.shift = { ...this.shift };
         }
 
-        this.closeTxDialog();
+        this.closeTxDialog(true);
         this.clearCart();
         this.activeReceiptOrder = order;
         this.openDialog('receiptDialog');
@@ -4297,7 +4334,13 @@ export function createPosApp() {
         };
       });
       this.txStep = 1;
-      this.openDialog('txDialog');
+      if (window.innerWidth >= 1024) {
+        this.activeTab = 'kasir';
+        this.focusKasirSearchInput();
+      } else {
+        this.openDialog('txDialog');
+        this.focusKasirSearchInput();
+      }
       this.pushToast(`Antrean ${order.order_number} dibuka — cek fisik lalu Lanjut Bayar.`);
     },
 
