@@ -48,10 +48,9 @@ export const TUTORIAL_MISSIONS = Object.freeze([
       },
       {
         mode: 'click',
-        selector: '[data-tour="mobile-drawer-open"]',
-        optionalIfDesktop: true,
-        title: 'Buka Sidebar Menu',
-        body: 'Ketuk tombol menu ☰ untuk membuka Sidebar tempat switch Karyawan | Owner & daftar tutorial.',
+        selector: '[data-tour="mobile-drawer-open"], [data-tour="desktop-profile-btn"]',
+        title: 'Buka Menu Akun',
+        body: 'Ketuk avatar profil untuk membuka daftar Ganti Akun, Pengaturan, & Tutorial.',
       },
       {
         mode: 'click',
@@ -77,15 +76,14 @@ export const TUTORIAL_MISSIONS = Object.freeze([
       {
         mode: 'click',
         selector: '[data-tour="mobile-drawer-open"], [data-tour="desktop-profile-btn"]',
-        title: 'Buka Akun & Pengaturan',
-        body: 'Ketuk di sini (di HP buka Sidebar lalu ketuk Pengaturan di bawah).',
+        title: 'Buka Menu Profil & Pengaturan',
+        body: 'Ketuk avatar profil untuk membuka menu Pengaturan, QRIS & Tema.',
       },
       {
         mode: 'click',
-        selector: '[data-tour="drawer-profile-btn"]',
-        optionalIfDesktop: true,
-        title: 'Masuk Menu Pengaturan',
-        body: 'Ketuk baris Pengaturan, QRIS & Tema di bagian bawah Sidebar.',
+        selector: '[data-tour="drawer-profile-btn"], [data-tour="desktop-settings-btn"]',
+        title: 'Masuk Halaman Pengaturan',
+        body: 'Ketuk baris Pengaturan, QRIS & Tema.',
       },
       {
         mode: 'click',
@@ -2054,7 +2052,7 @@ function createTourController(app) {
       stop();
       for (const dlg of document.querySelectorAll('dialog[open]')) dlg.close();
       if (window.innerWidth < 1024) app.openMobileDrawer();
-      else app.sidebarTourOpen = true;
+      else app.openTutorialDialog();
     });
     card.querySelector('[data-tour-done]')?.focus?.();
   };
@@ -2430,6 +2428,9 @@ export function createPosApp() {
     completedMissions: [],
     showWelcomePrompt: false,
     sidebarTourOpen: false,
+    desktopProfileMenuOpen: false,
+    desktopExportMenuOpen: false,
+    expandedDesktopShiftId: null,
     mobileDrawerOpen: false,
     _tour: null,
     _openDrawerEl: null,
@@ -2461,6 +2462,16 @@ export function createPosApp() {
       });
 
       window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          this.desktopProfileMenuOpen = false;
+          this.desktopExportMenuOpen = false;
+          return;
+        }
+        if (e.key === 'F2') {
+          e.preventDefault();
+          this.openNewTransaction();
+          return;
+        }
         if (e.key === '/' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) {
           e.preventDefault();
           this.openNewTransaction();
@@ -2647,7 +2658,7 @@ export function createPosApp() {
 
     validateRoleTab() {
       if (this.role === 'STAFF') {
-        if (!['beranda', 'transaksi', 'laci', 'barang'].includes(this.activeTab)) {
+        if (!['beranda', 'transaksi', 'laci', 'barang', 'pengaturan'].includes(this.activeTab)) {
           this.activeTab = 'beranda';
         }
       } else if (!['beranda', 'transaksi', 'laci', 'barang', 'laporan'].includes(this.activeTab)) {
@@ -2759,6 +2770,26 @@ export function createPosApp() {
       if (typeof this._closeDrawerEl === 'function') this._closeDrawerEl(instant);
     },
 
+    openSettingsPage() {
+      this.desktopProfileMenuOpen = false;
+      this.activeTab = 'pengaturan';
+      this.checkThermalPrinterStatus();
+    },
+
+    openTutorialDialog() {
+      this.desktopProfileMenuOpen = false;
+      const dlg = this.$refs.tutorialDialog || document.querySelector('[x-ref="tutorialDialog"]');
+      if (dlg && !dlg.open) dlg.showModal();
+    },
+
+    handleShiftRowClick(sh) {
+      if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
+        this.expandedDesktopShiftId = this.expandedDesktopShiftId === sh.id ? null : sh.id;
+      } else {
+        this.openShiftDetail(sh);
+      }
+    },
+
     loadTourProgress() {
       try {
         const raw = localStorage.getItem(TOUR_STORAGE_KEY);
@@ -2811,7 +2842,7 @@ export function createPosApp() {
       if (typeof window !== 'undefined' && window.innerWidth < 1024) {
         this.openMobileDrawer();
       } else {
-        this.sidebarTourOpen = true;
+        this.openTutorialDialog();
       }
     },
 
