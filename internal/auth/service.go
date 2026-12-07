@@ -727,7 +727,7 @@ func buildUniqueSlug(storeName string) string {
 			b.WriteByte('-')
 			lastDash = true
 		}
-		if b.Len() >= 28 {
+		if b.Len() >= 12 {
 			break
 		}
 	}
@@ -735,7 +735,7 @@ func buildUniqueSlug(storeName string) string {
 	if base == "" {
 		base = "toko"
 	}
-	suf := make([]byte, 3)
+	suf := make([]byte, 2)
 	_, _ = rand.Read(suf)
 	return base + "-" + hex.EncodeToString(suf)
 }

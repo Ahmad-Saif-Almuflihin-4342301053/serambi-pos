@@ -2440,8 +2440,16 @@ export function createPosApp() {
     desktopExportMenuOpen: false,
     expandedDesktopShiftId: null,
     mobileDrawerOpen: false,
-    dataSource: 'demo',
-    apiAuthReady: true,
+    dataSource:
+      typeof window !== 'undefined' &&
+      window.location.protocol.startsWith('http') &&
+      !/(?:^|[?&])mode=demo(?:&|$)/i.test(window.location.search)
+        ? 'api'
+        : 'demo',
+    apiAuthReady:
+      typeof window === 'undefined' ||
+      !window.location.protocol.startsWith('http') ||
+      /(?:^|[?&])mode=demo(?:&|$)/i.test(window.location.search),
     apiAuthenticated: false,
     apiUser: null,
     apiProviders: { saas_mode: true, google_enabled: false },
@@ -2537,6 +2545,19 @@ export function createPosApp() {
     },
 
     loadState() {
+      if (this.dataSource === 'api') {
+        this.store = { ...this.store, name: 'Toko Oren Berkah' };
+        this.products = [];
+        this.customers = [];
+        this.orders = [];
+        this.shift = null;
+        this.shiftHistory = [];
+        this.stockWriteOffs = [];
+        this.priceAlerts = [];
+        this.lastClosedSummary = null;
+        this.customStaticQris = '';
+        return;
+      }
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
         if (raw) {
@@ -2581,6 +2602,7 @@ export function createPosApp() {
     },
 
     saveState() {
+      if (this.dataSource === 'api') return;
       try {
         localStorage.setItem(
           STORAGE_KEY,
@@ -2695,7 +2717,12 @@ export function createPosApp() {
     // --- Role & Navigation ---
     async initApiAuth() {
       const providers = await apiClient.probeProviders();
-      if (!providers) return;
+      if (!providers) {
+        this.dataSource = 'demo';
+        this.loadState();
+        this.apiAuthReady = true;
+        return;
+      }
       this.dataSource = 'api';
       this.apiProviders = providers;
       this.apiAuthReady = false;
