@@ -230,86 +230,127 @@
     </aside>
 
     <!-- ========================================================= -->
-    <!-- MOBILE NAVIGATION DRAWER (Role Switch + Tutorial Missions)-->
+    <!-- MOBILE PROFILE & ACCOUNT MENU (Full-Screen on Mobile)     -->
     <!-- ========================================================= -->
-    <dialog id="mobileDrawer" class="wise-drawer" aria-label="Menu samping">
+    <dialog id="mobileDrawer" class="wise-drawer" aria-label="Menu profil dan akun">
       <div class="wise-drawer-scroller">
         <div class="wise-drawer-sheet p-5">
-          <div class="space-y-5">
-            <!-- Drawer Top Brand + Close -->
-            <div class="flex items-center justify-between gap-2">
-              <div class="flex min-w-0 items-center gap-2.5">
-                <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#163300] text-sm font-extrabold text-[#9FE870]">SB</div>
+          <div class="space-y-6">
+            <!-- Top Active Profile Header + Close -->
+            <div class="flex items-center justify-between gap-3">
+              <div class="flex min-w-0 items-center gap-3">
+                <div class="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#163300] text-sm font-extrabold text-[#9FE870]">
+                  <span x-text="role === 'OWNER' ? 'OW' : 'K1'"></span>
+                  <span class="absolute -right-0.5 -bottom-0.5 h-3 w-3 rounded-full border-2 border-[var(--canvas-surface)] bg-[#9FE870]" aria-hidden="true"></span>
+                </div>
                 <div class="min-w-0">
-                  <div class="truncate text-sm font-extrabold text-[var(--text-primary)]" x-text="store.name"></div>
-                  <div class="text-[11px] text-[var(--text-muted)]">Serambi POS</div>
+                  <div class="truncate text-base font-extrabold text-[var(--text-primary)]" x-text="role === 'OWNER' ? 'Owner' : 'Karyawan 1'"></div>
+                  <div class="truncate text-xs text-[var(--text-muted)]" x-text="store.name + ' · ' + (role === 'OWNER' ? 'Akses Penuh' : 'Mode Kasir')"></div>
                 </div>
               </div>
               <button
                 type="button"
                 autofocus
                 @click="closeMobileDrawer(false)"
-                aria-label="Tutup menu samping"
-                class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--canvas-subtle)] text-sm font-bold text-[var(--text-primary)] active:scale-[0.95]">
+                aria-label="Tutup menu profil"
+                class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--canvas-subtle)] text-sm font-bold text-[var(--text-primary)] active:scale-[0.95]">
                 ✕
               </button>
             </div>
 
-            <!-- Role Switch (Moved from Mobile Header into Sidebar!) -->
+            <!-- Account / Role Switcher (Waskita-inspired clean list) -->
             <div class="space-y-2">
-              <div class="text-[11px] font-bold tracking-wide text-[var(--text-muted)] uppercase">Mode Akses</div>
-              <div class="grid grid-cols-2 rounded-full bg-[var(--canvas-subtle)] p-1 text-xs" role="group" aria-label="Pilih Mode Akses">
-                <button type="button" data-tour="role-staff-btn" @click="switchRole('STAFF')" :aria-pressed="role === 'STAFF'" :class="role === 'STAFF' ? 'bg-[#163300] text-white font-bold' : 'text-[var(--text-body)] font-medium'" class="min-h-[38px] rounded-full transition">Karyawan</button>
-                <button type="button" data-tour="role-owner-btn" @click="switchRole('OWNER')" :aria-pressed="role === 'OWNER'" :class="role === 'OWNER' ? 'bg-[#163300] text-white font-bold' : 'text-[var(--text-body)] font-medium'" class="min-h-[38px] rounded-full transition">Owner</button>
+              <div class="text-[11px] font-bold tracking-wide text-[var(--text-muted)] uppercase">Ganti Akun</div>
+              <div class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]" role="group" aria-label="Pilih Akun Aktif">
+                <button
+                  type="button"
+                  data-tour="role-owner-btn"
+                  @click="switchRole('OWNER')"
+                  :aria-pressed="role === 'OWNER'"
+                  class="flex min-h-[52px] w-full items-center justify-between gap-3 py-2.5 text-left transition active:opacity-80">
+                  <span class="flex min-w-0 items-center gap-3">
+                    <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#163300] text-xs font-extrabold text-[#9FE870]">OW</span>
+                    <span class="min-w-0">
+                      <span class="block text-sm font-bold text-[var(--text-primary)]">Owner</span>
+                      <span class="block truncate text-xs text-[var(--text-muted)]">Laporan, HPP, Pelanggan &amp; Pengaturan</span>
+                    </span>
+                  </span>
+                  <span class="text-sm font-extrabold text-[#163300] dark:text-[#9FE870]" x-show="role === 'OWNER'" aria-hidden="true">✓</span>
+                </button>
+                <button
+                  type="button"
+                  data-tour="role-staff-btn"
+                  @click="switchRole('STAFF')"
+                  :aria-pressed="role === 'STAFF'"
+                  class="flex min-h-[52px] w-full items-center justify-between gap-3 py-2.5 text-left transition active:opacity-80">
+                  <span class="flex min-w-0 items-center gap-3">
+                    <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--canvas-subtle)] text-xs font-extrabold text-[var(--text-primary)]">K1</span>
+                    <span class="min-w-0">
+                      <span class="block text-sm font-bold text-[var(--text-primary)]">Karyawan 1</span>
+                      <span class="block truncate text-xs text-[var(--text-muted)]">Kasir, Antrean &amp; Laci Shift</span>
+                    </span>
+                  </span>
+                  <span class="text-sm font-extrabold text-[#163300] dark:text-[#9FE870]" x-show="role === 'STAFF'" aria-hidden="true">✓</span>
+                </button>
               </div>
             </div>
 
-            <!-- Owner Menu: Pelanggan & Harga Khusus (SPPG) -->
-            <template x-if="role === 'OWNER'">
-              <div class="border-t border-[var(--border-subtle)] pt-4">
+            <!-- Menu Sekunder Minimalis (Zero Nested Cards) -->
+            <div class="space-y-2">
+              <div class="text-[11px] font-bold tracking-wide text-[var(--text-muted)] uppercase">Menu Toko</div>
+              <div class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
+                <template x-if="role === 'OWNER'">
+                  <button
+                    type="button"
+                    data-tour="sidebar-customers-btn"
+                    @click="closeMobileDrawer(true); openCustomersPage()"
+                    class="flex min-h-[52px] w-full items-center justify-between gap-3 py-2.5 text-left transition active:opacity-80">
+                    <span class="min-w-0">
+                      <span class="block text-sm font-bold text-[var(--text-primary)]">Pelanggan &amp; Harga Khusus</span>
+                      <span class="block truncate text-xs text-[var(--text-muted)]">Atur harga SPPG, diskon &amp; harga per barang</span>
+                    </span>
+                    <span class="shrink-0 text-sm text-[var(--text-muted)]" aria-hidden="true">›</span>
+                  </button>
+                </template>
                 <button
                   type="button"
-                  data-tour="sidebar-customers-btn"
-                  @click="closeMobileDrawer(true); openCustomersPage()"
-                  :class="activeTab === 'pelanggan' ? 'bg-[var(--wise-mint)]' : 'bg-[var(--canvas-subtle)]'"
-                  class="flex min-h-[46px] w-full items-center justify-between gap-2.5 rounded-2xl px-3.5 text-left transition active:scale-[0.99]">
-                  <span class="flex items-center gap-2.5">
-                    <svg class="h-4 w-4 text-[#163300] dark:text-[#9FE870]" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-                    <span>
-                      <span class="block text-xs font-bold text-[var(--text-primary)]">Pelanggan &amp; Harga Khusus</span>
-                      <span class="block text-[10px] text-[var(--text-muted)]">Atur harga SPPG, diskon &amp; harga per barang</span>
-                    </span>
+                  data-tour="drawer-profile-btn"
+                  @click="closeMobileDrawer(true); openDialog('profileDialog')"
+                  class="flex min-h-[52px] w-full items-center justify-between gap-3 py-2.5 text-left transition active:opacity-80">
+                  <span class="min-w-0">
+                    <span class="block text-sm font-bold text-[var(--text-primary)]">Pengaturan, QRIS &amp; Tema</span>
+                    <span class="block truncate text-xs text-[var(--text-muted)]">Printer thermal, QRIS statis/dinamis &amp; tampilan</span>
                   </span>
-                  <span class="text-sm text-[var(--text-muted)]" aria-hidden="true">›</span>
+                  <span class="shrink-0 text-sm text-[var(--text-muted)]" aria-hidden="true">›</span>
                 </button>
               </div>
-            </template>
+            </div>
 
-            <!-- Interactive Game Tutorials (Grouped 10 Missions) -->
+            <!-- Interactive Game Tutorials (Clean List, Zero Nested Cards) -->
             <template x-if="tutorialEnabled">
-              <div class="space-y-3 border-t border-[var(--border-subtle)] pt-4">
+              <div class="space-y-3">
                 <div class="flex items-center justify-between">
                   <span class="text-[11px] font-bold tracking-wide text-[var(--text-muted)] uppercase">Tutorial Interaktif</span>
                   <span class="text-[11px] font-bold tabular-nums text-[var(--status-paid)]" x-text="completedMissionCount + '/' + tutorialMissions.length + ' selesai'"></span>
                 </div>
-                <div class="space-y-3">
+                <div class="space-y-4">
                   <template x-for="grp in tutorialGroups" :key="'mob-grp-' + grp">
-                    <div class="space-y-1.5">
+                    <div class="space-y-1">
                       <div class="text-[10px] font-bold tracking-wide text-[var(--text-subtle)] uppercase" x-text="grp"></div>
-                      <ul class="space-y-1.5">
+                      <ul class="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
                         <template x-for="m in missionsByGroup(grp)" :key="'mob-' + m.id">
                           <li>
                             <button
                               type="button"
                               @click="startTutorialMission(m.id)"
-                              class="flex min-h-[48px] w-full items-center justify-between gap-2.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-bg)] px-3 py-2 text-left transition hover:bg-[var(--canvas-subtle)] active:scale-[0.99]">
+                              class="flex min-h-[48px] w-full items-center justify-between gap-3 py-2 text-left transition active:opacity-80">
                               <div class="min-w-0">
                                 <div class="truncate text-xs font-bold text-[var(--text-primary)]" x-text="m.title"></div>
-                                <div class="truncate text-[10px] text-[var(--text-muted)]" x-text="m.subtitle"></div>
+                                <div class="truncate text-[11px] text-[var(--text-muted)]" x-text="m.subtitle"></div>
                               </div>
                               <span
                                 class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-extrabold"
-                                :class="isMissionCompleted(m.id) ? 'bg-[#9FE870] text-[#163300]' : 'bg-[var(--wise-mint)] text-[#163300] dark:text-[#9FE870]'"
+                                :class="isMissionCompleted(m.id) ? 'bg-[#9FE870] text-[#163300]' : 'bg-[var(--canvas-subtle)] text-[var(--text-muted)]'"
                                 x-text="isMissionCompleted(m.id) ? '✓' : '▶'">
                               </span>
                             </button>
@@ -322,25 +363,6 @@
               </div>
             </template>
           </div>
-
-          <!-- Drawer Footer -->
-          <div class="mt-6 border-t border-[var(--border-subtle)] pt-4">
-            <button
-              type="button"
-              data-tour="drawer-profile-btn"
-              @click="closeMobileDrawer(true); openDialog('profileDialog')"
-              class="flex w-full items-center gap-2.5 rounded-2xl p-2 text-left transition hover:bg-[var(--canvas-subtle)]">
-              <div class="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--wise-mint)] text-xs font-extrabold text-[#163300] dark:text-[#9FE870]">
-                <span x-text="role === 'OWNER' ? 'OW' : 'K1'"></span>
-                <span class="absolute -right-0.5 -bottom-0.5 h-3 w-3 rounded-full border-2 border-[var(--canvas-surface)] bg-[#9FE870]" aria-hidden="true"></span>
-              </div>
-              <div class="min-w-0 flex-1">
-                <div class="truncate text-xs font-bold text-[var(--text-primary)]" x-text="role === 'OWNER' ? 'Owner' : 'Karyawan 1'"></div>
-                <div class="truncate text-[11px] text-[var(--text-muted)]">Pengaturan, QRIS &amp; Tema</div>
-              </div>
-              <span class="text-sm text-[var(--text-muted)]" aria-hidden="true">›</span>
-            </button>
-          </div>
         </div>
       </div>
     </dialog>
@@ -350,26 +372,24 @@
     <!-- ========================================================= -->
     <div class="mx-auto flex min-h-dvh w-full max-w-[480px] flex-1 flex-col bg-[var(--canvas-bg)] lg:max-w-none lg:bg-transparent">
 
-      <!-- Mobile Header (Clean Sidebar Trigger + Quiet Role Badge) -->
+      <!-- Mobile Header (Clean Brand + Profile Avatar Trigger Only) -->
       <header class="flex shrink-0 items-center justify-between gap-3 px-5 pt-3.5 pb-2 lg:hidden">
+        <div class="flex min-w-0 items-center gap-2">
+          <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#163300] text-[11px] font-extrabold text-[#9FE870]">SB</span>
+          <span class="truncate text-sm font-extrabold text-[var(--text-primary)]" x-text="store.name"></span>
+        </div>
+
         <button
           type="button"
           id="mobile-drawer-open"
           data-tour="mobile-drawer-open"
           aria-controls="mobileDrawer"
           :aria-expanded="mobileDrawerOpen"
-          aria-label="Buka menu samping dan tutorial"
+          aria-label="Buka menu profil, ganti akun, dan tutorial"
           @click="openMobileDrawer()"
-          class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--canvas-subtle)] text-[var(--text-primary)] transition active:scale-[0.95]">
-          <svg class="h-5 w-5" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 7h16M4 12h16M4 17h12"/></svg>
-        </button>
-
-        <button
-          type="button"
-          @click="openMobileDrawer()"
-          class="flex min-h-[36px] items-center gap-2 rounded-full bg-[var(--canvas-subtle)] pr-3 pl-1.5 text-xs font-semibold text-[var(--text-primary)] transition active:scale-[0.97]">
-          <span class="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--wise-mint)] text-[11px] font-extrabold text-[#163300] dark:text-[#9FE870]" x-text="role === 'OWNER' ? 'OW' : 'K1'"></span>
-          <span x-text="role === 'OWNER' ? 'Owner' : 'Karyawan'"></span>
+          class="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--wise-mint)] text-xs font-extrabold text-[#163300] dark:text-[#9FE870] transition active:scale-[0.95]">
+          <span x-text="role === 'OWNER' ? 'OW' : 'K1'"></span>
+          <span class="absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full border-2 border-[var(--canvas-bg)] bg-[#9FE870]" aria-hidden="true"></span>
         </button>
       </header>
 
@@ -1554,11 +1574,11 @@
           <!-- ======================================================= -->
           <template x-if="role === 'OWNER' && activeTab === 'pelanggan'">
             <section class="space-y-6" aria-label="Pelanggan dan Harga Khusus">
-              <!-- Header (Same clean rhythm as Barang & Laporan) -->
-              <div class="flex items-center justify-between gap-3">
+              <!-- Header (Same clean rhythm as Beranda, Barang & Laporan) -->
+              <div class="flex items-start justify-between gap-3 pt-0.5">
                 <div class="min-w-0">
-                  <h1 class="text-2xl font-extrabold tracking-tight text-[var(--text-primary)]">Pelanggan &amp; Harga</h1>
-                  <p class="text-xs text-[var(--text-muted)]">Harga otomatis berubah saat pelanggan dipilih di kasir</p>
+                  <h1 class="text-[28px] leading-tight font-extrabold tracking-tight text-[var(--text-primary)]">Pelanggan &amp; Harga</h1>
+                  <p class="mt-0.5 text-xs text-[var(--text-muted)]">Harga otomatis berubah saat pelanggan dipilih di kasir</p>
                 </div>
                 <button
                   type="button"
@@ -1587,15 +1607,15 @@
                         type="button"
                         @click="selectEditCustomer(c.id)"
                         :aria-pressed="selectedEditCustomerId === c.id"
-                        :class="selectedEditCustomerId === c.id ? 'border-l-2 border-[#163300] bg-[var(--wise-mint)]/50 dark:border-[#9FE870]' : 'border-l-2 border-transparent hover:bg-[var(--canvas-subtle)]'"
-                        class="flex w-full items-center justify-between gap-3 px-3 py-3 text-left transition">
+                        :class="selectedEditCustomerId === c.id ? 'border-l-2 border-[#163300] dark:border-[#9FE870]' : 'border-l-2 border-transparent hover:bg-[var(--canvas-subtle)]/50'"
+                        class="flex w-full items-center justify-between gap-3 py-3 pl-3 pr-1 text-left transition">
                         <div class="min-w-0">
                           <div class="truncate text-sm font-bold text-[var(--text-primary)]" x-text="c.name"></div>
-                          <div class="truncate text-xs text-[var(--text-muted)]" x-text="c.phone_wa ? c.phone_wa : 'Tanpa nomor WA'"></div>
+                          <div class="truncate text-xs text-[var(--text-muted)] tabular-nums" x-text="c.phone_wa ? c.phone_wa : 'Tanpa nomor WA'"></div>
                         </div>
                         <span
-                          class="shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold"
-                          :class="Number(c.price_markup_pct || 0) > 0 ? 'bg-[#163300] text-[#9FE870]' : Number(c.price_markup_pct || 0) < 0 ? 'bg-[var(--wise-mint)] text-[#163300] dark:text-[#9FE870]' : 'bg-[var(--canvas-subtle)] text-[var(--text-muted)]'"
+                          class="shrink-0 text-xs font-bold tabular-nums"
+                          :class="Number(c.price_markup_pct || 0) > 0 ? 'text-[#163300] dark:text-[#9FE870]' : Number(c.price_markup_pct || 0) < 0 ? 'text-[var(--status-paid)]' : 'text-[var(--text-muted)]'"
                           x-text="customerPricingBadge(c)">
                         </span>
                       </button>
@@ -1668,7 +1688,7 @@
                         </div>
 
                         <template x-if="customerPriceForm.pricing_mode === 'MARKUP' || customerPriceForm.pricing_mode === 'DISCOUNT'">
-                          <div class="space-y-2 rounded-2xl bg-[var(--canvas-subtle)] p-3.5">
+                          <div class="space-y-2 border-l-2 border-[var(--border-strong)] pl-3.5 py-1">
                             <div class="flex items-center justify-between gap-3">
                               <label for="cm-pct" class="text-xs font-semibold text-[var(--text-primary)]" x-text="customerPriceForm.pricing_mode === 'MARKUP' ? 'Persentase Kenaikan Harga' : 'Persentase Diskon Harga'"></label>
                               <div class="flex items-center gap-1.5">
@@ -1679,7 +1699,7 @@
                                   type="text"
                                   inputmode="decimal"
                                   placeholder="10"
-                                  class="min-h-[38px] w-20 rounded-xl bg-[var(--canvas-surface)] px-3 text-right text-sm font-extrabold tabular-nums">
+                                  class="min-h-[38px] w-20 rounded-xl bg-[var(--canvas-subtle)] px-3 text-right text-sm font-extrabold tabular-nums">
                                 <span class="text-xs font-bold text-[var(--text-muted)]">%</span>
                               </div>
                             </div>
@@ -1723,13 +1743,13 @@
                           </div>
 
                           <!-- Baris 2: Strip Referensi Harga Normal & HPP Asli -->
-                          <div class="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[var(--canvas-subtle)] px-3.5 py-2.5 text-xs">
+                          <div class="flex flex-wrap items-center justify-between gap-2 border-y border-[var(--border-subtle)] py-2 text-xs">
                             <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
                               <span class="text-[var(--text-muted)]">Harga Normal: <strong class="tabular-nums text-[var(--text-primary)]" x-text="formatRp(customerPriceReference.normalPrice)"></strong></span>
                               <span class="text-[var(--text-muted)]">HPP: <strong class="tabular-nums text-[var(--text-primary)]" x-text="formatRp(customerPriceReference.hppPrice)"></strong></span>
                             </div>
                             <template x-if="customerPriceSignedPct !== 0">
-                              <span class="font-semibold tabular-nums text-[#163300] dark:text-[#9FE870]" x-text="'Dengan pola ' + (customerPriceSignedPct > 0 ? '+' : '') + customerPriceSignedPct + '%: ' + formatRp(customerPriceReference.modePrice)"></span>
+                              <span class="font-semibold tabular-nums text-[#163300] dark:text-[#9FE870]" x-text="'Pola ' + (customerPriceSignedPct > 0 ? '+' : '') + customerPriceSignedPct + '%: ' + formatRp(customerPriceReference.modePrice)"></span>
                             </template>
                           </div>
 
