@@ -465,6 +465,9 @@ export const TUTORIAL_MISSIONS = Object.freeze([
       {
         mode: 'info',
         selector: '[data-tour="customers-pricing-mode"]',
+        onEnter: (app) => {
+          app.mobileCustomerEditorOpen = true;
+        },
         title: 'Pilih 1 dari 4 Pola Harga Jelas',
         body: 'Pilih Normal, Harga Grosir, Naikkan (+%) untuk up harga seperti SPPG, atau Diskon (−%). Cukup ketik angkanya (mis. 10) — contoh harga langsung muncul otomatis.',
       },
@@ -2265,6 +2268,10 @@ export function createPosApp() {
     cart: [],
     // Owner: Customer & Custom Pricing full page (opened from Sidebar/Drawer)
     customerSearchQuery: '',
+    customerListShowAll: false,
+    mobileCustomerEditorOpen: false,
+    customerProductSearchQuery: '',
+    customerProductDropdownOpen: false,
     selectedEditCustomerId: null,
     customerPriceForm: {
       name: '',
@@ -3664,6 +3671,8 @@ export function createPosApp() {
     openCustomersPage(customerId = null) {
       if (this.role !== 'OWNER') return;
       this.activeTab = 'pelanggan';
+      this.customerListShowAll = false;
+      this.mobileCustomerEditorOpen = Boolean(customerId);
       const editable = this.customers.filter((c) => c.id !== 1);
       const target =
         editable.find((c) => c.id === Number(customerId)) ||
@@ -3687,6 +3696,13 @@ export function createPosApp() {
       return this.customers
         .filter((c) => c.id !== 1)
         .filter((c) => !q || String(c.name || '').toLowerCase().includes(q) || String(c.phone_wa || '').includes(q));
+    },
+
+    get visibleEditableCustomers() {
+      if (String(this.customerSearchQuery || '').trim() || this.customerListShowAll) {
+        return this.filteredEditableCustomers;
+      }
+      return this.filteredEditableCustomers.slice(0, 6);
     },
 
     selectEditCustomer(customerId) {
@@ -3721,6 +3737,24 @@ export function createPosApp() {
 
     get customerPriceSelectedProduct() {
       return this.products.find((p) => p.id === Number(this.customerPriceForm.add_product_id)) || null;
+    },
+
+    get filteredCustomerPriceProducts() {
+      const q = String(this.customerProductSearchQuery || '').trim().toLowerCase();
+      const list = !q
+        ? this.products
+        : this.products.filter((p) => {
+            const hay = `${p.name || ''} ${p.sku || ''} ${p.alias || ''} ${p.rack || ''}`.toLowerCase();
+            return hay.includes(q);
+          });
+      return list.slice(0, 8);
+    },
+
+    selectCustomerPriceProduct(productId) {
+      this.customerPriceForm.add_product_id = String(productId);
+      this.onCustomerPriceProductChange();
+      this.customerProductSearchQuery = '';
+      this.customerProductDropdownOpen = false;
     },
 
     get customerPriceSelectedUnitObj() {
@@ -3827,6 +3861,17 @@ export function createPosApp() {
         this.customerPriceForm.error = 'Nama pelanggan wajib diisi.';
         return;
       }
+      const pendingPid = Number(this.customerPriceForm.add_product_id);
+      const pendingUnit = String(this.customerPriceForm.add_unit || '').trim();
+      const pendingPrice = parseRupiahInput(this.customerPriceForm.add_price);
+      if (pendingPid && pendingUnit && pendingPrice > 0) {
+        this.customerPriceForm.custom_prices = {
+          ...(this.customerPriceForm.custom_prices || {}),
+          [`${pendingPid}:${pendingUnit}`]: pendingPrice,
+        };
+        this.customerPriceForm.add_price = '';
+      }
+
       const mode = this.customerPriceForm.pricing_mode || 'NORMAL';
       const signedPct = this.customerPriceSignedPct;
       c.name = name;
