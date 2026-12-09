@@ -795,20 +795,31 @@ function parseRupiahInput(val) {
  * Ekstraksi digitnya sama dengan parseRupiahInput, sehingga nilai terformat
  * ("12.500") selalu bisa diparse balik menjadi angka bersih (12500).
  */
-function formatRupiahInput(val) {
-  let raw;
-  if (typeof val === 'number') {
-    raw = Math.round(val);
-  } else if (typeof val === 'string' && /^\d+\.\d+$/.test(val.trim())) {
-    const frac = val.trim().split('.')[1];
-    // Frac length not multiple of 3 → decimal from DB (e.g. "10.0000000"), not thousand separator
-    raw = frac.length % 3 !== 0 ? Math.round(parseFloat(val)) : val;
-  } else {
-    raw = val;
-  }
+export function formatRupiahInput(val) {
+  // Nilai dari API/DB berupa number (rupiah utuh) → bulatkan. String yang masuk
+  // adalah input pengguna yang memakai titik sebagai pemisah ribuan, sehingga
+  // seluruh non-digit dibuang. Ini konsisten dengan parseRupiahInput dan mencegah
+  // ketikan lanjutan seperti "1.0000" (dari "1.000" + "0") dianggap desimal lalu
+  // runtuh kembali menjadi "1" (bug input mentok di 4 digit).
+  const raw = typeof val === 'number' ? Math.round(val) : val;
   const digits = String(raw ?? '').replace(/[^0-9]/g, '');
   if (!digits) return '';
   return digits.replace(/^0+(?=\d)/, '').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+}
+
+/**
+ * Posisi kursor (indeks karakter) di string terformat agar berada tepat setelah
+ * digit ke-`digitsBefore`. `digitsBefore <= 0` → kembali ke awal (posisi 0).
+ * Murni & bebas DOM agar mudah diuji unit.
+ */
+export function caretPositionAfterFormat(formatted, digitsBefore) {
+  if (!digitsBefore || digitsBefore <= 0) return 0;
+  let count = 0;
+  for (let i = 0; i < formatted.length; i++) {
+    if (/[0-9]/.test(formatted[i])) count++;
+    if (count >= digitsBefore) return i + 1;
+  }
+  return formatted.length;
 }
 
 export function isSameLocalDay(dateA, dateB = new Date()) {
@@ -3662,12 +3673,8 @@ export function createPosApp() {
       if (el && typeof el.setSelectionRange === 'function') {
         const digitsBefore = String(prev ?? '').substring(0, el.selectionStart ?? 0).replace(/[^0-9]/g, '').length;
         this.$nextTick(() => {
-          let count = 0, newPos = 0;
-          for (let i = 0; i < next.length; i++) {
-            if (/[0-9]/.test(next[i])) count++;
-            newPos = i + 1;
-            if (count >= digitsBefore) break;
-          }
+          if (el.value !== next) el.value = next;
+          const newPos = caretPositionAfterFormat(next, digitsBefore);
           try { el.setSelectionRange(newPos, newPos); } catch (e) {}
         });
       }
