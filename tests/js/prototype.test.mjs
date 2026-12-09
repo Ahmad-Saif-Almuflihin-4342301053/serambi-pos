@@ -48,6 +48,8 @@ import {
   TUTORIAL_GROUPS,
   computeTourCardPlacement,
   buildEscPosReceiptBase64,
+  formatRupiahInput,
+  caretPositionAfterFormat,
 } from '../../web/static/js/app.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -934,4 +936,25 @@ test('buildEscPosReceiptBase64 formats test slip & order receipt in 32 and 48 co
   assert.match(txtOrder, /TOTAL/);
   assert.match(txtOrder, /33\.000/);
   assert.match(txtOrder, /KEMBALI/);
+});
+
+test('formatRupiahInput: format ribuan & buang non-digit', () => {
+  assert.equal(formatRupiahInput(''), '');
+  assert.equal(formatRupiahInput(0), '0');
+  assert.equal(formatRupiahInput('0'), '0');
+  assert.equal(formatRupiahInput('1250'), '1.250');
+  assert.equal(formatRupiahInput('1.2500'), '12.500');
+  assert.equal(formatRupiahInput(5000), '5.000');
+  assert.equal(formatRupiahInput('Rp 12.500'), '12.500');
+});
+
+test('caretPositionAfterFormat: posisi kursor tahan format', () => {
+  // Bug #90: kursor di awal → tetap di 0 (bukan lompat ke 1).
+  assert.equal(caretPositionAfterFormat('1.250', 0), 0);
+  assert.equal(caretPositionAfterFormat('', 0), 0);
+  // Setelah digit ke-N.
+  assert.equal(caretPositionAfterFormat('1.250', 3), 4);
+  assert.equal(caretPositionAfterFormat('12.500', 5), 6);
+  // digitsBefore melebihi jumlah digit → akhir string.
+  assert.equal(caretPositionAfterFormat('1.250', 99), 5);
 });
