@@ -2698,6 +2698,28 @@ export function createPosApp() {
         }
       });
 
+      // --- Sync activeTab with browser history (Back button / gesture support) ---
+      this._handlingPopstate = false;
+      this._replaceTabHistory(this.activeTab);
+
+      this.$watch('activeTab', (val) => {
+        if (this._handlingPopstate) return;
+        if (typeof window === 'undefined' || !window.history) return;
+        const current = window.history.state && window.history.state.tab;
+        if (current === val) return; // sudah sinkron (mis. hasil popstate) -> tidak menumpuk entri
+        this._pushTabHistory(val);
+      });
+
+      window.addEventListener('popstate', (e) => {
+        const tab = e.state && e.state.tab;
+        if (!tab) return; // riwayat non-internal (mis. halaman auth) -> biarkan browser menanganinya
+        this._handlingPopstate = true;
+        if (tab !== this.activeTab) this.activeTab = tab;
+        this.validateRoleTab();
+        if (this.activeTab !== tab) this._replaceTabHistory(this.activeTab);
+        this._handlingPopstate = false;
+      });
+
       this.$watch('role', () => this.saveState());
       this.$watch('cart', () => this.saveState());
       this.$watch('orders', () => this.saveState());
@@ -3278,6 +3300,18 @@ export function createPosApp() {
           ? 'Mode Owner/Adik aktif'
           : 'Mode Karyawan aktif'
       );
+    },
+
+    _pushTabHistory(tab) {
+      try {
+        window.history.pushState({ tab }, '', window.location.href);
+      } catch { /* no history support (sandbox / restricted) */ }
+    },
+
+    _replaceTabHistory(tab) {
+      try {
+        window.history.replaceState({ tab }, '', window.location.href);
+      } catch { /* no history support (sandbox / restricted) */ }
     },
 
     validateRoleTab() {
