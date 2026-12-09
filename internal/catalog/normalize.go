@@ -10,11 +10,12 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-// Tahap 0 strangler pattern (#3): kumpulan helper murni untuk normalisasi input
-// katalog. Belum ada satu pun yang dipanggil dari jalur produksi (CreateProduct,
-// UpdateProduct, StockIn, WriteOff) sehingga perilaku aplikasi tidak berubah.
-// Helper di sini akan diaktifkan bertahap pada Tahap 1+ di balik feature flag
-// CATALOG_STRANGLE_MODE.
+// Tahap 1 strangler pattern (#3): kumpulan helper murni untuk normalisasi &
+// validasi input katalog. Mulai Tahap 1, helper dipanggil dari jalur produksi
+// (CreateProduct, UpdateProduct, StockIn) melalui productFindings /
+// stockInFindings di service.go, tetapi hanya dalam mode shadow
+// (CATALOG_STRANGLE_MODE=shadow): temuan dicatat sebagai warning tanpa
+// memblokir atau mengubah data yang masuk. Mode enforce diaktifkan di Tahap 2.
 
 // strangleMode mengatur sejauh mana normalisasi input katalog diberlakukan.
 type strangleMode string

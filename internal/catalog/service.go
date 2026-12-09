@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"sort"
 	"strings"
@@ -294,6 +295,10 @@ func (s *Service) CreateProduct(ctx context.Context, tenantID, actorID pgtype.UU
 		return ProductOwnerView{}, err
 	}
 
+	if catalogStrangleMode() == strangleShadow {
+		s.reportShadowFindings("create product", s.productFindings(ctx, tenantID, pgtype.UUID{}, in))
+	}
+
 	stock := math.Max(0, roundQty3(in.Stock))
 	if in.TrackExpiry && len(in.Batches) > 0 {
 		stock = 0
@@ -386,6 +391,10 @@ func (s *Service) UpdateProduct(ctx context.Context, tenantID, productID pgtype.
 		return ProductOwnerView{}, err
 	}
 
+	if catalogStrangleMode() == strangleShadow {
+		s.reportShadowFindings("update product", s.productFindings(ctx, tenantID, productID, in))
+	}
+
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return ProductOwnerView{}, fmt.Errorf("begin update product: %w", err)
@@ -468,6 +477,9 @@ func (s *Service) UpdateProduct(ctx context.Context, tenantID, productID pgtype.
 func (s *Service) StockIn(ctx context.Context, tenantID, actorID, productID pgtype.UUID, in StockInInput) (ProductOwnerView, error) {
 	if in.Qty <= 0 {
 		return ProductOwnerView{}, errors.New("jumlah stok masuk harus > 0")
+	}
+	if catalogStrangleMode() == strangleShadow {
+		s.reportShadowFindings("stock in", stockInFindings(in))
 	}
 
 	tx, err := s.pool.Begin(ctx)
@@ -1028,4 +1040,118 @@ func roundQty3(v float64) float64 {
 func isUniqueErr(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+}
+
+// --- Tahap 1 (#3): normalisasi & validasi katalog dalam mode shadow ---
+//
+// CATALOG_STRANGLE_MODE=shadow membuat CreateProduct, UpdateProduct, dan StockIn
+// memeriksa payload dengan helper normalize.go lalu mencatat temuan sebagai
+// warning slog. Tidak ada nilai yang diubah dan tidak ada request yang ditolak,
+// sehingga data iPOS yang masuk bertahap tetap diproses persis seperti
+// sebelumnya (zero-domino) dan kontrak JSON tidak bertambah field.
+
+// reportShadowFindings mencetak temuan shadow sebagai warning; tanpa temuan
+// tidak ada log yang ditulis sama sekali.
+func (s *Service) reportShadowFindings(action string, findings []string) {
+	for _, f := range findings {
+		slog.Warn("catalog shadow: " + action + ": " + f)
+	}
+}
+
+// productFindings membandingkan payload produk dengan hasil normalisasi baku
+// tanpa menyentuh payload. excludeID diabaikan saat memeriksa duplikat nama
+// (dipakai UpdateProduct supaya produk tidak dianggap duplikat dirinya).
+func (s *Service) productFindings(ctx context.Context, tenantID, excludeID pgtype.UUID, in SaveProductInput) []string {
+	findings := make([]string, 0, 4)
+	add := func(format string, args ...any) {
+		findings = append(findings, fmt.Sprintf(format, args...))
+	}
+
+	if norm := normalizeName(in.Name); norm != strings.TrimSpace(in.Name) {
+		add("name %q perlu normalisasi whitespace menjadi %q", in.Name, norm)
+	}
+	if norm := normalizeBarcode(in.SKU); norm != strings.TrimSpace(in.SKU) {
+		add("sku %q mengandung spasi/tanda hubung; index unik memakai %q", in.SKU, norm)
+	}
+	if norm := normalizeName(in.Alias); norm != strings.TrimSpace(in.Alias) {
+		add("alias %q perlu normalisasi whitespace menjadi %q", in.Alias, norm)
+	}
+	if roundCost4(in.CostPrice) != in.CostPrice {
+		add("cost_price %v perlu pembulatan 4 desimal menjadi %v", in.CostPrice, roundCost4(in.CostPrice))
+	}
+	if in.Stock < 0 || in.MinStock < 0 {
+		add("stok/min_stok negatif akan di-clamp menjadi 0")
+	}
+
+	for _, u := range in.Units {
+		if u.Barcode == nil {
+			continue
+		}
+		raw := strings.TrimSpace(*u.Barcode)
+		if raw != "" && normalizeBarcode(raw) != raw {
+			add("barcode satuan %s %q mengandung spasi/tanda hubung; index unik memakai %q",
+				strings.ToUpper(strings.TrimSpace(u.Unit)), *u.Barcode, normalizeBarcode(raw))
+		}
+	}
+
+	for i, b := range in.Batches {
+		label := fmt.Sprintf("batch ke-%d", i+1)
+		if code := strings.TrimSpace(b.Code); code != "" && normalizeName(code) != code {
+			add("%s code %q perlu normalisasi whitespace menjadi %q", label, b.Code, normalizeName(code))
+		}
+		if exp := strings.TrimSpace(b.ExpiryDate); exp != "" {
+			if _, err := parseFlexibleDate(b.ExpiryDate); err != nil {
+				add("%s %v", label, err)
+			} else if _, err := parseNullableDate(b.ExpiryDate); err != nil {
+				add("%s expiry_date %q memakai format non-ISO (DD/MM/YYYY); saat ini ditolak", label, b.ExpiryDate)
+			}
+		}
+		if roundCost4(b.UnitCost) != b.UnitCost {
+			add("%s unit_cost %v perlu pembulatan 4 desimal menjadi %v", label, b.UnitCost, roundCost4(b.UnitCost))
+		}
+		if b.RemainingQty < 0 {
+			add("%s remaining_qty negatif akan di-clamp menjadi 0", label)
+		}
+	}
+
+	if key := productNameKey(in.Name); key != "" {
+		prods, err := s.queries.ListProductsByTenant(ctx, tenantID)
+		if err != nil {
+			add("pemeriksaan duplikat nama gagal: %v", err)
+		}
+		for _, p := range prods {
+			if excludeID.Valid && p.ID == excludeID {
+				continue
+			}
+			if productNameKey(p.Name) == key {
+				add("nama barang sama dengan produk %q (SKU %s)", p.Name, p.Sku)
+				break
+			}
+		}
+	}
+	return findings
+}
+
+// stockInFindings memeriksa drift normalisasi pada payload stok masuk tanpa
+// mengubah nilai yang diproses.
+func stockInFindings(in StockInInput) []string {
+	findings := make([]string, 0, 2)
+	add := func(format string, args ...any) {
+		findings = append(findings, fmt.Sprintf(format, args...))
+	}
+
+	if norm := normalizeName(in.UnitName); norm != strings.TrimSpace(in.UnitName) {
+		add("unit_name %q perlu normalisasi whitespace menjadi %q", in.UnitName, norm)
+	}
+	if roundQty3(in.Qty) != in.Qty {
+		add("qty %v akan dibulatkan menjadi %.3f", in.Qty, roundQty3(in.Qty))
+	}
+	if exp := strings.TrimSpace(in.ExpiryDate); exp != "" {
+		if _, err := parseFlexibleDate(in.ExpiryDate); err != nil {
+			add("%v", err)
+		} else if _, err := parseNullableDate(in.ExpiryDate); err != nil {
+			add("expiry_date %q memakai format non-ISO (DD/MM/YYYY); saat ini ditolak", in.ExpiryDate)
+		}
+	}
+	return findings
 }

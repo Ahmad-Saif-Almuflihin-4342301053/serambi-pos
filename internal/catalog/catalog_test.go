@@ -1,10 +1,13 @@
 package catalog_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -194,5 +197,228 @@ func TestStockInAndWriteOffAtomic(t *testing.T) {
 	}
 	if woRet.LossAmount != 0 || woRet.NewStock != 150 {
 		t.Fatalf("unexpected return write-off result: %+v", woRet)
+	}
+}
+
+// --- Tahap 1 (#3): mode shadow normalisasi katalog ---
+
+func strPtr(s string) *string { return &s }
+
+// captureShadowLogs mengganti slog default dengan handler ke buffer agar
+// warning shadow bisa diverifikasi; default logger dikembalikan saat cleanup.
+func captureShadowLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return &buf
+}
+
+func TestCatalogShadowModeReportsDriftWithoutBlocking(t *testing.T) {
+	_, authSvc, catSvc := openCatalogTestEnv(t)
+	ctx := context.Background()
+	owner, err := authSvc.RegisterTenantOwner(ctx, auth.RegisterInput{
+		StoreName: "Toko Shadow",
+		FullName:  "Owner Shadow",
+		Email:     fmt.Sprintf("shadow-%d@serambi.test", time.Now().UnixNano()),
+		Password:  "password-kuat-123",
+	})
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+
+	// Mode default (off) tidak boleh menulis satu pun log shadow.
+	t.Setenv("CATALOG_STRANGLE_MODE", "")
+	logs := captureShadowLogs(t)
+	if _, err := catSvc.CreateProduct(ctx, owner.Principal.TenantID, owner.Principal.UserID, catalog.SaveProductInput{
+		Name:      "Teh  Botol   Kris",
+		CostPrice: 3000,
+		Units:     []catalog.UnitPayload{{Unit: "PCS", Conversion: 1, RetailPrice: 5000}},
+	}); err != nil {
+		t.Fatalf("CreateProduct off-mode: %v", err)
+	}
+	if logs.Len() != 0 {
+		t.Fatalf("mode off tidak boleh menulis log shadow: %s", logs.String())
+	}
+
+	// Mode shadow melaporkan drift, tetapi data yang tersimpan dan kontrak
+	// JSON tidak berubah (zero-domino).
+	t.Setenv("CATALOG_STRANGLE_MODE", "shadow")
+	logs.Reset()
+	in := catalog.SaveProductInput{
+		Name:      "Kopi  Sachet   Susu",
+		SKU:       "KP 001",
+		CostPrice: 1150.123456,
+		Units: []catalog.UnitPayload{{
+			Unit: "PCS", Conversion: 1, RetailPrice: 1500, Barcode: strPtr("8998 8998"),
+		}},
+		Batches: []catalog.BatchInput{{
+			Code: "KP 01", ExpiryDate: "2027-03-01", RemainingQty: 10, UnitCost: 1150.123456,
+		}},
+	}
+	created, err := catSvc.CreateProduct(ctx, owner.Principal.TenantID, owner.Principal.UserID, in)
+	if err != nil {
+		t.Fatalf("CreateProduct shadow-mode tidak boleh memblokir data bermasalah: %v", err)
+	}
+	// Perilaku lama dipertahankan: hanya TrimSpace, tanpa normalisasi whitespace baru.
+	if created.Name != strings.TrimSpace(in.Name) {
+		t.Fatalf("shadow mode tidak boleh menormalkan name: got %q want %q", created.Name, strings.TrimSpace(in.Name))
+	}
+	out := logs.String()
+	for _, want := range []string{"normalisasi whitespace", "spasi/tanda hubung", "pembulatan 4 desimal"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("expected shadow log containing %q, got: %s", want, out)
+		}
+	}
+	// Kontrak JSON view tidak boleh bertambah field diagnostik shadow.
+	raw, err := json.Marshal(created)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var view map[string]any
+	if err := json.Unmarshal(raw, &view); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	for _, forbidden := range []string{"warnings", "findings", "shadow"} {
+		if _, ok := view[forbidden]; ok {
+			t.Fatalf("shadow mode menambah field %q pada kontrak JSON: %s", forbidden, raw)
+		}
+	}
+}
+
+func TestCatalogShadowDuplicateNameIsTenantScoped(t *testing.T) {
+	_, authSvc, catSvc := openCatalogTestEnv(t)
+	ctx := context.Background()
+	suffix := time.Now().UnixNano()
+	tokoA, err := authSvc.RegisterTenantOwner(ctx, auth.RegisterInput{
+		StoreName: "Toko Dup A",
+		FullName:  "Owner Dup A",
+		Email:     fmt.Sprintf("dup-a-%d@serambi.test", suffix),
+		Password:  "password-kuat-123",
+	})
+	if err != nil {
+		t.Fatalf("register A: %v", err)
+	}
+	tokoB, err := authSvc.RegisterTenantOwner(ctx, auth.RegisterInput{
+		StoreName: "Toko Dup B",
+		FullName:  "Owner Dup B",
+		Email:     fmt.Sprintf("dup-b-%d@serambi.test", suffix),
+		Password:  "password-kuat-123",
+	})
+	if err != nil {
+		t.Fatalf("register B: %v", err)
+	}
+
+	t.Setenv("CATALOG_STRANGLE_MODE", "shadow")
+	logs := captureShadowLogs(t)
+
+	units := []catalog.UnitPayload{{Unit: "PCS", Conversion: 1, RetailPrice: 1500}}
+	prodA, err := catSvc.CreateProduct(ctx, tokoA.Principal.TenantID, tokoA.Principal.UserID, catalog.SaveProductInput{
+		Name:  "Kopi Sachet Susu",
+		Units: units,
+	})
+	if err != nil {
+		t.Fatalf("CreateProduct A: %v", err)
+	}
+
+	// Nama sama di tenant B tidak boleh memicu peringatan duplikat dari data
+	// tenant A (isolasi tenant_id pada pemeriksaan shadow).
+	if _, err := catSvc.CreateProduct(ctx, tokoB.Principal.TenantID, tokoB.Principal.UserID, catalog.SaveProductInput{
+		Name:  "KOPI  SACHET SUSU",
+		Units: units,
+	}); err != nil {
+		t.Fatalf("CreateProduct B: %v", err)
+	}
+	if strings.Contains(logs.String(), "sama dengan produk") {
+		t.Fatalf("peringatan duplikat nama bocor antar tenant: %s", logs.String())
+	}
+
+	// Update produk A dengan nama yang sama tidak boleh dianggap duplikat dirinya.
+	prodAUUID, _ := db.ParseUUID(prodA.ID)
+	logs.Reset()
+	if _, err := catSvc.UpdateProduct(ctx, tokoA.Principal.TenantID, prodAUUID, catalog.SaveProductInput{
+		Name:  "Kopi Sachet Susu",
+		Units: units,
+	}); err != nil {
+		t.Fatalf("UpdateProduct A: %v", err)
+	}
+	if strings.Contains(logs.String(), "sama dengan produk") {
+		t.Fatalf("produk tidak boleh dianggap duplikat dirinya sendiri: %s", logs.String())
+	}
+
+	// Barang kedua di tenant A dengan nama serupa harus terdeteksi.
+	logs.Reset()
+	if _, err := catSvc.CreateProduct(ctx, tokoA.Principal.TenantID, tokoA.Principal.UserID, catalog.SaveProductInput{
+		Name:  "Kopi  Sachet Susu",
+		Units: units,
+	}); err != nil {
+		t.Fatalf("CreateProduct A kedua: %v", err)
+	}
+	if !strings.Contains(logs.String(), "sama dengan produk") || !strings.Contains(logs.String(), "Kopi Sachet Susu") {
+		t.Fatalf("expected warning duplikat nama dalam tenant A, got: %s", logs.String())
+	}
+}
+
+func TestStockInShadowModeReportsDriftWithoutBlocking(t *testing.T) {
+	_, authSvc, catSvc := openCatalogTestEnv(t)
+	ctx := context.Background()
+	owner, err := authSvc.RegisterTenantOwner(ctx, auth.RegisterInput{
+		StoreName: "Toko Shadow Stok",
+		FullName:  "Owner Shadow Stok",
+		Email:     fmt.Sprintf("shadow-stok-%d@serambi.test", time.Now().UnixNano()),
+		Password:  "password-kuat-123",
+	})
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+
+	prod, err := catSvc.CreateProduct(ctx, owner.Principal.TenantID, owner.Principal.UserID, catalog.SaveProductInput{
+		Name:        "Kopi Sachet Susu",
+		TrackExpiry: true,
+		Batches: []catalog.BatchInput{
+			{Code: "KP-01", ExpiryDate: "2027-03-01", RemainingQty: 80, UnitCost: 1150},
+		},
+		Units: []catalog.UnitPayload{{Unit: "PCS", Conversion: 1, RetailPrice: 1500}},
+	})
+	if err != nil {
+		t.Fatalf("CreateProduct: %v", err)
+	}
+	prodUUID, _ := db.ParseUUID(prod.ID)
+
+	t.Setenv("CATALOG_STRANGLE_MODE", "shadow")
+	logs := captureShadowLogs(t)
+
+	// Tanggal non-ISO (iPOS DD/MM/YYYY) tetap ditolak sesuai perilaku lama,
+	// tetapi drift-nya tercatat sebagai warning shadow.
+	_, err = catSvc.StockIn(ctx, owner.Principal.TenantID, owner.Principal.UserID, prodUUID, catalog.StockInInput{
+		UnitName:   "PCS",
+		Qty:        10,
+		ExpiryDate: "01/03/2027",
+	})
+	if err == nil {
+		t.Fatal("expiry_date non-ISO harus tetap ditolak (perilaku lama dipertahankan)")
+	}
+	if !strings.Contains(logs.String(), "non-ISO") {
+		t.Fatalf("expected warning expiry_date non-ISO, got: %s", logs.String())
+	}
+
+	// Kuantitas yang akan dibulatkan dilaporkan tanpa memblokir stok masuk.
+	logs.Reset()
+	after, err := catSvc.StockIn(ctx, owner.Principal.TenantID, owner.Principal.UserID, prodUUID, catalog.StockInInput{
+		UnitName:     "PCS",
+		Qty:          1.23456,
+		UnitBuyPrice: 1200,
+		ExpiryDate:   "2027-06-01",
+		Notes:        "Kulakan baru",
+	})
+	if err != nil {
+		t.Fatalf("StockIn shadow-mode tidak boleh memblokir: %v", err)
+	}
+	if !strings.Contains(logs.String(), "dibulatkan") {
+		t.Fatalf("expected warning pembulatan qty, got: %s", logs.String())
+	}
+	if math.Abs(after.Stock-81.235) > 0.0005 {
+		t.Fatalf("expected stok 81.235 (pembulatan lama dipertahankan), got %.3f", after.Stock)
 	}
 }
