@@ -81,6 +81,67 @@ func TestGoogleOAuthExchangeAndAutoTrial(t *testing.T) {
 	}
 }
 
+// TestRndOwnerEmailsShareOneTenant verifies that the internal R&D allowlist always lands on the
+// same "Toko Oren Berkah" tenant as OWNER when SAAS_MODE=true, and never on a fresh trial store.
+func TestRndOwnerEmailsShareOneTenant(t *testing.T) {
+	pool := openTestPool(t)
+	svc := auth.NewService(pool, 14)
+	ctx := context.Background()
+
+	profiles := []auth.GoogleUserProfile{
+		{Sub: "rnd-test-sub-oren", Email: "tokoorenberkah@gmail.com", EmailVerified: true, Name: "Oren Berkah"},
+		{Sub: "rnd-test-sub-alfi", Email: "Alfiseribu02@Gmail.com", EmailVerified: true, Name: "Alfi Seribu"},
+		{Sub: "rnd-test-sub-asam", Email: "asamuphp@gmail.com", EmailVerified: true, Name: "Asam PHP"},
+		{Sub: "rnd-test-sub-bimbel", Email: "bimbellernzentrumjbg@gmail.com", EmailVerified: true, Name: "Bimbel Jbg"},
+	}
+
+	var sharedTenantID = func() (id string) {
+		for _, profile := range profiles {
+			res, err := svc.LoginOrRegisterWithGoogle(ctx, profile, true, "ua", "127.0.0.1")
+			if err != nil {
+				t.Fatalf("LoginOrRegisterWithGoogle(%s) failed: %v", profile.Email, err)
+			}
+			if res.Principal.Role != "OWNER" {
+				t.Fatalf("expected OWNER role for %s, got %q", profile.Email, res.Principal.Role)
+			}
+			if res.Principal.StoreName != "Toko Oren Berkah" {
+				t.Fatalf("expected shared store name for %s, got %q", profile.Email, res.Principal.StoreName)
+			}
+			tenantID := fmt.Sprint(res.Principal.TenantID)
+			if id == "" {
+				id = tenantID
+			}
+			if tenantID != id {
+				t.Fatalf("%s landed on tenant %s, want shared tenant %s", profile.Email, tenantID, id)
+			}
+		}
+		return
+	}()
+
+	// Re-login must be idempotent (same tenant, no duplicate user rows).
+	again, err := svc.LoginOrRegisterWithGoogle(ctx, profiles[1], true, "ua", "127.0.0.1")
+	if err != nil {
+		t.Fatalf("relogin failed: %v", err)
+	}
+	if fmt.Sprint(again.Principal.TenantID) != sharedTenantID {
+		t.Fatalf("relogin moved tenant: got %s want %s", again.Principal.TenantID, sharedTenantID)
+	}
+
+	// Non-allowlisted accounts keep the normal behaviour: their own fresh tenant.
+	other, err := svc.LoginOrRegisterWithGoogle(ctx, auth.GoogleUserProfile{
+		Sub:           fmt.Sprintf("google-sub-other-%d", time.Now().UnixNano()),
+		Email:         fmt.Sprintf("other-%d@serambi.test", time.Now().UnixNano()),
+		EmailVerified: true,
+		Name:          "Orang Lain",
+	}, true, "ua", "127.0.0.1")
+	if err != nil {
+		t.Fatalf("LoginOrRegisterWithGoogle(other) failed: %v", err)
+	}
+	if fmt.Sprint(other.Principal.TenantID) == sharedTenantID {
+		t.Fatalf("non-allowlisted account must not join the shared tenant")
+	}
+}
+
 func TestStaffCreatePinLoginAndRevokeOnDeactivate(t *testing.T) {
 	pool := openTestPool(t)
 	svc := auth.NewService(pool, 14)

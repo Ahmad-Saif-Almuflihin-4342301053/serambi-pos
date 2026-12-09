@@ -11,6 +11,43 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const attachUserToTenantAsOwner = `-- name: AttachUserToTenantAsOwner :one
+UPDATE users
+SET tenant_id = $1,
+    role = 'OWNER',
+    google_sub = COALESCE(NULLIF($2::text, ''), google_sub),
+    updated_at = NOW()
+WHERE id = $3
+RETURNING id, tenant_id, email, full_name, password_hash, role, is_superadmin, is_active, created_at, updated_at, google_sub, username, pin_hash
+`
+
+type AttachUserToTenantAsOwnerParams struct {
+	TenantID  pgtype.UUID `json:"tenant_id"`
+	GoogleSub string      `json:"google_sub"`
+	UserID    pgtype.UUID `json:"user_id"`
+}
+
+func (q *Queries) AttachUserToTenantAsOwner(ctx context.Context, arg AttachUserToTenantAsOwnerParams) (User, error) {
+	row := q.db.QueryRow(ctx, attachUserToTenantAsOwner, arg.TenantID, arg.GoogleSub, arg.UserID)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Email,
+		&i.FullName,
+		&i.PasswordHash,
+		&i.Role,
+		&i.IsSuperadmin,
+		&i.IsActive,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.GoogleSub,
+		&i.Username,
+		&i.PinHash,
+	)
+	return i, err
+}
+
 const createAppSettings = `-- name: CreateAppSettings :one
 INSERT INTO app_settings (
     tenant_id,
@@ -436,6 +473,32 @@ func (q *Queries) GetTenantByID(ctx context.Context, id pgtype.UUID) (Tenant, er
 	return i, err
 }
 
+const getTenantByOwnerEmail = `-- name: GetTenantByOwnerEmail :one
+SELECT id, slug, store_name, owner_email, owner_phone, plan_code, subscription_status, trial_ends_at, subscription_ends_at, media_bytes_used, created_at, updated_at FROM tenants
+WHERE lower(owner_email) = lower($1)
+LIMIT 1
+`
+
+func (q *Queries) GetTenantByOwnerEmail(ctx context.Context, ownerEmail string) (Tenant, error) {
+	row := q.db.QueryRow(ctx, getTenantByOwnerEmail, ownerEmail)
+	var i Tenant
+	err := row.Scan(
+		&i.ID,
+		&i.Slug,
+		&i.StoreName,
+		&i.OwnerEmail,
+		&i.OwnerPhone,
+		&i.PlanCode,
+		&i.SubscriptionStatus,
+		&i.TrialEndsAt,
+		&i.SubscriptionEndsAt,
+		&i.MediaBytesUsed,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getTenantBySlug = `-- name: GetTenantBySlug :one
 SELECT id, slug, store_name, owner_email, owner_phone, plan_code, subscription_status, trial_ends_at, subscription_ends_at, media_bytes_used, created_at, updated_at FROM tenants
 WHERE slug = $1
@@ -444,6 +507,33 @@ LIMIT 1
 
 func (q *Queries) GetTenantBySlug(ctx context.Context, slug string) (Tenant, error) {
 	row := q.db.QueryRow(ctx, getTenantBySlug, slug)
+	var i Tenant
+	err := row.Scan(
+		&i.ID,
+		&i.Slug,
+		&i.StoreName,
+		&i.OwnerEmail,
+		&i.OwnerPhone,
+		&i.PlanCode,
+		&i.SubscriptionStatus,
+		&i.TrialEndsAt,
+		&i.SubscriptionEndsAt,
+		&i.MediaBytesUsed,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getTenantByStoreName = `-- name: GetTenantByStoreName :one
+SELECT id, slug, store_name, owner_email, owner_phone, plan_code, subscription_status, trial_ends_at, subscription_ends_at, media_bytes_used, created_at, updated_at FROM tenants
+WHERE lower(store_name) = lower($1)
+ORDER BY created_at ASC
+LIMIT 1
+`
+
+func (q *Queries) GetTenantByStoreName(ctx context.Context, storeName string) (Tenant, error) {
+	row := q.db.QueryRow(ctx, getTenantByStoreName, storeName)
 	var i Tenant
 	err := row.Scan(
 		&i.ID,

@@ -22,6 +22,26 @@ SELECT * FROM tenants
 WHERE slug = $1
 LIMIT 1;
 
+-- name: GetTenantByOwnerEmail :one
+SELECT * FROM tenants
+WHERE lower(owner_email) = lower(sqlc.arg(owner_email))
+LIMIT 1;
+
+-- name: GetTenantByStoreName :one
+SELECT * FROM tenants
+WHERE lower(store_name) = lower(sqlc.arg(store_name))
+ORDER BY created_at ASC
+LIMIT 1;
+
+-- name: AttachUserToTenantAsOwner :one
+UPDATE users
+SET tenant_id = sqlc.arg(tenant_id),
+    role = 'OWNER',
+    google_sub = COALESCE(NULLIF(sqlc.arg(google_sub)::text, ''), google_sub),
+    updated_at = NOW()
+WHERE id = sqlc.arg(user_id)
+RETURNING *;
+
 -- name: CreateUser :one
 INSERT INTO users (
     tenant_id,

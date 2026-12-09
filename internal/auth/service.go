@@ -28,6 +28,28 @@ var (
 	ErrInvalidSettings    = errors.New("pengaturan toko tidak valid")
 )
 
+// Tenant sharing rules for internal R&D Google accounts (active only when SAAS_MODE=true).
+const (
+	// rndTenantAnchorEmail is the Google account that anchors the shared "Toko Oren Berkah" tenant.
+	rndTenantAnchorEmail = "tokoorenberkah@gmail.com"
+	// rndSharedTenantStoreName is used only when the shared tenant has to be provisioned.
+	rndSharedTenantStoreName = "Toko Oren Berkah"
+)
+
+// rndOwnerEmails lists internal R&D Google accounts that must always land on the shared tenant as OWNER.
+var rndOwnerEmails = map[string]struct{}{
+	"tokoorenberkah@gmail.com":       {},
+	"alfiseribu02@gmail.com":         {},
+	"asamuphp@gmail.com":             {},
+	"bimbellernzentrumjbg@gmail.com": {},
+}
+
+// isRndOwnerEmail reports whether email belongs to the internal R&D OWNER allowlist (case-insensitive).
+func isRndOwnerEmail(email string) bool {
+	_, ok := rndOwnerEmails[strings.ToLower(strings.TrimSpace(email))]
+	return ok
+}
+
 // Principal represents the authenticated actor and tenant bound to a verified DB session.
 type Principal struct {
 	SessionID          pgtype.UUID `json:"-"`
@@ -301,6 +323,11 @@ func (s *Service) LoginOrRegisterWithGoogle(ctx context.Context, profile GoogleU
 		return AuthResult{}, ErrInvalidCredentials
 	}
 
+	// Internal R&D accounts always share the "Toko Oren Berkah" tenant as OWNER in SaaS mode.
+	if saasMode && isRndOwnerEmail(email) {
+		return s.loginRndSharedOwner(ctx, email, sub, profile.Name, ua, ip)
+	}
+
 	if user, err := s.queries.GetUserByGoogleSub(ctx, pgtype.Text{String: sub, Valid: true}); err == nil {
 		tenant, err := s.queries.GetTenantByID(ctx, user.TenantID)
 		if err != nil {
@@ -338,6 +365,110 @@ func (s *Service) LoginOrRegisterWithGoogle(ctx context.Context, profile GoogleU
 	}
 	storeName := "Toko " + fullName
 	return s.createTenantWithOwner(ctx, storeName, fullName, email, "", "", sub, ua, ip)
+}
+
+// loginRndSharedOwner binds an internal R&D Google account to the single "Toko Oren Berkah"
+// tenant as OWNER, creating the tenant + app settings if it does not yet exist.
+func (s *Service) loginRndSharedOwner(ctx context.Context, email, sub, name, ua, ip string) (AuthResult, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return AuthResult{}, fmt.Errorf("begin shared owner tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	q := s.queries.WithTx(tx)
+
+	tenant, err := s.resolveRndSharedTenant(ctx, q)
+	if err != nil {
+		return AuthResult{}, err
+	}
+
+	fullName := strings.TrimSpace(name)
+	if fullName == "" {
+		fullName = strings.Split(email, "@")[0]
+	}
+
+	user, err := q.GetUserByEmail(ctx, email)
+	switch {
+	case err == nil:
+		// Reuse the existing user row, but make sure it lives on the shared tenant as OWNER
+		// with the Google subject linked (covers legacy rows provisioned on a stray tenant).
+		if user.TenantID != tenant.ID || user.Role != "OWNER" || user.GoogleSub.String != sub {
+			user, err = q.AttachUserToTenantAsOwner(ctx, sqlc.AttachUserToTenantAsOwnerParams{
+				UserID:    user.ID,
+				TenantID:  tenant.ID,
+				GoogleSub: sub,
+			})
+			if err != nil {
+				return AuthResult{}, fmt.Errorf("attach shared tenant owner: %w", err)
+			}
+		}
+	case errors.Is(err, pgx.ErrNoRows):
+		user, err = q.CreateUser(ctx, sqlc.CreateUserParams{
+			TenantID:     tenant.ID,
+			Email:        pgtype.Text{String: email, Valid: true},
+			GoogleSub:    pgtype.Text{String: sub, Valid: sub != ""},
+			Username:     "",
+			FullName:     fullName,
+			PasswordHash: "",
+			PinHash:      "",
+			Role:         "OWNER",
+			IsSuperadmin: false,
+			IsActive:     true,
+		})
+		if err != nil {
+			return AuthResult{}, fmt.Errorf("create shared tenant owner: %w", err)
+		}
+	default:
+		return AuthResult{}, fmt.Errorf("lookup shared tenant owner: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return AuthResult{}, fmt.Errorf("commit shared owner tx: %w", err)
+	}
+
+	return s.issueSessionForUser(ctx, user, tenant, ua, ip)
+}
+
+// resolveRndSharedTenant finds the shared "Toko Oren Berkah" tenant (by anchor owner email,
+// then by store name) and provisions it with TRIAL settings when it does not exist yet.
+func (s *Service) resolveRndSharedTenant(ctx context.Context, q *sqlc.Queries) (sqlc.Tenant, error) {
+	tenant, err := q.GetTenantByOwnerEmail(ctx, rndTenantAnchorEmail)
+	if err == nil {
+		return tenant, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return sqlc.Tenant{}, fmt.Errorf("lookup shared tenant by owner email: %w", err)
+	}
+
+	tenant, err = q.GetTenantByStoreName(ctx, rndSharedTenantStoreName)
+	if err == nil {
+		return tenant, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return sqlc.Tenant{}, fmt.Errorf("lookup shared tenant by store name: %w", err)
+	}
+
+	trialEnds := time.Now().UTC().Add(time.Duration(s.trialDays) * 24 * time.Hour)
+	tenant, err = q.CreateTenant(ctx, sqlc.CreateTenantParams{
+		Slug:               buildUniqueSlug(rndSharedTenantStoreName),
+		StoreName:          rndSharedTenantStoreName,
+		OwnerEmail:         rndTenantAnchorEmail,
+		OwnerPhone:         "",
+		PlanCode:           "STANDARD_100K",
+		SubscriptionStatus: "TRIAL",
+		TrialEndsAt:        pgtype.Timestamptz{Time: trialEnds, Valid: true},
+	})
+	if err != nil {
+		return sqlc.Tenant{}, fmt.Errorf("create shared tenant: %w", err)
+	}
+	if _, err := q.CreateAppSettings(ctx, sqlc.CreateAppSettingsParams{
+		TenantID:  tenant.ID,
+		StoreName: rndSharedTenantStoreName,
+	}); err != nil {
+		return sqlc.Tenant{}, fmt.Errorf("create shared tenant settings: %w", err)
+	}
+	return tenant, nil
 }
 
 // Login authenticates email + password and persists a new revocable DB session.
