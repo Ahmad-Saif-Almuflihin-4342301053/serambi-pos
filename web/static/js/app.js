@@ -790,6 +790,18 @@ function parseRupiahInput(val) {
   return digits ? Math.max(0, parseInt(digits, 10)) : 0;
 }
 
+/**
+ * Tampilan nominal rupiah dengan pemisah ribuan titik (".").
+ * Ekstraksi digitnya sama dengan parseRupiahInput, sehingga nilai terformat
+ * ("12.500") selalu bisa diparse balik menjadi angka bersih (12500).
+ */
+function formatRupiahInput(val) {
+  const raw = typeof val === 'number' ? Math.round(val) : val;
+  const digits = String(raw ?? '').replace(/[^0-9]/g, '');
+  if (!digits) return '';
+  return digits.replace(/^0+(?=\d)/, '').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+}
+
 export function isSameLocalDay(dateA, dateB = new Date()) {
   const a = dateA instanceof Date ? dateA : new Date(dateA);
   const b = dateB instanceof Date ? dateB : new Date(dateB);
@@ -3468,6 +3480,17 @@ export function createPosApp() {
       return Math.max(0, this.cartTotal - this.dpAmountNum);
     },
 
+    /**
+     * Format pemisah ribuan "." saat user mengetik nominal.
+     * Dipakai di template: x-model="form.field" @input="formatMoneyInput(form, 'field')".
+     * Nilai yang disimpan tetap string terformat; parse tetap via parseRupiahInput.
+     */
+    formatMoneyInput(target, key) {
+      if (!target) return;
+      const next = formatRupiahInput(target[key]);
+      if (target[key] !== next) target[key] = next;
+    },
+
     get staffCashExceedsLimit() {
       return this.role === 'STAFF' && this.cartTotal > this.store.cashApprovalLimit;
     },
@@ -5661,7 +5684,7 @@ export function createPosApp() {
         rack: product.rack || 'RAK A1',
         stock: product.stock,
         base_unit: product.base_unit,
-        cost_price: String(product.cost_price ?? 0),
+        cost_price: formatRupiahInput(product.cost_price ?? 0),
         min_stock: String(product.min_stock ?? 0),
         is_active: product.is_active !== false,
         track_expiry: Boolean(product.track_expiry),
@@ -5671,8 +5694,8 @@ export function createPosApp() {
           code: b.code || '',
           expiry_date: b.expiry_date || '',
           remaining_qty: String(b.remaining_qty ?? 0),
-          unit_cost: String(b.unit_cost ?? product.cost_price ?? 0),
-          sell_price: b.sell_price ? String(b.sell_price) : '',
+          unit_cost: formatRupiahInput(b.unit_cost ?? product.cost_price ?? 0),
+          sell_price: b.sell_price ? formatRupiahInput(b.sell_price) : '',
           notes: b.notes || '',
           received_at: b.received_at || new Date().toISOString(),
         })),
@@ -5680,9 +5703,9 @@ export function createPosApp() {
           unit: u.unit,
           conversion: String(u.conversion ?? 1),
           barcode: u.barcode || null,
-          retail_price: String(u.retail_price ?? ''),
+          retail_price: formatRupiahInput(u.retail_price ?? ''),
           wholesale_min_qty: u.wholesale_min_qty ? String(u.wholesale_min_qty) : '',
-          wholesale_price: u.wholesale_price ? String(u.wholesale_price) : '',
+          wholesale_price: u.wholesale_price ? formatRupiahInput(u.wholesale_price) : '',
         })),
         error: '',
       };
@@ -5783,7 +5806,7 @@ export function createPosApp() {
         product_id: target.id,
         unit_name: defaultUnit,
         qty: '',
-        unit_buy_price: String(Math.round((target.cost_price || 0) * defaultConv)),
+        unit_buy_price: formatRupiahInput(Math.round((target.cost_price || 0) * defaultConv)),
         sell_price: '',
         expiry_date: '',
         notes: '',
@@ -5823,7 +5846,7 @@ export function createPosApp() {
       const firstUnit = prod.units?.[0];
       this.stockInForm.unit_name = firstUnit ? firstUnit.unit : prod.base_unit;
       const conv = firstUnit ? Number(firstUnit.conversion || 1) : 1;
-      this.stockInForm.unit_buy_price = String(Math.round((prod.cost_price || 0) * conv));
+      this.stockInForm.unit_buy_price = formatRupiahInput(Math.round((prod.cost_price || 0) * conv));
       this.stockInForm.sell_price = '';
       this.stockInForm.expiry_date = '';
       this.stockInForm.notes = '';
@@ -5834,7 +5857,7 @@ export function createPosApp() {
       const prod = this.stockInSelectedProduct;
       const unitObj = this.stockInSelectedUnit;
       if (!prod || !unitObj) return;
-      this.stockInForm.unit_buy_price = String(
+      this.stockInForm.unit_buy_price = formatRupiahInput(
         Math.round((prod.cost_price || 0) * Number(unitObj.conversion || 1))
       );
     },
