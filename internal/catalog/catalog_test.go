@@ -422,3 +422,246 @@ func TestStockInShadowModeReportsDriftWithoutBlocking(t *testing.T) {
 		t.Fatalf("expected stok 81.235 (pembulatan lama dipertahankan), got %.3f", after.Stock)
 	}
 }
+
+// --- Tahap 2 (#3): mode enforce menormalkan payload impor iPOS ---
+
+func TestCatalogEnforceModeNormalizesIposPayload(t *testing.T) {
+	_, authSvc, catSvc := openCatalogTestEnv(t)
+	ctx := context.Background()
+	owner, err := authSvc.RegisterTenantOwner(ctx, auth.RegisterInput{
+		StoreName: "Toko Enforce",
+		FullName:  "Owner Enforce",
+		Email:     fmt.Sprintf("enforce-%d@serambi.test", time.Now().UnixNano()),
+		Password:  "password-kuat-123",
+	})
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+
+	t.Setenv("CATALOG_STRANGLE_MODE", "enforce")
+	logs := captureShadowLogs(t)
+
+	created, err := catSvc.CreateProduct(ctx, owner.Principal.TenantID, owner.Principal.UserID, catalog.SaveProductInput{
+		Name:        "  Kopi  Sachet   Susu ",
+		SKU:         "KP 001",
+		Alias:       " Kopi\nSusu  ",
+		Rack:        " etalase  b2 ",
+		CostPrice:   1150.123456,
+		TrackExpiry: true,
+		Batches: []catalog.BatchInput{
+			{Code: "KP  01", ExpiryDate: "01/03/2027", RemainingQty: 10, UnitCost: 1150.123456},
+		},
+		Units: []catalog.UnitPayload{
+			{Unit: " pcs ", Conversion: 1, RetailPrice: 1500, Barcode: strPtr("8998 8998")},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateProduct enforce-mode: %v", err)
+	}
+
+	if created.Name != "Kopi Sachet Susu" {
+		t.Fatalf("nama harus dinormalisasi: got %q", created.Name)
+	}
+	if created.SKU != "KP001" {
+		t.Fatalf("SKU harus kanonik tanpa spasi: got %q", created.SKU)
+	}
+	if created.Alias != "Kopi Susu" {
+		t.Fatalf("alias harus dinormalisasi: got %q", created.Alias)
+	}
+	if created.Rack != "ETALASE B2" {
+		t.Fatalf("rak harus huruf besar & spasi tunggal: got %q", created.Rack)
+	}
+	if math.Abs(created.CostPrice-1150.1235) > 0.0001 {
+		t.Fatalf("HPP harus dibulatkan 4 desimal: got %v", created.CostPrice)
+	}
+	if len(created.Units) != 1 || created.Units[0].Unit != "PCS" {
+		t.Fatalf("nama satuan harus kanonik: %+v", created.Units)
+	}
+	if created.Units[0].Barcode == nil || *created.Units[0].Barcode != "89988998" {
+		t.Fatalf("barcode harus tanpa spasi: %+v", created.Units[0].Barcode)
+	}
+	if len(created.Batches) != 1 {
+		t.Fatalf("expected 1 batch, got %d", len(created.Batches))
+	}
+	if created.Batches[0].Code != "KP 01" {
+		t.Fatalf("kode batch harus dinormalisasi: got %q", created.Batches[0].Code)
+	}
+	if created.Batches[0].ExpiryDate != "2027-03-01" {
+		t.Fatalf("expiry DD/MM/YYYY harus dikonversi: got %q", created.Batches[0].ExpiryDate)
+	}
+	if math.Abs(created.Batches[0].UnitCost-1150.1235) > 0.0001 {
+		t.Fatalf("unit_cost batch harus 4 desimal: got %v", created.Batches[0].UnitCost)
+	}
+	if created.Stock != 10 {
+		t.Fatalf("stok harus mengikuti total batch: got %.3f", created.Stock)
+	}
+
+	// Temuan drift tetap dicatat sebagai warning agar operator bisa audit.
+	if !strings.Contains(logs.String(), "normalisasi whitespace") {
+		t.Fatalf("expected warning normalisasi pada mode enforce, got: %s", logs.String())
+	}
+
+	// Kontrak JSON view tidak boleh bertambah field diagnostik.
+	raw, err := json.Marshal(created)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var view map[string]any
+	if err := json.Unmarshal(raw, &view); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	for _, forbidden := range []string{"warnings", "findings", "shadow"} {
+		if _, ok := view[forbidden]; ok {
+			t.Fatalf("mode enforce menambah field %q pada kontrak JSON: %s", forbidden, raw)
+		}
+	}
+	if _, ok := view["cost_price"]; !ok {
+		t.Fatalf("kontrak JSON OWNER harus tetap memuat cost_price: %s", raw)
+	}
+}
+
+func TestCatalogEnforceModeStockInUnitHppAndPriceConsistency(t *testing.T) {
+	_, authSvc, catSvc := openCatalogTestEnv(t)
+	ctx := context.Background()
+	owner, err := authSvc.RegisterTenantOwner(ctx, auth.RegisterInput{
+		StoreName: "Toko Enforce Stok",
+		FullName:  "Owner Enforce Stok",
+		Email:     fmt.Sprintf("enforce-stok-%d@serambi.test", time.Now().UnixNano()),
+		Password:  "password-kuat-123",
+	})
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+
+	t.Setenv("CATALOG_STRANGLE_MODE", "enforce")
+	captureShadowLogs(t)
+
+	prod, err := catSvc.CreateProduct(ctx, owner.Principal.TenantID, owner.Principal.UserID, catalog.SaveProductInput{
+		Name: "Kopi Sachet Susu",
+		Units: []catalog.UnitPayload{
+			{Unit: "PCS", Conversion: 1, RetailPrice: 1500},
+			{Unit: "RENTENG", Conversion: 3, RetailPrice: 4500},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateProduct: %v", err)
+	}
+	prodUUID, _ := db.ParseUUID(prod.ID)
+
+	// Satuan tak dikenal harus ditolak, bukan diam-diam dikonversi 1:1.
+	if _, err := catSvc.StockIn(ctx, owner.Principal.TenantID, owner.Principal.UserID, prodUUID, catalog.StockInInput{
+		UnitName: "DUS", Qty: 1, UnitBuyPrice: 1000,
+	}); err == nil || !strings.Contains(err.Error(), "tidak dikenal") {
+		t.Fatalf("expected satuan tak dikenal ditolak, got %v", err)
+	}
+
+	// Nama satuan dengan spasi ganda / huruf kecil tetap mengenai konversi yang benar.
+	afterPcs, err := catSvc.StockIn(ctx, owner.Principal.TenantID, owner.Principal.UserID, prodUUID, catalog.StockInInput{
+		UnitName: "  pcs  ", Qty: 5, UnitBuyPrice: 1200, SellPrice: 600,
+	})
+	if err != nil {
+		t.Fatalf("StockIn PCS: %v", err)
+	}
+	if afterPcs.Stock != 5 {
+		t.Fatalf("expected stok 5, got %.3f", afterPcs.Stock)
+	}
+	if math.Abs(afterPcs.CostPrice-1200) > 0.0001 {
+		t.Fatalf("expected HPP 1200, got %v", afterPcs.CostPrice)
+	}
+
+	// HPP satuan dasar memakai presisi NUMERIC(14,4): Rp 1.000 / 3 = 333,3333.
+	afterRenteng, err := catSvc.StockIn(ctx, owner.Principal.TenantID, owner.Principal.UserID, prodUUID, catalog.StockInInput{
+		UnitName: "renteng", Qty: 1, UnitBuyPrice: 1000,
+	})
+	if err != nil {
+		t.Fatalf("StockIn RENTENG: %v", err)
+	}
+	if afterRenteng.Stock != 8 {
+		t.Fatalf("expected stok 8 (5 PCS + 1 RENTENG x3), got %.3f", afterRenteng.Stock)
+	}
+	if math.Abs(afterRenteng.CostPrice-333.3333) > 0.0001 {
+		t.Fatalf("expected HPP 333,3333 (4 desimal), got %v", afterRenteng.CostPrice)
+	}
+
+	// Harga jual satuan dasar tersebar konsisten ke semua satuan (x konversi).
+	wantRetail := map[string]int64{"PCS": 600, "RENTENG": 1800}
+	for _, u := range afterRenteng.Units {
+		want, ok := wantRetail[u.Unit]
+		if !ok {
+			continue
+		}
+		if u.RetailPrice != want {
+			t.Fatalf("harga jual satuan %s harus %d, got %d", u.Unit, want, u.RetailPrice)
+		}
+	}
+}
+
+func TestCatalogEnforceModeCanonicalSkuIsTenantScoped(t *testing.T) {
+	_, authSvc, catSvc := openCatalogTestEnv(t)
+	ctx := context.Background()
+	suffix := time.Now().UnixNano()
+
+	tokoA, err := authSvc.RegisterTenantOwner(ctx, auth.RegisterInput{
+		StoreName: "Toko Kanonik A",
+		FullName:  "Owner Kanonik A",
+		Email:     fmt.Sprintf("kanonik-a-%d@serambi.test", suffix),
+		Password:  "password-kuat-123",
+	})
+	if err != nil {
+		t.Fatalf("register A: %v", err)
+	}
+	tokoB, err := authSvc.RegisterTenantOwner(ctx, auth.RegisterInput{
+		StoreName: "Toko Kanonik B",
+		FullName:  "Owner Kanonik B",
+		Email:     fmt.Sprintf("kanonik-b-%d@serambi.test", suffix),
+		Password:  "password-kuat-123",
+	})
+	if err != nil {
+		t.Fatalf("register B: %v", err)
+	}
+
+	t.Setenv("CATALOG_STRANGLE_MODE", "enforce")
+	captureShadowLogs(t)
+	units := []catalog.UnitPayload{{Unit: "PCS", Conversion: 1, RetailPrice: 1500}}
+
+	prodA, err := catSvc.CreateProduct(ctx, tokoA.Principal.TenantID, tokoA.Principal.UserID, catalog.SaveProductInput{
+		Name: "Kopi A", SKU: "KP 001", Units: units,
+	})
+	if err != nil {
+		t.Fatalf("CreateProduct A: %v", err)
+	}
+	prodB, err := catSvc.CreateProduct(ctx, tokoB.Principal.TenantID, tokoB.Principal.UserID, catalog.SaveProductInput{
+		Name: "Kopi B", SKU: "KP-001", Units: units,
+	})
+	if err != nil {
+		t.Fatalf("SKU kanonik yang sama harus boleh lintas tenant: %v", err)
+	}
+	if prodA.SKU != "KP001" || prodB.SKU != "KP001" {
+		t.Fatalf("expected SKU kanonik KP001 pada kedua tenant, got %q & %q", prodA.SKU, prodB.SKU)
+	}
+
+	listB, _, err := catSvc.ListProducts(ctx, tokoB.Principal.TenantID, "OWNER")
+	if err != nil {
+		t.Fatalf("ListProducts B: %v", err)
+	}
+	jsonB, _ := json.Marshal(listB)
+	if len(listB) != 1 || !strings.Contains(string(jsonB), "Kopi B") || strings.Contains(string(jsonB), "Kopi A") {
+		t.Fatalf("katalog tenant B bocor / tidak terisolasi: %s", string(jsonB))
+	}
+
+	// SKU kanonik duplikat dalam tenant yang sama harus ditolak.
+	if _, err := catSvc.CreateProduct(ctx, tokoA.Principal.TenantID, tokoA.Principal.UserID, catalog.SaveProductInput{
+		Name: "Kopi A Dua", SKU: "kp001", Units: units,
+	}); !errors.Is(err, catalog.ErrDuplicateSKU) {
+		t.Fatalf("expected ErrDuplicateSKU untuk SKU kanonik duplikat, got %v", err)
+	}
+
+	listA, _, err := catSvc.ListProducts(ctx, tokoA.Principal.TenantID, "OWNER")
+	if err != nil {
+		t.Fatalf("ListProducts A: %v", err)
+	}
+	jsonA, _ := json.Marshal(listA)
+	if len(listA) != 1 || !strings.Contains(string(jsonA), "Kopi A") {
+		t.Fatalf("katalog tenant A tidak boleh berubah: %s", string(jsonA))
+	}
+}

@@ -10,12 +10,15 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-// Tahap 1 strangler pattern (#3): kumpulan helper murni untuk normalisasi &
-// validasi input katalog. Mulai Tahap 1, helper dipanggil dari jalur produksi
-// (CreateProduct, UpdateProduct, StockIn) melalui productFindings /
-// stockInFindings di service.go, tetapi hanya dalam mode shadow
-// (CATALOG_STRANGLE_MODE=shadow): temuan dicatat sebagai warning tanpa
-// memblokir atau mengubah data yang masuk. Mode enforce diaktifkan di Tahap 2.
+// Strangler pattern (#3): kumpulan helper murni untuk normalisasi & validasi
+// input katalog. Helper dipanggil dari jalur produksi (CreateProduct,
+// UpdateProduct, StockIn) melalui productFindings / stockInFindings di
+// service.go dengan tiga tingkatan rollout (CATALOG_STRANGLE_MODE):
+//   - off     : perilaku lama, tanpa pemeriksaan apa pun (default).
+//   - shadow  : temuan dicatat sebagai warning, data sama sekali tidak diubah.
+//   - enforce : temuan dicatat sebagai warning DAN payload dirapikan ke bentuk
+//     kanonik kolom basis data (nama, SKU/barcode, HPP 4 desimal, tanggal EXP
+//     longgar iPOS). Kontrak JSON view tidak bertambah field.
 
 // strangleMode mengatur sejauh mana normalisasi input katalog diberlakukan.
 type strangleMode string
@@ -106,4 +109,95 @@ func parseFlexibleDate(s string) (pgtype.Date, error) {
 		}
 	}
 	return pgtype.Date{}, fmt.Errorf("expiry_date tidak dikenali: %q (contoh valid: 2027-03-01 atau 01/03/2027)", trimmed)
+}
+
+// --- Tahap 2 (#3): penerapan normalisasi pada mode enforce ---
+
+// active melaporkan apakah mode memeriksa drift normalisasi (shadow & enforce).
+func (m strangleMode) active() bool {
+	return m == strangleShadow || m == strangleEnforce
+}
+
+// enforcing melaporkan apakah mode merapikan payload dan menolak data yang
+// tidak bisa dirapikan secara deterministik (mis. satuan jual tak dikenal
+// pada stok masuk).
+func (m strangleMode) enforcing() bool {
+	return m == strangleEnforce
+}
+
+// normalizeUnitName menghasilkan kunci pembanding nama satuan yang setara
+// dengan bentuk simpanan validateUnits (huruf besar, spasi tunggal).
+func normalizeUnitName(s string) string {
+	return strings.ToUpper(normalizeName(s))
+}
+
+// parseExpiryForMode memilih parser tanggal kedaluwarsa menurut mode. Mode
+// enforce menerima format longgar hasil ekspor iPOS (DD/MM/YYYY); mode off &
+// shadow tetap memakai parser ISO lama supaya perilaku produksi tidak berubah
+// sebelum flag dinaikkan bertahap.
+func parseExpiryForMode(raw string, mode strangleMode) (pgtype.Date, error) {
+	if mode.enforcing() {
+		return parseFlexibleDate(raw)
+	}
+	return parseNullableDate(raw)
+}
+
+// normalizeSaveProductInput menyalin payload produk ke bentuk kanonik basis
+// data (nama/alias tanpa whitespace ganda, SKU & barcode tanpa
+// spasi/tanda hubung, HPP 4 desimal non-negatif) tanpa menyentuh nilai milik
+// pemanggil. Hanya dipakai pada mode enforce; mode off & shadow tidak
+// memanggil helper ini sama sekali.
+func normalizeSaveProductInput(in SaveProductInput) SaveProductInput {
+	out := in
+	out.Name = normalizeName(in.Name)
+	out.Alias = normalizeName(in.Alias)
+	out.SKU = strings.ToUpper(normalizeBarcode(in.SKU))
+	out.Rack = strings.ToUpper(normalizeName(in.Rack))
+	if out.CostPrice < 0 {
+		out.CostPrice = 0
+	}
+	out.CostPrice = roundCost4(out.CostPrice)
+	out.Units = normalizeUnits(in.Units)
+	out.Batches = normalizeBatches(in.Batches)
+	return out
+}
+
+// normalizeUnits merapikan nama satuan & barcode satuan agar cocok dengan
+// index unik barcode per tenant. Barcode yang menjadi kosong setelah
+// normalisasi dibuat NULL.
+func normalizeUnits(units []UnitPayload) []UnitPayload {
+	if len(units) == 0 {
+		return units
+	}
+	out := make([]UnitPayload, len(units))
+	for i, u := range units {
+		u.Unit = normalizeUnitName(u.Unit)
+		if u.Barcode != nil {
+			if code := normalizeBarcode(*u.Barcode); code != "" {
+				u.Barcode = &code
+			} else {
+				u.Barcode = nil
+			}
+		}
+		out[i] = u
+	}
+	return out
+}
+
+// normalizeBatches merapikan kode batch (whitespace) dan HPP batch ke 4
+// desimal sesuai kolom NUMERIC(14,4); HPP <= 0 tetap dibiarkan agar jalur
+// fallback defaultCost di replaceBatches tetap berjalan.
+func normalizeBatches(batches []BatchInput) []BatchInput {
+	if len(batches) == 0 {
+		return batches
+	}
+	out := make([]BatchInput, len(batches))
+	for i, b := range batches {
+		b.Code = normalizeName(b.Code)
+		if b.UnitCost > 0 {
+			b.UnitCost = roundCost4(b.UnitCost)
+		}
+		out[i] = b
+	}
+	return out
 }

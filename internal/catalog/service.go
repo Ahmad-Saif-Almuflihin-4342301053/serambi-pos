@@ -286,17 +286,23 @@ func (s *Service) ProductsETag(ctx context.Context, tenantID pgtype.UUID, role s
 
 // CreateProduct inserts a new product, its multi-units, and optional expiry batches atomically.
 func (s *Service) CreateProduct(ctx context.Context, tenantID, actorID pgtype.UUID, in SaveProductInput) (ProductOwnerView, error) {
+	mode := catalogStrangleMode()
 	name := strings.TrimSpace(in.Name)
 	if name == "" {
 		return ProductOwnerView{}, errors.New("nama barang wajib diisi")
 	}
+
+	if mode.active() {
+		s.reportShadowFindings("create product", s.productFindings(ctx, tenantID, pgtype.UUID{}, in, mode))
+	}
+	if mode.enforcing() {
+		in = normalizeSaveProductInput(in)
+		name = in.Name
+	}
+
 	baseUnit, cleanUnits, err := validateUnits(in.Units)
 	if err != nil {
 		return ProductOwnerView{}, err
-	}
-
-	if catalogStrangleMode() == strangleShadow {
-		s.reportShadowFindings("create product", s.productFindings(ctx, tenantID, pgtype.UUID{}, in))
 	}
 
 	stock := math.Max(0, roundQty3(in.Stock))
@@ -357,7 +363,7 @@ func (s *Service) CreateProduct(ctx context.Context, tenantID, actorID pgtype.UU
 	}
 
 	if len(in.Batches) > 0 {
-		if err := replaceBatches(ctx, q, tenantID, prod.ID, in.CostPrice, in.Batches); err != nil {
+		if err := replaceBatches(ctx, q, tenantID, prod.ID, in.CostPrice, in.Batches, mode); err != nil {
 			return ProductOwnerView{}, err
 		}
 	}
@@ -386,13 +392,19 @@ func (s *Service) UpdateProduct(ctx context.Context, tenantID, productID pgtype.
 	if name == "" {
 		return ProductOwnerView{}, errors.New("nama barang wajib diisi")
 	}
+
+	mode := catalogStrangleMode()
+	if mode.active() {
+		s.reportShadowFindings("update product", s.productFindings(ctx, tenantID, productID, in, mode))
+	}
+	if mode.enforcing() {
+		in = normalizeSaveProductInput(in)
+		name = in.Name
+	}
+
 	baseUnit, cleanUnits, err := validateUnits(in.Units)
 	if err != nil {
 		return ProductOwnerView{}, err
-	}
-
-	if catalogStrangleMode() == strangleShadow {
-		s.reportShadowFindings("update product", s.productFindings(ctx, tenantID, productID, in))
 	}
 
 	tx, err := s.pool.Begin(ctx)
@@ -462,7 +474,7 @@ func (s *Service) UpdateProduct(ctx context.Context, tenantID, productID pgtype.
 		}); err != nil {
 			return ProductOwnerView{}, fmt.Errorf("clear batches: %w", err)
 		}
-		if err := replaceBatches(ctx, q, tenantID, productID, in.CostPrice, in.Batches); err != nil {
+		if err := replaceBatches(ctx, q, tenantID, productID, in.CostPrice, in.Batches, mode); err != nil {
 			return ProductOwnerView{}, err
 		}
 	}
@@ -478,8 +490,9 @@ func (s *Service) StockIn(ctx context.Context, tenantID, actorID, productID pgty
 	if in.Qty <= 0 {
 		return ProductOwnerView{}, errors.New("jumlah stok masuk harus > 0")
 	}
-	if catalogStrangleMode() == strangleShadow {
-		s.reportShadowFindings("stock in", stockInFindings(in))
+	mode := catalogStrangleMode()
+	if mode.active() {
+		s.reportShadowFindings("stock in", stockInFindings(in, mode))
 	}
 
 	tx, err := s.pool.Begin(ctx)
@@ -508,12 +521,31 @@ func (s *Service) StockIn(ctx context.Context, tenantID, actorID, productID pgty
 		return ProductOwnerView{}, fmt.Errorf("list product units: %w", err)
 	}
 
+	// Nama satuan dibandingkan dalam bentuk kanonik (huruf besar, satu spasi)
+	// supaya input kasir " pcs " / "PCS" / "Pcs" tidak jatuh ke konversi 1:1
+	// yang keliru. Satuan tak dikenal ditolak pada mode enforce dan dilaporkan
+	// sebagai warning pada mode shadow; mode off mempertahankan perilaku lama.
+	requestedUnit := normalizeUnitName(in.UnitName)
 	conv := 1.0
+	matched := requestedUnit == ""
 	for _, u := range units {
-		if strings.EqualFold(u.UnitName, strings.TrimSpace(in.UnitName)) {
+		if normalizeUnitName(u.UnitName) == requestedUnit {
 			conv = db.FloatFromNumeric(u.ConversionQty)
+			matched = true
 			break
 		}
+	}
+	if !matched {
+		available := make([]string, 0, len(units))
+		for _, u := range units {
+			available = append(available, u.UnitName)
+		}
+		msg := fmt.Sprintf("satuan %q tidak dikenal untuk barang %q (satuan tersedia: %s)",
+			in.UnitName, prod.Name, strings.Join(available, ", "))
+		if mode.enforcing() {
+			return ProductOwnerView{}, errors.New(msg)
+		}
+		s.reportShadowFindings("stock in", []string{msg})
 	}
 	if conv <= 0 {
 		conv = 1
@@ -523,17 +555,24 @@ func (s *Service) StockIn(ctx context.Context, tenantID, actorID, productID pgty
 	oldCost := db.FloatFromNumeric(prod.CostPrice)
 	newUnitCost := oldCost
 	if in.UnitBuyPrice > 0 {
-		newUnitCost = math.Round(float64(in.UnitBuyPrice) / conv)
+		perBase := float64(in.UnitBuyPrice) / conv
+		if mode.enforcing() {
+			// HPP satuan dasar disimpan NUMERIC(14,4); pembulatan rupiah bulat
+			// hanya dipertahankan pada mode off/shadow agar perilaku lama sama.
+			newUnitCost = roundCost4(perBase)
+		} else {
+			newUnitCost = math.Round(perBase)
+		}
 	}
 
 	var batchID pgtype.UUID
 	if prod.TrackExpiry || strings.TrimSpace(in.ExpiryDate) != "" {
-		expDate, err := parseNullableDate(in.ExpiryDate)
+		expDate, err := parseExpiryForMode(in.ExpiryDate, mode)
 		if err != nil {
 			return ProductOwnerView{}, err
 		}
 		if prod.TrackExpiry && !expDate.Valid {
-			return ProductOwnerView{}, errors.New("barang berkadaluarsa wajib diisi tanggal EXP (YYYY-MM-DD)")
+			return ProductOwnerView{}, errors.New("barang berkadaluarsa wajib diisi tanggal EXP (YYYY-MM-DD atau DD/MM/YYYY)")
 		}
 		var customSell pgtype.Int8
 		if in.SellPrice > 0 {
@@ -571,6 +610,9 @@ func (s *Service) StockIn(ctx context.Context, tenantID, actorID, productID pgty
 	if in.SellPrice > 0 {
 		for _, u := range units {
 			uConv := db.FloatFromNumeric(u.ConversionQty)
+			if uConv <= 0 {
+				continue
+			}
 			nextRetail := int64(math.Round(float64(in.SellPrice) * uConv))
 			if err := q.UpdateProductUnitRetailPrice(ctx, sqlc.UpdateProductUnitRetailPriceParams{
 				ID:          u.ID,
@@ -953,9 +995,9 @@ func syncUnits(ctx context.Context, q *sqlc.Queries, tenantID, productID pgtype.
 	return nil
 }
 
-func replaceBatches(ctx context.Context, q *sqlc.Queries, tenantID, productID pgtype.UUID, defaultCost float64, batches []BatchInput) error {
+func replaceBatches(ctx context.Context, q *sqlc.Queries, tenantID, productID pgtype.UUID, defaultCost float64, batches []BatchInput, mode strangleMode) error {
 	for idx, b := range batches {
-		expDate, err := parseNullableDate(b.ExpiryDate)
+		expDate, err := parseExpiryForMode(b.ExpiryDate, mode)
 		if err != nil {
 			return err
 		}
@@ -966,6 +1008,9 @@ func replaceBatches(ctx context.Context, q *sqlc.Queries, tenantID, productID pg
 		uCost := b.UnitCost
 		if uCost <= 0 {
 			uCost = defaultCost
+		}
+		if mode.enforcing() {
+			uCost = roundCost4(uCost)
 		}
 		var customSell pgtype.Int8
 		if b.SellPrice != nil && *b.SellPrice > 0 {
@@ -1042,13 +1087,20 @@ func isUniqueErr(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
-// --- Tahap 1 (#3): normalisasi & validasi katalog dalam mode shadow ---
+// --- Tahap 2 (#3): normalisasi & validasi katalog (shadow & enforce) ---
 //
 // CATALOG_STRANGLE_MODE=shadow membuat CreateProduct, UpdateProduct, dan StockIn
 // memeriksa payload dengan helper normalize.go lalu mencatat temuan sebagai
 // warning slog. Tidak ada nilai yang diubah dan tidak ada request yang ditolak,
 // sehingga data iPOS yang masuk bertahap tetap diproses persis seperti
 // sebelumnya (zero-domino) dan kontrak JSON tidak bertambah field.
+//
+// CATALOG_STRANGLE_MODE=enforce mencatat temuan yang sama, lalu merapikan
+// payload ke bentuk kanonik kolom basis data (nama/alias, SKU & barcode, HPP 4
+// desimal, tanggal EXP longgar iPOS) dan hanya menolak data yang tidak dapat
+// dirapikan secara deterministik (satuan jual tak dikenal saat stok masuk).
+// Nama barang kembar tetap dilaporkan sebagai warning, tidak diblokir, agar
+// impor bertahap iPOS tidak terhenti sebelum owner meninjau katalognya.
 
 // reportShadowFindings mencetak temuan shadow sebagai warning; tanpa temuan
 // tidak ada log yang ditulis sama sekali.
@@ -1061,7 +1113,7 @@ func (s *Service) reportShadowFindings(action string, findings []string) {
 // productFindings membandingkan payload produk dengan hasil normalisasi baku
 // tanpa menyentuh payload. excludeID diabaikan saat memeriksa duplikat nama
 // (dipakai UpdateProduct supaya produk tidak dianggap duplikat dirinya).
-func (s *Service) productFindings(ctx context.Context, tenantID, excludeID pgtype.UUID, in SaveProductInput) []string {
+func (s *Service) productFindings(ctx context.Context, tenantID, excludeID pgtype.UUID, in SaveProductInput, mode strangleMode) []string {
 	findings := make([]string, 0, 4)
 	add := func(format string, args ...any) {
 		findings = append(findings, fmt.Sprintf(format, args...))
@@ -1070,40 +1122,75 @@ func (s *Service) productFindings(ctx context.Context, tenantID, excludeID pgtyp
 	if norm := normalizeName(in.Name); norm != strings.TrimSpace(in.Name) {
 		add("name %q perlu normalisasi whitespace menjadi %q", in.Name, norm)
 	}
-	if norm := normalizeBarcode(in.SKU); norm != strings.TrimSpace(in.SKU) {
-		add("sku %q mengandung spasi/tanda hubung; index unik memakai %q", in.SKU, norm)
+	if skuNorm := strings.ToUpper(normalizeBarcode(in.SKU)); skuNorm != strings.TrimSpace(in.SKU) {
+		add("sku %q akan disimpan dalam bentuk kanonik %q (spasi/tanda hubung dibuang, huruf besar)", in.SKU, skuNorm)
 	}
 	if norm := normalizeName(in.Alias); norm != strings.TrimSpace(in.Alias) {
 		add("alias %q perlu normalisasi whitespace menjadi %q", in.Alias, norm)
 	}
-	if roundCost4(in.CostPrice) != in.CostPrice {
+	if in.CostPrice < 0 {
+		add("cost_price %v negatif akan di-clamp menjadi 0", in.CostPrice)
+	} else if roundCost4(in.CostPrice) != in.CostPrice {
 		add("cost_price %v perlu pembulatan 4 desimal menjadi %v", in.CostPrice, roundCost4(in.CostPrice))
 	}
 	if in.Stock < 0 || in.MinStock < 0 {
 		add("stok/min_stok negatif akan di-clamp menjadi 0")
 	}
 
+	seenBarcode := make(map[string]string, len(in.Units))
 	for _, u := range in.Units {
+		unitLabel := strings.ToUpper(strings.TrimSpace(u.Unit))
+		if u.WholesalePrice != nil {
+			switch {
+			case *u.WholesalePrice < 0:
+				add("harga grosir satuan %s %d negatif akan diabaikan", unitLabel, *u.WholesalePrice)
+			case u.RetailPrice > 0 && *u.WholesalePrice >= u.RetailPrice:
+				add("harga grosir satuan %s (Rp %d) tidak lebih murah dari harga jual (Rp %d)",
+					unitLabel, *u.WholesalePrice, u.RetailPrice)
+			}
+		}
 		if u.Barcode == nil {
 			continue
 		}
 		raw := strings.TrimSpace(*u.Barcode)
-		if raw != "" && normalizeBarcode(raw) != raw {
+		if raw == "" {
+			continue
+		}
+		key := normalizeBarcode(raw)
+		if prev, dup := seenBarcode[key]; dup {
+			add("barcode %q pada satuan %s sama dengan satuan %s; index unik per tenant akan menolaknya",
+				raw, unitLabel, prev)
+		} else {
+			seenBarcode[key] = unitLabel
+		}
+		if key != raw {
 			add("barcode satuan %s %q mengandung spasi/tanda hubung; index unik memakai %q",
-				strings.ToUpper(strings.TrimSpace(u.Unit)), *u.Barcode, normalizeBarcode(raw))
+				unitLabel, *u.Barcode, key)
 		}
 	}
 
+	seenBatchCode := make(map[string]int, len(in.Batches))
 	for i, b := range in.Batches {
 		label := fmt.Sprintf("batch ke-%d", i+1)
-		if code := strings.TrimSpace(b.Code); code != "" && normalizeName(code) != code {
-			add("%s code %q perlu normalisasi whitespace menjadi %q", label, b.Code, normalizeName(code))
+		if code := strings.TrimSpace(b.Code); code != "" {
+			if normalizeName(code) != code {
+				add("%s code %q perlu normalisasi whitespace menjadi %q", label, b.Code, normalizeName(code))
+			}
+			if prev, dup := seenBatchCode[code]; dup {
+				add("%s code %q duplikat dengan batch ke-%d pada payload yang sama", label, code, prev)
+			} else {
+				seenBatchCode[code] = i + 1
+			}
 		}
 		if exp := strings.TrimSpace(b.ExpiryDate); exp != "" {
 			if _, err := parseFlexibleDate(b.ExpiryDate); err != nil {
 				add("%s %v", label, err)
 			} else if _, err := parseNullableDate(b.ExpiryDate); err != nil {
-				add("%s expiry_date %q memakai format non-ISO (DD/MM/YYYY); saat ini ditolak", label, b.ExpiryDate)
+				if mode.enforcing() {
+					add("%s expiry_date %q format non-ISO (DD/MM/YYYY) akan dikonversi otomatis", label, b.ExpiryDate)
+				} else {
+					add("%s expiry_date %q memakai format non-ISO (DD/MM/YYYY); saat ini ditolak", label, b.ExpiryDate)
+				}
 			}
 		}
 		if roundCost4(b.UnitCost) != b.UnitCost {
@@ -1134,7 +1221,7 @@ func (s *Service) productFindings(ctx context.Context, tenantID, excludeID pgtyp
 
 // stockInFindings memeriksa drift normalisasi pada payload stok masuk tanpa
 // mengubah nilai yang diproses.
-func stockInFindings(in StockInInput) []string {
+func stockInFindings(in StockInInput, mode strangleMode) []string {
 	findings := make([]string, 0, 2)
 	add := func(format string, args ...any) {
 		findings = append(findings, fmt.Sprintf(format, args...))
@@ -1143,6 +1230,12 @@ func stockInFindings(in StockInInput) []string {
 	if norm := normalizeName(in.UnitName); norm != strings.TrimSpace(in.UnitName) {
 		add("unit_name %q perlu normalisasi whitespace menjadi %q", in.UnitName, norm)
 	}
+	if in.UnitBuyPrice < 0 {
+		add("unit_buy_price %d negatif akan diabaikan (HPP lama dipertahankan)", in.UnitBuyPrice)
+	}
+	if in.SellPrice < 0 {
+		add("sell_price %d negatif akan diabaikan", in.SellPrice)
+	}
 	if roundQty3(in.Qty) != in.Qty {
 		add("qty %v akan dibulatkan menjadi %.3f", in.Qty, roundQty3(in.Qty))
 	}
@@ -1150,7 +1243,11 @@ func stockInFindings(in StockInInput) []string {
 		if _, err := parseFlexibleDate(in.ExpiryDate); err != nil {
 			add("%v", err)
 		} else if _, err := parseNullableDate(in.ExpiryDate); err != nil {
-			add("expiry_date %q memakai format non-ISO (DD/MM/YYYY); saat ini ditolak", in.ExpiryDate)
+			if mode.enforcing() {
+				add("expiry_date %q format non-ISO (DD/MM/YYYY) akan dikonversi otomatis", in.ExpiryDate)
+			} else {
+				add("expiry_date %q memakai format non-ISO (DD/MM/YYYY); saat ini ditolak", in.ExpiryDate)
+			}
 		}
 	}
 	return findings
