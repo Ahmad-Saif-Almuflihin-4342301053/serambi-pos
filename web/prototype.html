@@ -4097,7 +4097,7 @@
         <div class="grid grid-cols-3 gap-2">
           <div>
             <label for="ap-cost" class="block text-xs font-medium text-[var(--text-muted)]">HPP (Modal)</label>
-            <input id="ap-cost" x-model="addProductForm.cost_price" type="text" inputmode="numeric" placeholder="12000" class="mt-1 min-h-[42px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3 text-xs tabular-nums">
+            <input id="ap-cost" x-model="addProductForm.cost_price" @input="formatMoneyInput(addProductForm, 'cost_price', $event)" type="text" inputmode="numeric" placeholder="12.000" class="mt-1 min-h-[42px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3 text-xs tabular-nums">
           </div>
           <div>
             <label for="ap-stock" class="block text-xs font-medium text-[var(--text-muted)]">Stok Awal</label>
@@ -4154,7 +4154,7 @@
                       </div>
                       <div>
                         <label :for="'ap-b-cost-' + bIdx" class="block text-[11px] text-[var(--text-muted)]">HPP Batch</label>
-                        <input :id="'ap-b-cost-' + bIdx" x-model="b.unit_cost" type="text" inputmode="numeric" class="mt-1 min-h-[38px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs tabular-nums">
+                        <input :id="'ap-b-cost-' + bIdx" x-model="b.unit_cost" @input="formatMoneyInput(b, 'unit_cost', $event)" type="text" inputmode="numeric" class="mt-1 min-h-[38px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs tabular-nums">
                       </div>
                     </div>
                     <input x-model="b.notes" type="text" placeholder="Catatan lokasi (opsional, mis. Rak depan / Gudang)" class="min-h-[36px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3 text-xs">
@@ -4198,7 +4198,7 @@
                   </div>
                   <div>
                     <label :for="'ap-u-ret-' + idx" class="block text-[11px] text-[var(--text-muted)]" x-text="Number(u.conversion) > 1 ? 'Harga Normal (Otomatis)' : 'Harga Normal *'"></label>
-                    <input :id="'ap-u-ret-' + idx" x-model="u.retail_price" type="text" inputmode="numeric" :placeholder="Number(u.conversion) > 1 ? 'Auto = Satuan Dasar × Isi' : '15000'" class="mt-1 min-h-[40px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs font-bold tabular-nums">
+                    <input :id="'ap-u-ret-' + idx" x-model="u.retail_price" @input="formatMoneyInput(u, 'retail_price', $event)" type="text" inputmode="numeric" :placeholder="Number(u.conversion) > 1 ? 'Auto = Satuan Dasar × Isi' : '15.000'" class="mt-1 min-h-[40px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs font-bold tabular-nums">
                   </div>
                 </div>
                 <div class="grid grid-cols-2 gap-2">
@@ -4208,7 +4208,7 @@
                   </div>
                   <div>
                     <label :for="'ap-u-ws-' + idx" class="block text-[11px] text-[var(--text-muted)]">Harga Grosir (opsional)</label>
-                    <input :id="'ap-u-ws-' + idx" x-model="u.wholesale_price" type="text" inputmode="numeric" placeholder="Kosong = tanpa grosir" class="mt-1 min-h-[38px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs tabular-nums">
+                    <input :id="'ap-u-ws-' + idx" x-model="u.wholesale_price" @input="formatMoneyInput(u, 'wholesale_price', $event)" type="text" inputmode="numeric" placeholder="Kosong = tanpa grosir" class="mt-1 min-h-[38px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs tabular-nums">
                   </div>
                 </div>
               </div>
@@ -4446,7 +4446,7 @@
         <div class="grid grid-cols-2 gap-2.5">
           <div data-tour="edit-product-hpp">
             <label for="ep-cost" class="block text-xs font-medium text-[var(--text-muted)]">HPP / Modal Terbaru (Rp)</label>
-            <input id="ep-cost" x-model="editProductForm.cost_price" type="text" inputmode="numeric" class="mt-1 min-h-[42px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3.5 text-xs font-bold tabular-nums">
+            <input id="ep-cost" x-model="editProductForm.cost_price" @input="formatMoneyInput(editProductForm, 'cost_price', $event)" type="text" inputmode="numeric" class="mt-1 min-h-[42px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3.5 text-xs font-bold tabular-nums">
           </div>
           <div>
             <label for="ep-min" class="block text-xs font-medium text-[var(--text-muted)]">Batas Stok Menipis</label>
@@ -4514,7 +4514,7 @@
                       </div>
                       <div>
                         <label :for="'ep-b-cost-' + bIdx" class="block text-[11px] text-[var(--text-muted)]">HPP Batch</label>
-                        <input :id="'ep-b-cost-' + bIdx" x-model="b.unit_cost" type="text" inputmode="numeric" class="mt-1 min-h-[38px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs tabular-nums">
+                        <input :id="'ep-b-cost-' + bIdx" x-model="b.unit_cost" @input="formatMoneyInput(b, 'unit_cost', $event)" type="text" inputmode="numeric" class="mt-1 min-h-[38px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs tabular-nums">
                       </div>
                     </div>
                     <input x-model="b.notes" type="text" placeholder="Catatan lokasi (opsional, mis. Rak depan / Gudang)" class="min-h-[36px] w-full rounded-xl bg-[var(--canvas-subtle)] px-3 text-xs">
@@ -4553,7 +4553,7 @@
                   </div>
                   <div>
                     <label :for="'ep-ret-' + idx" class="block text-[11px] text-[var(--text-muted)]" x-text="Number(u.conversion) > 1 ? 'Harga Normal (Otomatis)' : 'Harga Normal *'"></label>
-                    <input :id="'ep-ret-' + idx" x-model="u.retail_price" type="text" inputmode="numeric" :placeholder="Number(u.conversion) > 1 ? 'Auto = PCS × Isi' : ''" class="mt-1 min-h-[40px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs font-bold tabular-nums">
+                    <input :id="'ep-ret-' + idx" x-model="u.retail_price" @input="formatMoneyInput(u, 'retail_price', $event)" type="text" inputmode="numeric" :placeholder="Number(u.conversion) > 1 ? 'Auto = PCS × Isi' : ''" class="mt-1 min-h-[40px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs font-bold tabular-nums">
                   </div>
                 </div>
                 <div class="grid grid-cols-2 gap-2">
@@ -4563,7 +4563,7 @@
                   </div>
                   <div>
                     <label :for="'ep-ws-' + idx" class="block text-[11px] text-[var(--text-muted)]">Harga Grosir</label>
-                    <input :id="'ep-ws-' + idx" x-model="u.wholesale_price" type="text" inputmode="numeric" placeholder="Kosong = tanpa grosir" class="mt-1 min-h-[38px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs tabular-nums">
+                    <input :id="'ep-ws-' + idx" x-model="u.wholesale_price" @input="formatMoneyInput(u, 'wholesale_price', $event)" type="text" inputmode="numeric" placeholder="Kosong = tanpa grosir" class="mt-1 min-h-[38px] w-full rounded-xl bg-[var(--canvas-subtle)] px-2.5 text-xs tabular-nums">
                   </div>
                 </div>
               </div>
