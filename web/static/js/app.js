@@ -2419,13 +2419,7 @@ export function createPosApp() {
       const prod = this.products.find((p) => String(p.id) === String(cur.id));
       if (
         this.holdForQuickCheck(prod, 'gacha_quick_edit', () => {
-          const fresh = this.products.find((p) => String(p.id) === String(cur.id));
-          if (fresh && !this.isUnaudited(fresh)) {
-            this.activeTab = 'barang';
-            this.stockSearchQuery = cur.name;
-            this.stockStatusFilter = 'ALL';
-            this.rackFilter = 'ALL';
-          }
+          this.tidyGachaMarkDone();
         })
       ) {
         return;

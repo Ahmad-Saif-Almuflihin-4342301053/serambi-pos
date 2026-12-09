@@ -304,7 +304,7 @@ func (s *Service) ProductsETag(ctx context.Context, tenantID pgtype.UUID, role s
 	if isManagementRole(role) {
 		prefix = "mgmt"
 	}
-	raw := fmt.Sprintf("%s|%d|%d|%d|%d", prefix, fp.ProductCount, fingerprintUnixNano(fp.MaxUpdatedAt), fp.UnitCount, fp.BatchCount)
+	raw := fmt.Sprintf("v2|%s|%d|%d|%d|%d", prefix, fp.ProductCount, fingerprintUnixNano(fp.MaxUpdatedAt), fp.UnitCount, fp.BatchCount)
 	sum := sha256.Sum256([]byte(raw))
 	return `"` + hex.EncodeToString(sum[:12]) + `"`, nil
 }
