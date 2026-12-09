@@ -452,6 +452,59 @@ func (q *Queries) GetOrderByIdempotencyKey(ctx context.Context, arg GetOrderById
 	return i, err
 }
 
+const getOrdersFingerprintByTenant = `-- name: GetOrdersFingerprintByTenant :one
+SELECT
+    COUNT(*)::bigint AS order_count,
+    COALESCE(MAX(ordered_at), TIMESTAMPTZ 'epoch') AS max_ordered_at,
+    COALESCE(MAX(voided_at), TIMESTAMPTZ 'epoch') AS max_voided_at,
+    COALESCE(SUM(grand_total), 0)::bigint AS sum_grand_total,
+    COALESCE(SUM(paid_total), 0)::bigint AS sum_paid_total,
+    COUNT(*) FILTER (WHERE status = 'PAID')::bigint AS paid_count,
+    COUNT(*) FILTER (WHERE status = 'WAITING_APPROVAL')::bigint AS waiting_approval_count,
+    COUNT(*) FILTER (WHERE status = 'UNPAID')::bigint AS unpaid_count,
+    COUNT(*) FILTER (WHERE status = 'PENDING')::bigint AS pending_count,
+    COUNT(*) FILTER (WHERE status = 'VOIDED')::bigint AS voided_count
+FROM orders
+WHERE tenant_id = $1
+  AND ($2 = '' OR status = $2)
+`
+
+type GetOrdersFingerprintByTenantParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	Column2  interface{} `json:"column_2"`
+}
+
+type GetOrdersFingerprintByTenantRow struct {
+	OrderCount           int64       `json:"order_count"`
+	MaxOrderedAt         interface{} `json:"max_ordered_at"`
+	MaxVoidedAt          interface{} `json:"max_voided_at"`
+	SumGrandTotal        int64       `json:"sum_grand_total"`
+	SumPaidTotal         int64       `json:"sum_paid_total"`
+	PaidCount            int64       `json:"paid_count"`
+	WaitingApprovalCount int64       `json:"waiting_approval_count"`
+	UnpaidCount          int64       `json:"unpaid_count"`
+	PendingCount         int64       `json:"pending_count"`
+	VoidedCount          int64       `json:"voided_count"`
+}
+
+func (q *Queries) GetOrdersFingerprintByTenant(ctx context.Context, arg GetOrdersFingerprintByTenantParams) (GetOrdersFingerprintByTenantRow, error) {
+	row := q.db.QueryRow(ctx, getOrdersFingerprintByTenant, arg.TenantID, arg.Column2)
+	var i GetOrdersFingerprintByTenantRow
+	err := row.Scan(
+		&i.OrderCount,
+		&i.MaxOrderedAt,
+		&i.MaxVoidedAt,
+		&i.SumGrandTotal,
+		&i.SumPaidTotal,
+		&i.PaidCount,
+		&i.WaitingApprovalCount,
+		&i.UnpaidCount,
+		&i.PendingCount,
+		&i.VoidedCount,
+	)
+	return i, err
+}
+
 const listOrderItemBatchesByOrder = `-- name: ListOrderItemBatchesByOrder :many
 SELECT id, tenant_id, order_item_id, batch_id, batch_code, qty_base, unit_cost FROM order_item_batches
 WHERE tenant_id = $1 AND order_item_id = $2

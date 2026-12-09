@@ -30,6 +30,22 @@ SELECT * FROM orders
 WHERE tenant_id = $1 AND status = $2
 ORDER BY ordered_at DESC;
 
+-- name: GetOrdersFingerprintByTenant :one
+SELECT
+    COUNT(*)::bigint AS order_count,
+    COALESCE(MAX(ordered_at), TIMESTAMPTZ 'epoch') AS max_ordered_at,
+    COALESCE(MAX(voided_at), TIMESTAMPTZ 'epoch') AS max_voided_at,
+    COALESCE(SUM(grand_total), 0)::bigint AS sum_grand_total,
+    COALESCE(SUM(paid_total), 0)::bigint AS sum_paid_total,
+    COUNT(*) FILTER (WHERE status = 'PAID')::bigint AS paid_count,
+    COUNT(*) FILTER (WHERE status = 'WAITING_APPROVAL')::bigint AS waiting_approval_count,
+    COUNT(*) FILTER (WHERE status = 'UNPAID')::bigint AS unpaid_count,
+    COUNT(*) FILTER (WHERE status = 'PENDING')::bigint AS pending_count,
+    COUNT(*) FILTER (WHERE status = 'VOIDED')::bigint AS voided_count
+FROM orders
+WHERE tenant_id = $1
+  AND ($2 = '' OR status = $2);
+
 -- name: ListOrderItemsByTenant :many
 SELECT * FROM order_items
 WHERE tenant_id = $1;

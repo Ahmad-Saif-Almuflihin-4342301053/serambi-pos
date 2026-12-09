@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -417,13 +418,19 @@ func NewRouterWithDeps(cfg config.Config, deps RouterDeps) http.Handler {
 				authed.Route("/products", func(pr chi.Router) {
 					pr.With(StaffAccessMiddleware(deps.Auth)).Get("/", func(w http.ResponseWriter, r *http.Request) {
 						p, _ := PrincipalFromContext(r.Context())
-						items, etag, err := deps.Catalog.ListProducts(r.Context(), p.TenantID, p.Role)
+						etag, err := deps.Catalog.ProductsETag(r.Context(), p.TenantID, p.Role)
 						if err != nil {
 							writeError(w, http.StatusInternalServerError, "catalog_list_error", "Gagal memuat katalog barang.")
 							return
 						}
 						if etagMatches(r.Header.Get("If-None-Match"), etag) {
+							w.Header().Set("ETag", etag)
 							w.WriteHeader(http.StatusNotModified)
+							return
+						}
+						items, _, err := deps.Catalog.ListProducts(r.Context(), p.TenantID, p.Role)
+						if err != nil {
+							writeError(w, http.StatusInternalServerError, "catalog_list_error", "Gagal memuat katalog barang.")
 							return
 						}
 						w.Header().Set("ETag", etag)
@@ -585,13 +592,19 @@ func NewRouterWithDeps(cfg config.Config, deps RouterDeps) http.Handler {
 					or.With(StaffAccessMiddleware(deps.Auth)).Get("/", func(w http.ResponseWriter, r *http.Request) {
 						p, _ := PrincipalFromContext(r.Context())
 						statusFilter := strings.TrimSpace(r.URL.Query().Get("status"))
-						list, etag, err := deps.Orders.ListOrders(r.Context(), p.TenantID, p.Role, statusFilter)
+						etag, err := deps.Orders.OrdersETag(r.Context(), p.TenantID, p.Role, statusFilter)
 						if err != nil {
 							writeError(w, http.StatusInternalServerError, "orders_list_error", "Gagal memuat daftar transaksi.")
 							return
 						}
 						if etagMatches(r.Header.Get("If-None-Match"), etag) {
+							w.Header().Set("ETag", etag)
 							w.WriteHeader(http.StatusNotModified)
+							return
+						}
+						list, _, err := deps.Orders.ListOrders(r.Context(), p.TenantID, p.Role, statusFilter)
+						if err != nil {
+							writeError(w, http.StatusInternalServerError, "orders_list_error", "Gagal memuat daftar transaksi.")
 							return
 						}
 						w.Header().Set("ETag", etag)
@@ -840,10 +853,19 @@ func NewRouterWithDeps(cfg config.Config, deps RouterDeps) http.Handler {
 	if deps.StaticFS != nil {
 		fileServer := http.FileServerFS(deps.StaticFS)
 		r.Handle("/*", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/" || strings.HasSuffix(r.URL.Path, ".html") {
+			switch {
+			case r.URL.Path == "/" || strings.HasSuffix(r.URL.Path, ".html"):
 				w.Header().Set("Cache-Control", "no-store, max-age=0")
+				fileServer.ServeHTTP(w, r)
+			case strings.HasPrefix(r.URL.Path, "/static/js/vendor/"):
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				serveStaticAsset(w, r, deps.StaticFS, fileServer)
+			case strings.HasPrefix(r.URL.Path, "/static/"):
+				w.Header().Set("Cache-Control", "public, max-age=600, stale-while-revalidate=86400")
+				serveStaticAsset(w, r, deps.StaticFS, fileServer)
+			default:
+				fileServer.ServeHTTP(w, r)
 			}
-			fileServer.ServeHTTP(w, r)
 		}))
 	}
 
@@ -886,6 +908,40 @@ func writeShiftError(w http.ResponseWriter, fallbackCode string, err error) {
 	default:
 		writeError(w, http.StatusBadRequest, fallbackCode, err.Error())
 	}
+}
+
+// serveStaticAsset serves an embedded static file with a strong ETag so browsers and
+// Cloudflare can revalidate cheaply and receive 304 while the asset is unchanged.
+// Anything it cannot resolve is handed to the file server unchanged.
+func serveStaticAsset(w http.ResponseWriter, r *http.Request, fsys fs.FS, fallback http.Handler) {
+	name := strings.TrimPrefix(r.URL.Path, "/")
+	if name == "" {
+		fallback.ServeHTTP(w, r)
+		return
+	}
+	f, err := fsys.Open(name)
+	if err != nil {
+		fallback.ServeHTTP(w, r)
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.IsDir() {
+		fallback.ServeHTTP(w, r)
+		return
+	}
+	etag := staticETag(info)
+	w.Header().Set("ETag", etag)
+	if etagMatches(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	fallback.ServeHTTP(w, r)
+}
+
+// staticETag builds a stable validator from the asset size and modification time.
+func staticETag(info fs.FileInfo) string {
+	return fmt.Sprintf(`"%d-%d"`, info.ModTime().UnixNano(), info.Size())
 }
 
 // etagMatches performs weak ETag comparison (RFC 9110) so Cloudflare-weakened W/"..." headers still hit 304.

@@ -3,6 +3,15 @@ SELECT * FROM products
 WHERE tenant_id = $1
 ORDER BY created_at DESC, name ASC;
 
+-- name: GetCatalogFingerprintByTenant :one
+SELECT
+    COUNT(*)::bigint AS product_count,
+    COALESCE(MAX(updated_at), TIMESTAMPTZ 'epoch') AS max_updated_at,
+    (SELECT COUNT(*)::bigint FROM product_units pu WHERE pu.tenant_id = $1) AS unit_count,
+    (SELECT COUNT(*)::bigint FROM product_batches pb WHERE pb.tenant_id = $1) AS batch_count
+FROM products
+WHERE tenant_id = $1;
+
 -- name: GetProductByID :one
 SELECT * FROM products
 WHERE id = $1 AND tenant_id = $2

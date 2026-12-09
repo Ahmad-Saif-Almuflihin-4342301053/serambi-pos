@@ -115,6 +115,35 @@ func (q *Queries) DeleteRemovedProductUnits(ctx context.Context, arg DeleteRemov
 	return err
 }
 
+const getCatalogFingerprintByTenant = `-- name: GetCatalogFingerprintByTenant :one
+SELECT
+    COUNT(*)::bigint AS product_count,
+    COALESCE(MAX(updated_at), TIMESTAMPTZ 'epoch') AS max_updated_at,
+    (SELECT COUNT(*)::bigint FROM product_units pu WHERE pu.tenant_id = $1) AS unit_count,
+    (SELECT COUNT(*)::bigint FROM product_batches pb WHERE pb.tenant_id = $1) AS batch_count
+FROM products
+WHERE tenant_id = $1
+`
+
+type GetCatalogFingerprintByTenantRow struct {
+	ProductCount int64       `json:"product_count"`
+	MaxUpdatedAt interface{} `json:"max_updated_at"`
+	UnitCount    int64       `json:"unit_count"`
+	BatchCount   int64       `json:"batch_count"`
+}
+
+func (q *Queries) GetCatalogFingerprintByTenant(ctx context.Context, tenantID pgtype.UUID) (GetCatalogFingerprintByTenantRow, error) {
+	row := q.db.QueryRow(ctx, getCatalogFingerprintByTenant, tenantID)
+	var i GetCatalogFingerprintByTenantRow
+	err := row.Scan(
+		&i.ProductCount,
+		&i.MaxUpdatedAt,
+		&i.UnitCount,
+		&i.BatchCount,
+	)
+	return i, err
+}
+
 const getProductByID = `-- name: GetProductByID :one
 SELECT id, tenant_id, sku, alias, name, rack_location, base_unit, cost_price, current_stock, min_stock, track_expiry, photo_key, is_active, created_at, updated_at FROM products
 WHERE id = $1 AND tenant_id = $2

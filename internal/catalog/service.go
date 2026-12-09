@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -178,29 +177,7 @@ func (s *Service) ListProducts(ctx context.Context, tenantID pgtype.UUID, role s
 	unitsByProd := make(map[string][]UnitPayload)
 	for _, u := range units {
 		pid := u.ProductID.String()
-		var bar *string
-		if u.Barcode.Valid && u.Barcode.String != "" {
-			v := u.Barcode.String
-			bar = &v
-		}
-		var minQ *float64
-		if u.WholesaleMinQty.Valid {
-			v := db.FloatFromNumeric(u.WholesaleMinQty)
-			minQ = &v
-		}
-		var wsPrice *int64
-		if u.WholesalePrice.Valid {
-			v := u.WholesalePrice.Int64
-			wsPrice = &v
-		}
-		unitsByProd[pid] = append(unitsByProd[pid], UnitPayload{
-			Unit:            u.UnitName,
-			Conversion:      db.FloatFromNumeric(u.ConversionQty),
-			Barcode:         bar,
-			RetailPrice:     u.RetailPrice,
-			WholesaleMinQty: minQ,
-			WholesalePrice:  wsPrice,
-		})
+		unitsByProd[pid] = append(unitsByProd[pid], toUnitPayload(u))
 	}
 
 	batchesByProd := make(map[string][]sqlc.ProductBatch)
@@ -209,7 +186,7 @@ func (s *Service) ListProducts(ctx context.Context, tenantID pgtype.UUID, role s
 		batchesByProd[pid] = append(batchesByProd[pid], b)
 	}
 
-	isMgmt := strings.EqualFold(role, "OWNER") || strings.EqualFold(role, "MANAGER")
+	isMgmt := isManagementRole(role)
 	out := make([]any, 0, len(prods))
 
 	for _, p := range prods {
@@ -284,10 +261,26 @@ func (s *Service) ListProducts(ctx context.Context, tenantID pgtype.UUID, role s
 		}
 	}
 
-	rawJSON, _ := json.Marshal(out)
-	sum := sha256.Sum256(rawJSON)
-	etag := `"` + hex.EncodeToString(sum[:12]) + `"`
+	etag, err := s.ProductsETag(ctx, tenantID, role)
+	if err != nil {
+		return nil, "", err
+	}
 	return out, etag, nil
+}
+
+// ProductsETag computes a lightweight, role-aware ETag from a per-tenant catalog fingerprint.
+func (s *Service) ProductsETag(ctx context.Context, tenantID pgtype.UUID, role string) (string, error) {
+	fp, err := s.queries.GetCatalogFingerprintByTenant(ctx, tenantID)
+	if err != nil {
+		return "", fmt.Errorf("catalog fingerprint: %w", err)
+	}
+	prefix := "staff"
+	if isManagementRole(role) {
+		prefix = "mgmt"
+	}
+	raw := fmt.Sprintf("%s|%d|%d|%d|%d", prefix, fp.ProductCount, fingerprintUnixNano(fp.MaxUpdatedAt), fp.UnitCount, fp.BatchCount)
+	sum := sha256.Sum256([]byte(raw))
+	return `"` + hex.EncodeToString(sum[:12]) + `"`, nil
 }
 
 // CreateProduct inserts a new product, its multi-units, and optional expiry batches atomically.
@@ -713,17 +706,152 @@ func (s *Service) WriteOff(ctx context.Context, tenantID, actorID, productID pgt
 }
 
 func (s *Service) findOwnerProduct(ctx context.Context, tenantID, productID pgtype.UUID) (ProductOwnerView, error) {
-	items, _, err := s.ListProducts(ctx, tenantID, "OWNER")
+	p, err := s.queries.GetProductByID(ctx, sqlc.GetProductByIDParams{
+		ID:       productID,
+		TenantID: tenantID,
+	})
 	if err != nil {
-		return ProductOwnerView{}, err
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ProductOwnerView{}, ErrProductNotFound
+		}
+		return ProductOwnerView{}, fmt.Errorf("get product: %w", err)
 	}
-	target := productID.String()
-	for _, it := range items {
-		if view, ok := it.(ProductOwnerView); ok && view.ID == target {
-			return view, nil
+
+	units, err := s.queries.ListProductUnitsByProduct(ctx, sqlc.ListProductUnitsByProductParams{
+		TenantID:  tenantID,
+		ProductID: productID,
+	})
+	if err != nil {
+		return ProductOwnerView{}, fmt.Errorf("list product units: %w", err)
+	}
+
+	batches, err := s.queries.ListProductBatchesByProduct(ctx, sqlc.ListProductBatchesByProductParams{
+		TenantID:  tenantID,
+		ProductID: productID,
+	})
+	if err != nil {
+		return ProductOwnerView{}, fmt.Errorf("list product batches: %w", err)
+	}
+
+	uList := make([]UnitPayload, 0, len(units))
+	for _, u := range units {
+		uList = append(uList, toUnitPayload(u))
+	}
+
+	sort.SliceStable(batches, func(i, j int) bool {
+		di := batches[i].ExpiryDate
+		dj := batches[j].ExpiryDate
+		if di.Valid != dj.Valid {
+			return di.Valid
+		}
+		if di.Valid && !di.Time.Equal(dj.Time) {
+			return di.Time.Before(dj.Time)
+		}
+		return batches[i].ReceivedAt.Time.Before(batches[j].ReceivedAt.Time)
+	})
+
+	ownerBatches := make([]BatchOwnerView, 0, len(batches))
+	for _, b := range batches {
+		ownerBatches = append(ownerBatches, BatchOwnerView{
+			BatchPublicView: toPublicBatch(b),
+			UnitCost:        db.FloatFromNumeric(b.UnitCost),
+		})
+	}
+
+	photoURL := p.PhotoKey
+	if s.store != nil && p.PhotoKey != "" {
+		photoURL = s.store.PublicURL(p.PhotoKey)
+	}
+
+	return ProductOwnerView{
+		ID:          p.ID.String(),
+		SKU:         p.Sku,
+		Alias:       p.Alias,
+		Name:        p.Name,
+		Rack:        p.RackLocation,
+		BaseUnit:    p.BaseUnit,
+		Stock:       db.FloatFromNumeric(p.CurrentStock),
+		MinStock:    db.FloatFromNumeric(p.MinStock),
+		CostPrice:   db.FloatFromNumeric(p.CostPrice),
+		TrackExpiry: p.TrackExpiry,
+		PhotoURL:    photoURL,
+		IsActive:    p.IsActive,
+		Batches:     ownerBatches,
+		Units:       uList,
+	}, nil
+}
+
+// toUnitPayload maps a generated sqlc unit row to the frontend JSON shape.
+func toUnitPayload(u sqlc.ProductUnit) UnitPayload {
+	var barcode *string
+	if u.Barcode.Valid {
+		v := u.Barcode.String
+		barcode = &v
+	}
+	var wsMin *float64
+	if u.WholesaleMinQty.Valid {
+		v := db.FloatFromNumeric(u.WholesaleMinQty)
+		wsMin = &v
+	}
+	var wsPrice *int64
+	if u.WholesalePrice.Valid {
+		v := u.WholesalePrice.Int64
+		wsPrice = &v
+	}
+	return UnitPayload{
+		Unit:            u.UnitName,
+		Conversion:      db.FloatFromNumeric(u.ConversionQty),
+		Barcode:         barcode,
+		RetailPrice:     u.RetailPrice,
+		WholesaleMinQty: wsMin,
+		WholesalePrice:  wsPrice,
+	}
+}
+
+// isManagementRole reports whether the role may see HPP/cost fields.
+func isManagementRole(role string) bool {
+	switch strings.ToUpper(strings.TrimSpace(role)) {
+	case "OWNER", "MANAGER":
+		return true
+	}
+	return false
+}
+
+// fingerprintUnixNano safely converts the catalog fingerprint timestamp column to Unix
+// nanoseconds regardless of how sqlc typed it (pgtype.Timestamptz, time.Time, pointer,
+// or textual timestamps).
+func fingerprintUnixNano(v any) int64 {
+	switch t := v.(type) {
+	case nil:
+		return 0
+	case pgtype.Timestamptz:
+		if t.Valid {
+			return t.Time.UnixNano()
+		}
+	case *pgtype.Timestamptz:
+		if t != nil && t.Valid {
+			return t.Time.UnixNano()
+		}
+	case pgtype.Date:
+		if t.Valid {
+			return t.Time.UnixNano()
+		}
+	case time.Time:
+		return t.UnixNano()
+	case *time.Time:
+		if t != nil {
+			return t.UnixNano()
+		}
+	case string:
+		if parsed, err := time.Parse(time.RFC3339, t); err == nil {
+			return parsed.UnixNano()
+		}
+	case []byte:
+		if parsed, err := time.Parse(time.RFC3339, string(t)); err == nil {
+			return parsed.UnixNano()
 		}
 	}
-	return ProductOwnerView{}, ErrProductNotFound
+	return 0
 }
 
 func toPublicBatch(b sqlc.ProductBatch) BatchPublicView {

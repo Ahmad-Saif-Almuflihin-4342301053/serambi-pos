@@ -229,11 +229,6 @@ func (s *Service) CreateOrder(ctx context.Context, p auth.Principal, idempotency
 	}
 	applyCashApprovalLimit(isMgmt, &payState, grandTotal, settings)
 
-	if in.DiscountTotal > 0 && isMgmt {
-		grandTotal = maxInt64(0, grandTotal-in.DiscountTotal)
-	}
-	applyCashApprovalLimit(isMgmt, &payState, grandTotal, settings)
-
 	paidTotal, cashReceived, changeAmount, payMethodText, paymentStatus, err := finalizeMoneyFields(payState, grandTotal, in)
 	if err != nil {
 		return CreateOrderResponse{}, err
@@ -840,9 +835,47 @@ func (s *Service) ListOrders(ctx context.Context, tenantID pgtype.UUID, role, st
 		out = append(out, assembleOrderView(isMgmt, o, itemsByOrder[o.ID.String()], batchesByItem))
 	}
 
-	encoded, _ := json.Marshal(out)
-	sum := sha256.Sum256(encoded)
-	return out, `"` + hex.EncodeToString(sum[:12]) + `"`, nil
+	etag, err := s.OrdersETag(ctx, tenantID, role, statusFilter)
+	if err != nil {
+		return nil, "", err
+	}
+	return out, etag, nil
+}
+
+// OrdersETag derives a stable ETag from tenant order aggregates (counts, money sums,
+// status breakdown, latest ordered/voided timestamps) in one cheap query, instead of
+// hashing the full response payload.
+func (s *Service) OrdersETag(ctx context.Context, tenantID pgtype.UUID, role, statusFilter string) (string, error) {
+	st := strings.ToUpper(strings.TrimSpace(statusFilter))
+	fp, err := s.queries.GetOrdersFingerprintByTenant(ctx, sqlc.GetOrdersFingerprintByTenantParams{
+		TenantID: tenantID,
+		Column2:  st,
+	})
+	if err != nil {
+		return "", fmt.Errorf("orders fingerprint: %w", err)
+	}
+
+	// MaxOrderedAt / MaxVoidedAt scan into interface{}; stringify defensively so any
+	// underlying type (time.Time, nil, string, ...) is safe without a type assertion.
+	maxOrdered := fmt.Sprintf("%v", fp.MaxOrderedAt)
+	maxVoided := fmt.Sprintf("%v", fp.MaxVoidedAt)
+
+	// Role is part of the fingerprint because the management view exposes HPP and
+	// per-batch allocations that the staff view redacts.
+	viewScope := "staff"
+	if isManagementRole(role) {
+		viewScope = "mgmt"
+	}
+
+	payload := fmt.Sprintf(
+		"n=%d|oa=%s|va=%s|gt=%d|pt=%d|paid=%d|wa=%d|unpaid=%d|pending=%d|voided=%d|view=%s|filter=%s",
+		fp.OrderCount, maxOrdered, maxVoided,
+		fp.SumGrandTotal, fp.SumPaidTotal,
+		fp.PaidCount, fp.WaitingApprovalCount, fp.UnpaidCount,
+		fp.PendingCount, fp.VoidedCount, viewScope, st,
+	)
+	sum := sha256.Sum256([]byte(payload))
+	return `"` + hex.EncodeToString(sum[:12]) + `"`, nil
 }
 
 // GetOrderQRIS computes the dynamic EMVCo QRIS payload for an order's remaining amount.
@@ -1367,20 +1400,20 @@ func (s *Service) buildOrderView(ctx context.Context, q *sqlc.Queries, tenantID 
 	isMgmt := isManagementRole(role)
 	batchesByItem := make(map[string][]ItemBatchView)
 	if isMgmt {
-		for _, it := range items {
-			bs, err := q.ListOrderItemBatchesByOrder(ctx, sqlc.ListOrderItemBatchesByOrderParams{
-				TenantID:    tenantID,
-				OrderItemID: it.ID,
+		batchAllocs, err := q.ListOrderItemBatchesForOrder(ctx, sqlc.ListOrderItemBatchesForOrderParams{
+			TenantID: tenantID,
+			OrderID:  ord.ID,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("list order item batches: %w", err)
+		}
+		for _, b := range batchAllocs {
+			iid := b.OrderItemID.String()
+			batchesByItem[iid] = append(batchesByItem[iid], ItemBatchView{
+				BatchCode: b.BatchCode,
+				QtyBase:   db.FloatFromNumeric(b.QtyBase),
+				UnitCost:  db.FloatFromNumeric(b.UnitCost),
 			})
-			if err == nil {
-				for _, b := range bs {
-					batchesByItem[it.ID.String()] = append(batchesByItem[it.ID.String()], ItemBatchView{
-						BatchCode: b.BatchCode,
-						QtyBase:   db.FloatFromNumeric(b.QtyBase),
-						UnitCost:  db.FloatFromNumeric(b.UnitCost),
-					})
-				}
-			}
 		}
 	}
 	return assembleOrderView(isMgmt, ord, items, batchesByItem), nil
