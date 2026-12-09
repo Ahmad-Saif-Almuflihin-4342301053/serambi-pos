@@ -11,6 +11,50 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countOrderItemBatchesByProduct = `-- name: CountOrderItemBatchesByProduct :one
+SELECT COUNT(*)::bigint
+FROM order_item_batches oib
+JOIN product_batches pb ON pb.id = oib.batch_id
+WHERE oib.tenant_id = $1 AND pb.product_id = $2
+`
+
+type CountOrderItemBatchesByProductParams struct {
+	TenantID  pgtype.UUID `json:"tenant_id"`
+	ProductID pgtype.UUID `json:"product_id"`
+}
+
+func (q *Queries) CountOrderItemBatchesByProduct(ctx context.Context, arg CountOrderItemBatchesByProductParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countOrderItemBatchesByProduct, arg.TenantID, arg.ProductID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countOrderItemsByProduct = `-- name: CountOrderItemsByProduct :one
+
+SELECT COUNT(*)::bigint
+FROM order_items
+WHERE tenant_id = $1 AND product_id = $2
+`
+
+type CountOrderItemsByProductParams struct {
+	TenantID  pgtype.UUID `json:"tenant_id"`
+	ProductID pgtype.UUID `json:"product_id"`
+}
+
+// =====================================================================
+// Hapus Permanen Produk (#88)
+// Produk yang masih dirujuk order_items / order_item_batches tidak boleh
+// dihapus; hapus dulu turunan yang memakai ON DELETE RESTRICT
+// (stock_movements), lalu sisanya cascade.
+// =====================================================================
+func (q *Queries) CountOrderItemsByProduct(ctx context.Context, arg CountOrderItemsByProductParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countOrderItemsByProduct, arg.TenantID, arg.ProductID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const createProduct = `-- name: CreateProduct :one
 INSERT INTO products (
     tenant_id,
@@ -85,6 +129,40 @@ func (q *Queries) CreateProduct(ctx context.Context, arg CreateProductParams) (P
 	return i, err
 }
 
+const deleteCustomerPricesByProduct = `-- name: DeleteCustomerPricesByProduct :exec
+DELETE FROM customer_prices AS cp
+WHERE cp.tenant_id = $1
+  AND cp.product_unit_id IN (
+    SELECT pu.id FROM product_units AS pu
+    WHERE pu.tenant_id = $1 AND pu.product_id = $2
+  )
+`
+
+type DeleteCustomerPricesByProductParams struct {
+	TenantID  pgtype.UUID `json:"tenant_id"`
+	ProductID pgtype.UUID `json:"product_id"`
+}
+
+func (q *Queries) DeleteCustomerPricesByProduct(ctx context.Context, arg DeleteCustomerPricesByProductParams) error {
+	_, err := q.db.Exec(ctx, deleteCustomerPricesByProduct, arg.TenantID, arg.ProductID)
+	return err
+}
+
+const deleteProduct = `-- name: DeleteProduct :exec
+DELETE FROM products
+WHERE id = $1 AND tenant_id = $2
+`
+
+type DeleteProductParams struct {
+	ID       pgtype.UUID `json:"id"`
+	TenantID pgtype.UUID `json:"tenant_id"`
+}
+
+func (q *Queries) DeleteProduct(ctx context.Context, arg DeleteProductParams) error {
+	_, err := q.db.Exec(ctx, deleteProduct, arg.ID, arg.TenantID)
+	return err
+}
+
 const deleteProductBatchesByProduct = `-- name: DeleteProductBatchesByProduct :exec
 DELETE FROM product_batches
 WHERE tenant_id = $1 AND product_id = $2
@@ -97,6 +175,36 @@ type DeleteProductBatchesByProductParams struct {
 
 func (q *Queries) DeleteProductBatchesByProduct(ctx context.Context, arg DeleteProductBatchesByProductParams) error {
 	_, err := q.db.Exec(ctx, deleteProductBatchesByProduct, arg.TenantID, arg.ProductID)
+	return err
+}
+
+const deleteProductFieldChangesByProduct = `-- name: DeleteProductFieldChangesByProduct :exec
+DELETE FROM product_field_changes
+WHERE tenant_id = $1 AND product_id = $2
+`
+
+type DeleteProductFieldChangesByProductParams struct {
+	TenantID  pgtype.UUID `json:"tenant_id"`
+	ProductID pgtype.UUID `json:"product_id"`
+}
+
+func (q *Queries) DeleteProductFieldChangesByProduct(ctx context.Context, arg DeleteProductFieldChangesByProductParams) error {
+	_, err := q.db.Exec(ctx, deleteProductFieldChangesByProduct, arg.TenantID, arg.ProductID)
+	return err
+}
+
+const deleteProductUnitsByProduct = `-- name: DeleteProductUnitsByProduct :exec
+DELETE FROM product_units
+WHERE tenant_id = $1 AND product_id = $2
+`
+
+type DeleteProductUnitsByProductParams struct {
+	TenantID  pgtype.UUID `json:"tenant_id"`
+	ProductID pgtype.UUID `json:"product_id"`
+}
+
+func (q *Queries) DeleteProductUnitsByProduct(ctx context.Context, arg DeleteProductUnitsByProductParams) error {
+	_, err := q.db.Exec(ctx, deleteProductUnitsByProduct, arg.TenantID, arg.ProductID)
 	return err
 }
 
@@ -115,6 +223,21 @@ type DeleteRemovedProductUnitsParams struct {
 
 func (q *Queries) DeleteRemovedProductUnits(ctx context.Context, arg DeleteRemovedProductUnitsParams) error {
 	_, err := q.db.Exec(ctx, deleteRemovedProductUnits, arg.TenantID, arg.ProductID, arg.Column3)
+	return err
+}
+
+const deleteStockMovementsByProduct = `-- name: DeleteStockMovementsByProduct :exec
+DELETE FROM stock_movements
+WHERE tenant_id = $1 AND product_id = $2
+`
+
+type DeleteStockMovementsByProductParams struct {
+	TenantID  pgtype.UUID `json:"tenant_id"`
+	ProductID pgtype.UUID `json:"product_id"`
+}
+
+func (q *Queries) DeleteStockMovementsByProduct(ctx context.Context, arg DeleteStockMovementsByProductParams) error {
+	_, err := q.db.Exec(ctx, deleteStockMovementsByProduct, arg.TenantID, arg.ProductID)
 	return err
 }
 
@@ -222,6 +345,56 @@ func (q *Queries) InsertPriceAlert(ctx context.Context, arg InsertPriceAlertPara
 		&i.OldCost,
 		&i.NewCost,
 		&i.Resolved,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const insertProductFieldChange = `-- name: InsertProductFieldChange :one
+INSERT INTO product_field_changes (
+    tenant_id,
+    product_id,
+    field_name,
+    old_value,
+    new_value,
+    actor_id,
+    source_context
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7
+)
+RETURNING id, tenant_id, product_id, field_name, old_value, new_value, actor_id, source_context, created_at
+`
+
+type InsertProductFieldChangeParams struct {
+	TenantID      pgtype.UUID `json:"tenant_id"`
+	ProductID     pgtype.UUID `json:"product_id"`
+	FieldName     string      `json:"field_name"`
+	OldValue      string      `json:"old_value"`
+	NewValue      string      `json:"new_value"`
+	ActorID       pgtype.UUID `json:"actor_id"`
+	SourceContext string      `json:"source_context"`
+}
+
+func (q *Queries) InsertProductFieldChange(ctx context.Context, arg InsertProductFieldChangeParams) (ProductFieldChange, error) {
+	row := q.db.QueryRow(ctx, insertProductFieldChange,
+		arg.TenantID,
+		arg.ProductID,
+		arg.FieldName,
+		arg.OldValue,
+		arg.NewValue,
+		arg.ActorID,
+		arg.SourceContext,
+	)
+	var i ProductFieldChange
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProductID,
+		&i.FieldName,
+		&i.OldValue,
+		&i.NewValue,
+		&i.ActorID,
+		&i.SourceContext,
 		&i.CreatedAt,
 	)
 	return i, err
@@ -405,6 +578,47 @@ func (q *Queries) ListProductBatchesByTenant(ctx context.Context, tenantID pgtyp
 	return items, nil
 }
 
+const listProductFieldChangesByProduct = `-- name: ListProductFieldChangesByProduct :many
+SELECT id, tenant_id, product_id, field_name, old_value, new_value, actor_id, source_context, created_at FROM product_field_changes
+WHERE tenant_id = $1 AND product_id = $2
+ORDER BY created_at DESC
+`
+
+type ListProductFieldChangesByProductParams struct {
+	TenantID  pgtype.UUID `json:"tenant_id"`
+	ProductID pgtype.UUID `json:"product_id"`
+}
+
+func (q *Queries) ListProductFieldChangesByProduct(ctx context.Context, arg ListProductFieldChangesByProductParams) ([]ProductFieldChange, error) {
+	rows, err := q.db.Query(ctx, listProductFieldChangesByProduct, arg.TenantID, arg.ProductID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ProductFieldChange{}
+	for rows.Next() {
+		var i ProductFieldChange
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ProductID,
+			&i.FieldName,
+			&i.OldValue,
+			&i.NewValue,
+			&i.ActorID,
+			&i.SourceContext,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProductUnitsByProduct = `-- name: ListProductUnitsByProduct :many
 SELECT id, tenant_id, product_id, unit_name, conversion_qty, barcode, retail_price, wholesale_min_qty, wholesale_price FROM product_units
 WHERE tenant_id = $1 AND product_id = $2
@@ -571,6 +785,54 @@ type LockProductByIDParams struct {
 
 func (q *Queries) LockProductByID(ctx context.Context, arg LockProductByIDParams) (Product, error) {
 	row := q.db.QueryRow(ctx, lockProductByID, arg.ID, arg.TenantID)
+	var i Product
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Sku,
+		&i.Alias,
+		&i.Name,
+		&i.RackLocation,
+		&i.BaseUnit,
+		&i.CostPrice,
+		&i.CurrentStock,
+		&i.MinStock,
+		&i.TrackExpiry,
+		&i.PhotoKey,
+		&i.IsActive,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.IsAudited,
+		&i.AuditedAt,
+		&i.AuditedBy,
+	)
+	return i, err
+}
+
+const markProductAudited = `-- name: MarkProductAudited :one
+UPDATE products
+SET is_audited = $3,
+    audited_at = CASE WHEN $3 THEN NOW() ELSE NULL END,
+    audited_by = $4,
+    updated_at = NOW()
+WHERE id = $1 AND tenant_id = $2
+RETURNING id, tenant_id, sku, alias, name, rack_location, base_unit, cost_price, current_stock, min_stock, track_expiry, photo_key, is_active, created_at, updated_at, is_audited, audited_at, audited_by
+`
+
+type MarkProductAuditedParams struct {
+	ID        pgtype.UUID `json:"id"`
+	TenantID  pgtype.UUID `json:"tenant_id"`
+	IsAudited bool        `json:"is_audited"`
+	AuditedBy pgtype.UUID `json:"audited_by"`
+}
+
+func (q *Queries) MarkProductAudited(ctx context.Context, arg MarkProductAuditedParams) (Product, error) {
+	row := q.db.QueryRow(ctx, markProductAudited,
+		arg.ID,
+		arg.TenantID,
+		arg.IsAudited,
+		arg.AuditedBy,
+	)
 	var i Product
 	err := row.Scan(
 		&i.ID,
@@ -898,143 +1160,4 @@ func (q *Queries) UpsertProductUnit(ctx context.Context, arg UpsertProductUnitPa
 		&i.WholesalePrice,
 	)
 	return i, err
-}
-
-const markProductAudited = `-- name: MarkProductAudited :one
-UPDATE products
-SET is_audited = $3,
-    audited_at = CASE WHEN $3 THEN NOW() ELSE NULL END,
-    audited_by = $4,
-    updated_at = NOW()
-WHERE id = $1 AND tenant_id = $2
-RETURNING id, tenant_id, sku, alias, name, rack_location, base_unit, cost_price, current_stock, min_stock, track_expiry, photo_key, is_active, created_at, updated_at, is_audited, audited_at, audited_by
-`
-
-type MarkProductAuditedParams struct {
-	ID        pgtype.UUID `json:"id"`
-	TenantID  pgtype.UUID `json:"tenant_id"`
-	IsAudited bool        `json:"is_audited"`
-	AuditedBy pgtype.UUID `json:"audited_by"`
-}
-
-func (q *Queries) MarkProductAudited(ctx context.Context, arg MarkProductAuditedParams) (Product, error) {
-	row := q.db.QueryRow(ctx, markProductAudited,
-		arg.ID,
-		arg.TenantID,
-		arg.IsAudited,
-		arg.AuditedBy,
-	)
-	var i Product
-	err := row.Scan(
-		&i.ID,
-		&i.TenantID,
-		&i.Sku,
-		&i.Alias,
-		&i.Name,
-		&i.RackLocation,
-		&i.BaseUnit,
-		&i.CostPrice,
-		&i.CurrentStock,
-		&i.MinStock,
-		&i.TrackExpiry,
-		&i.PhotoKey,
-		&i.IsActive,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.IsAudited,
-		&i.AuditedAt,
-		&i.AuditedBy,
-	)
-	return i, err
-}
-
-const insertProductFieldChange = `-- name: InsertProductFieldChange :one
-INSERT INTO product_field_changes (
-    tenant_id,
-    product_id,
-    field_name,
-    old_value,
-    new_value,
-    actor_id,
-    source_context
-) VALUES (
-    $1, $2, $3, $4, $5, $6, $7
-)
-RETURNING id, tenant_id, product_id, field_name, old_value, new_value, actor_id, source_context, created_at
-`
-
-type InsertProductFieldChangeParams struct {
-	TenantID      pgtype.UUID `json:"tenant_id"`
-	ProductID     pgtype.UUID `json:"product_id"`
-	FieldName     string      `json:"field_name"`
-	OldValue      string      `json:"old_value"`
-	NewValue      string      `json:"new_value"`
-	ActorID       pgtype.UUID `json:"actor_id"`
-	SourceContext string      `json:"source_context"`
-}
-
-func (q *Queries) InsertProductFieldChange(ctx context.Context, arg InsertProductFieldChangeParams) (ProductFieldChange, error) {
-	row := q.db.QueryRow(ctx, insertProductFieldChange,
-		arg.TenantID,
-		arg.ProductID,
-		arg.FieldName,
-		arg.OldValue,
-		arg.NewValue,
-		arg.ActorID,
-		arg.SourceContext,
-	)
-	var i ProductFieldChange
-	err := row.Scan(
-		&i.ID,
-		&i.TenantID,
-		&i.ProductID,
-		&i.FieldName,
-		&i.OldValue,
-		&i.NewValue,
-		&i.ActorID,
-		&i.SourceContext,
-		&i.CreatedAt,
-	)
-	return i, err
-}
-
-const listProductFieldChangesByProduct = `-- name: ListProductFieldChangesByProduct :many
-SELECT id, tenant_id, product_id, field_name, old_value, new_value, actor_id, source_context, created_at FROM product_field_changes
-WHERE tenant_id = $1 AND product_id = $2
-ORDER BY created_at DESC
-`
-
-type ListProductFieldChangesByProductParams struct {
-	TenantID  pgtype.UUID `json:"tenant_id"`
-	ProductID pgtype.UUID `json:"product_id"`
-}
-
-func (q *Queries) ListProductFieldChangesByProduct(ctx context.Context, arg ListProductFieldChangesByProductParams) ([]ProductFieldChange, error) {
-	rows, err := q.db.Query(ctx, listProductFieldChangesByProduct, arg.TenantID, arg.ProductID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ProductFieldChange{}
-	for rows.Next() {
-		var i ProductFieldChange
-		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.ProductID,
-			&i.FieldName,
-			&i.OldValue,
-			&i.NewValue,
-			&i.ActorID,
-			&i.SourceContext,
-			&i.CreatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
