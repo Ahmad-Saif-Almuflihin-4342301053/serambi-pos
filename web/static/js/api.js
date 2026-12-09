@@ -100,6 +100,10 @@ export const apiClient = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
+  deleteProduct: (id) =>
+    requestJson(`/api/v1/products/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
   stockInProduct: (id, payload) =>
     requestJson(`/api/v1/products/${encodeURIComponent(id)}/stock-in`, {
       method: 'POST',

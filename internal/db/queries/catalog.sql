@@ -216,3 +216,45 @@ RETURNING *;
 SELECT * FROM product_field_changes
 WHERE tenant_id = $1 AND product_id = $2
 ORDER BY created_at DESC;
+
+-- =====================================================================
+-- Hapus Permanen Produk (#88)
+-- Produk yang masih dirujuk order_items / order_item_batches tidak boleh
+-- dihapus; hapus dulu turunan yang memakai ON DELETE RESTRICT
+-- (stock_movements), lalu sisanya cascade.
+-- =====================================================================
+
+-- name: CountOrderItemsByProduct :one
+SELECT COUNT(*)::bigint
+FROM order_items
+WHERE tenant_id = $1 AND product_id = $2;
+
+-- name: CountOrderItemBatchesByProduct :one
+SELECT COUNT(*)::bigint
+FROM order_item_batches oib
+JOIN product_batches pb ON pb.id = oib.batch_id
+WHERE oib.tenant_id = $1 AND pb.product_id = $2;
+
+-- name: DeleteStockMovementsByProduct :exec
+DELETE FROM stock_movements
+WHERE tenant_id = $1 AND product_id = $2;
+
+-- name: DeleteCustomerPricesByProduct :exec
+DELETE FROM customer_prices AS cp
+WHERE cp.tenant_id = $1
+  AND cp.product_unit_id IN (
+    SELECT pu.id FROM product_units AS pu
+    WHERE pu.tenant_id = $1 AND pu.product_id = $2
+  );
+
+-- name: DeleteProductFieldChangesByProduct :exec
+DELETE FROM product_field_changes
+WHERE tenant_id = $1 AND product_id = $2;
+
+-- name: DeleteProductUnitsByProduct :exec
+DELETE FROM product_units
+WHERE tenant_id = $1 AND product_id = $2;
+
+-- name: DeleteProduct :exec
+DELETE FROM products
+WHERE id = $1 AND tenant_id = $2;

@@ -2561,6 +2561,16 @@ export function createPosApp() {
       error: '',
     },
 
+    // Owner: Hapus Permanen Barang (#88) — hanya untuk barang tanpa riwayat transaksi.
+    deleteProductForm: {
+      id: '',
+      name: '',
+      sku: '',
+      submitting: false,
+      inUse: false,
+      error: '',
+    },
+
     // Owner: Stock-in modal (with multi-unit conversion!)
     stockInForm: {
       product_id: '',
@@ -6023,6 +6033,139 @@ export function createPosApp() {
       this.saveState();
       this.closeDialog('editProductDialog');
       this.pushToast(`Barang "${prod.name}" diperbarui.`);
+    },
+
+    // --- Hapus Permanen Barang (#88): hanya barang tanpa riwayat transaksi ---
+    openDeleteProductDialog(product) {
+      if (this.role !== 'OWNER' || !product) return;
+      this.deleteProductForm = {
+        id: product.id,
+        name: product.name,
+        sku: product.sku || '',
+        submitting: false,
+        inUse: false,
+        error: '',
+      };
+      this.openDialog('deleteProductDialog');
+    },
+
+    // Buang produk dari seluruh state UI (daftar, detail, keranjang, alert,
+    // riwayat perubahan) tanpa reload manual.
+    removeProductFromState(productId) {
+      const id = String(productId);
+      this.products = this.products.filter((p) => String(p.id) !== id);
+      if (this.activeProductDetail && String(this.activeProductDetail.id) === id) {
+        this.activeProductDetail = null;
+        this.closeDialog('productDetailDialog');
+      }
+      if (this.activeLightboxProduct && String(this.activeLightboxProduct.id) === id) {
+        this.activeLightboxProduct = null;
+        this.closeDialog('photoLightboxDialog');
+      }
+      if (this.productFieldChanges) delete this.productFieldChanges[id];
+      const cartBefore = this.cart.length;
+      this.cart = this.cart.filter((item) => String(item.product_id) !== id);
+      if (this.cart.length !== cartBefore) this.repriceCart();
+      this.dismissPriceAlert(productId);
+    },
+
+    async confirmDeleteProduct() {
+      const f = this.deleteProductForm;
+      if (!f || !f.id || f.submitting) return;
+      f.error = '';
+      f.inUse = false;
+
+      if (this.dataSource === 'api' && this.apiAuthenticated) {
+        f.submitting = true;
+        try {
+          await apiClient.deleteProduct(f.id);
+          this.removeProductFromState(f.id);
+          // Paksa katalog di-poll ulang agar ETag dan data server sinkron.
+          this._productsEtag = '';
+          this.closeDialog('deleteProductDialog');
+          this.closeDialog('editProductDialog');
+          this.pushToast(`Barang "${f.name}" dihapus permanen.`);
+        } catch (err) {
+          if (err?.status === 409 || err?.code === 'product_in_use') {
+            f.inUse = true;
+            f.error = err.message || 'Barang ini sudah punya riwayat transaksi, jadi hanya bisa diarsipkan.';
+            this.pushToast(`"${f.name}" sudah punya riwayat transaksi — hanya bisa diarsipkan.`);
+          } else {
+            f.error = err.message || 'Gagal menghapus barang.';
+          }
+        } finally {
+          f.submitting = false;
+        }
+        return;
+      }
+
+      // Mode demo (localStorage).
+      const prod = this.products.find((p) => String(p.id) === String(f.id));
+      if (!prod) {
+        f.error = 'Barang tidak ditemukan.';
+        return;
+      }
+      this.removeProductFromState(f.id);
+      this.saveState();
+      this.closeDialog('deleteProductDialog');
+      this.closeDialog('editProductDialog');
+      this.pushToast(`Barang "${prod.name}" dihapus permanen.`);
+    },
+
+    // Opsi "Arsipkan Saja" saat backend menolak hapus karena barang sudah
+    // dipakai transaksi — kirim payload lengkap dengan is_active=false.
+    async archiveProductInstead() {
+      const f = this.deleteProductForm;
+      const prod = this.products.find((p) => String(p.id) === String(f.id));
+      if (!prod || f.submitting) return;
+      f.error = '';
+
+      if (this.dataSource === 'api' && this.apiAuthenticated) {
+        f.submitting = true;
+        try {
+          const updated = await apiClient.updateProduct(prod.id, {
+            alias: prod.alias || '',
+            name: prod.name,
+            rack: prod.rack || 'RAK A1',
+            cost_price: prod.cost_price ?? 0,
+            min_stock: prod.min_stock ?? 0,
+            track_expiry: Boolean(prod.track_expiry),
+            photo_url: prod.photo_url || '',
+            is_active: false,
+            units: (prod.units || []).map((u) => ({ ...u })),
+            batches: (prod.track_expiry ? prod.batches || [] : []).map((b) => ({
+              code: b.code,
+              expiry_date: b.expiry_date || '',
+              remaining_qty: b.remaining_qty ?? 0,
+              unit_cost: b.unit_cost ?? prod.cost_price ?? 0,
+              sell_price: b.sell_price ?? undefined,
+              notes: b.notes || '',
+              received_at: b.received_at || undefined,
+            })),
+          });
+          this.products = this.products.map((x) => (String(x.id) === String(updated.id) ? updated : x));
+          if (this.activeProductDetail && String(this.activeProductDetail.id) === String(updated.id)) {
+            this.activeProductDetail = updated;
+          }
+          this.repriceCart();
+          this.closeDialog('deleteProductDialog');
+          this.closeDialog('editProductDialog');
+          this.pushToast(`Barang "${updated.name}" diarsipkan, bukan dihapus.`);
+        } catch (err) {
+          f.error = err.message || 'Gagal mengarsipkan barang.';
+        } finally {
+          f.submitting = false;
+        }
+        return;
+      }
+
+      // Mode demo (localStorage).
+      prod.is_active = false;
+      this.products = [...this.products];
+      this.saveState();
+      this.closeDialog('deleteProductDialog');
+      this.closeDialog('editProductDialog');
+      this.pushToast(`Barang "${prod.name}" diarsipkan, bukan dihapus.`);
     },
 
     // --- Stock-In (Owner Only, with Multi-Unit Auto-Conversion!) ---
