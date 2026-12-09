@@ -2335,6 +2335,96 @@ export function createPosApp() {
     lastClosedSummary: null,
     customStaticQris: '',
 
+    // Gacha "Cicil Rapikan Barang" (Beranda) — anti-dup per tenant/sesi
+    tidyGacha: { current: null, drawnIds: [], doneIds: [] },
+
+    get tidyGachaQueueEmpty() {
+      return this.tidyGachaDrawPool().length === 0;
+    },
+
+    tidyGachaStoreKey() {
+      // Kunci terpisah per tenant/sesi agar antrean gacha tidak bocor antar toko
+      return 'serambi_pos_tidy_gacha::' + (this.store?.name || 'default-tenant');
+    },
+
+    tidyGachaLoad() {
+      try {
+        const raw = localStorage.getItem(this.tidyGachaStoreKey());
+        if (raw) {
+          const s = JSON.parse(raw);
+          this.tidyGacha = {
+            current: s.current && s.current.id != null ? s.current : null,
+            drawnIds: Array.isArray(s.drawnIds) ? s.drawnIds : [],
+            doneIds: Array.isArray(s.doneIds) ? s.doneIds : []
+          };
+        }
+      } catch { /* data korup -> pakai default */ }
+    },
+
+    tidyGachaSave() {
+      try { localStorage.setItem(this.tidyGachaStoreKey(), JSON.stringify(this.tidyGacha)); } catch { /* storage penuh/diblokir */ }
+    },
+
+    tidyGachaIssues(p) {
+      const issues = [];
+      if (!String(p.name || '').trim()) issues.push('nama kosong');
+      if (!String(p.sku || p.barcode || p.code || '').trim()) issues.push('SKU/barcode belum ada');
+      if (!(Number(p.price ?? p.sell_price ?? 0) > 0)) issues.push('harga jual belum diisi');
+      if (!(Number(p.cost_price ?? p.hpp ?? 0) > 0)) issues.push('HPP belum diisi');
+      const batches = Array.isArray(p.batches) ? p.batches : [];
+      if (batches.length === 0) issues.push('belum ada batch');
+      else if (batches.some((b) => !b.expired_at && !b.expiry && !b.expiredAt)) issues.push('ada batch tanpa tanggal expired');
+      return issues;
+    },
+
+    tidyGachaDrawPool() {
+      // Anti-dup: kandidat yang sudah ditarik (sedang aktif/lewati) atau sudah
+      // ditandai selesai TIDAK ikut pool lagi sampai antrean di-reset.
+      return (this.products || []).filter((p) => {
+        if (!p || p.archived || p.is_archived) return false;
+        const id = String(p.id);
+        if (this.tidyGacha.doneIds.includes(id) || this.tidyGacha.drawnIds.includes(id)) return false;
+        return this.tidyGachaIssues(p).length > 0;
+      });
+    },
+
+    tidyGachaDraw() {
+      const pool = this.tidyGachaDrawPool();
+      if (pool.length === 0) {
+        this.tidyGacha.current = null;
+        this.tidyGachaSave();
+        return;
+      }
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      const id = String(pick.id);
+      this.tidyGacha.drawnIds.push(id);
+      this.tidyGacha.current = { id, name: String(pick.name || '(Tanpa nama)').trim(), issues: this.tidyGachaIssues(pick) };
+      this.tidyGachaSave();
+    },
+
+    tidyGachaOpen() {
+      // Aksi cepat: buka tab Barang dengan pencarian difokuskan ke kandidat ini
+      const cur = this.tidyGacha.current;
+      if (!cur) return;
+      this.activeTab = 'barang';
+      this.stockSearchQuery = cur.name;
+      this.stockStatusFilter = 'ALL';
+      this.rackFilter = 'ALL';
+    },
+
+    tidyGachaMarkDone() {
+      const cur = this.tidyGacha.current;
+      if (cur && !this.tidyGacha.doneIds.includes(String(cur.id))) this.tidyGacha.doneIds.push(String(cur.id));
+      this.tidyGacha.current = null;
+      this.tidyGachaSave();
+      this.tidyGachaDraw(); // langsung tarik kandidat berikutnya
+    },
+
+    tidyGachaReset() {
+      this.tidyGacha = { current: null, drawnIds: [], doneIds: [] };
+      this.tidyGachaSave();
+    },
+
     // Kasir state
     selectedCustomerId: 1,
     queueLabel: '',
@@ -2626,6 +2716,7 @@ export function createPosApp() {
       this.$watch('showArchivedProducts', () => { this.catalogPageSize = 50; });
       this.$watch('orderFilter', () => { this.ordersPageSize = 50; });
       this.$watch('txSearchQuery', () => { this.ordersPageSize = 50; });
+      this.tidyGachaLoad();
     },
 
     loadState() {

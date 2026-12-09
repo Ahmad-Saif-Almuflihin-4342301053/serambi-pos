@@ -841,6 +841,43 @@
                       </template>
                     </ul>
                   </div>
+
+                  <!-- Gacha Harian: Cicil Rapikan Barang (anti-dup per tenant/sesi) -->
+                  <div class="space-y-2">
+                    <div class="flex items-center justify-between">
+                      <h2 class="text-sm font-bold text-[var(--text-primary)]">Cicil Rapikan Barang</h2>
+                      <button type="button" @click="tidyGachaReset()" class="text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)]">Reset antrean ›</button>
+                    </div>
+
+                    <template x-if="!tidyGacha.current">
+                      <div class="flex items-center justify-between gap-2 border-y border-[var(--border-subtle)] py-3 pl-3" style="border-left: 3px solid var(--status-pending);">
+                        <div class="min-w-0">
+                          <div class="text-xs font-bold text-[var(--text-primary)]" x-text="tidyGacha.drawnIds.length > 0 ? 'Antrean rapikan habis' : 'Satu barang per gacha'"></div>
+                          <div class="text-[11px] text-[var(--text-muted)]" x-text="tidyGacha.drawnIds.length > 0 ? 'Semua kandidat sudah ditarik. Reset antrean untuk mulai lagi.' : 'Tarik satu kandidat barang yang perlu dicek nama/SKU/HPP/batch-nya.'"></div>
+                        </div>
+                        <button
+                          type="button"
+                          @click="tidyGachaDraw()"
+                          class="min-h-[38px] shrink-0 rounded-full bg-[#9FE870] px-4 text-xs font-bold text-[#163300] active:scale-[0.98]">
+                          Tarik
+                        </button>
+                      </div>
+                    </template>
+
+                    <template x-if="tidyGacha.current">
+                      <div class="flex items-center justify-between gap-2 border-y border-[var(--border-subtle)] py-3 pl-3" style="border-left: 3px solid var(--status-pending);">
+                        <div class="min-w-0">
+                          <div class="truncate text-sm font-bold text-[var(--text-primary)]" x-text="tidyGacha.current.name"></div>
+                          <div class="text-[11px] text-[var(--text-muted)]" x-text="tidyGacha.current.issues.join(' · ')"></div>
+                        </div>
+                        <div class="flex shrink-0 items-center gap-1.5">
+                          <button type="button" @click="tidyGachaOpen()" class="min-h-[34px] rounded-full bg-[#9FE870] px-3 text-[11px] font-bold text-[#163300]">Rapikan</button>
+                          <button type="button" @click="tidyGachaMarkDone()" class="min-h-[34px] rounded-full bg-[var(--canvas-subtle)] px-3 text-[11px] font-bold text-[var(--status-pending)] hover:opacity-80">Selesai</button>
+                          <button type="button" @click="tidyGachaDraw()" class="min-h-[34px] rounded-full bg-[var(--canvas-subtle)] px-3 text-[11px] font-bold text-[var(--text-muted)] hover:opacity-80">Lewati ›</button>
+                        </div>
+                      </div>
+                    </template>
+                  </div>
                 </div>
               </div>
             </section>
