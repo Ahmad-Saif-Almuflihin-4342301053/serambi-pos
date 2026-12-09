@@ -337,7 +337,7 @@ func TestCatalogShadowDuplicateNameIsTenantScoped(t *testing.T) {
 	// Update produk A dengan nama yang sama tidak boleh dianggap duplikat dirinya.
 	prodAUUID, _ := db.ParseUUID(prodA.ID)
 	logs.Reset()
-	if _, err := catSvc.UpdateProduct(ctx, tokoA.Principal.TenantID, prodAUUID, catalog.SaveProductInput{
+	if _, err := catSvc.UpdateProduct(ctx, tokoA.Principal.TenantID, tokoA.Principal.UserID, prodAUUID, catalog.SaveProductInput{
 		Name:  "Kopi Sachet Susu",
 		Units: units,
 	}); err != nil {

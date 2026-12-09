@@ -179,6 +179,9 @@ type Product struct {
 	IsActive     bool               `json:"is_active"`
 	CreatedAt    pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
+	IsAudited    bool               `json:"is_audited"`
+	AuditedAt    pgtype.Timestamptz `json:"audited_at"`
+	AuditedBy    pgtype.UUID        `json:"audited_by"`
 }
 
 type ProductBatch struct {
@@ -193,6 +196,18 @@ type ProductBatch struct {
 	CustomSellPrice pgtype.Int8        `json:"custom_sell_price"`
 	Notes           string             `json:"notes"`
 	ReceivedAt      pgtype.Timestamptz `json:"received_at"`
+}
+
+type ProductFieldChange struct {
+	ID            pgtype.UUID        `json:"id"`
+	TenantID      pgtype.UUID        `json:"tenant_id"`
+	ProductID     pgtype.UUID        `json:"product_id"`
+	FieldName     string             `json:"field_name"`
+	OldValue      string             `json:"old_value"`
+	NewValue      string             `json:"new_value"`
+	ActorID       pgtype.UUID        `json:"actor_id"`
+	SourceContext string             `json:"source_context"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 }
 
 type ProductUnit struct {

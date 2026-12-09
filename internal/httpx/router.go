@@ -468,7 +468,7 @@ func NewRouterWithDeps(cfg config.Config, deps RouterDeps) http.Handler {
 							writeError(w, http.StatusBadRequest, "bad_json", "Format JSON tidak valid.")
 							return
 						}
-						updated, err := deps.Catalog.UpdateProduct(r.Context(), p.TenantID, prodID, body)
+						updated, err := deps.Catalog.UpdateProduct(r.Context(), p.TenantID, p.UserID, prodID, body)
 						if err != nil {
 							switch {
 							case errors.Is(err, catalog.ErrProductNotFound):
@@ -529,6 +529,46 @@ func NewRouterWithDeps(cfg config.Config, deps RouterDeps) http.Handler {
 							return
 						}
 						writeJSON(w, http.StatusOK, res)
+					})
+
+					pr.With(RequireRole("OWNER", "MANAGER")).Post("/{id}/quick-edit", func(w http.ResponseWriter, r *http.Request) {
+						p, _ := PrincipalFromContext(r.Context())
+						prodID, err := db.ParseUUID(chi.URLParam(r, "id"))
+						if err != nil {
+							writeError(w, http.StatusBadRequest, "invalid_id", "ID barang tidak valid.")
+							return
+						}
+						var body catalog.QuickEditInput
+						if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&body); err != nil {
+							writeError(w, http.StatusBadRequest, "bad_json", "Format JSON tidak valid.")
+							return
+						}
+						source := strings.TrimSpace(r.URL.Query().Get("source"))
+						updated, err := deps.Catalog.QuickEditProduct(r.Context(), p.TenantID, p.UserID, prodID, body, source)
+						if err != nil {
+							if errors.Is(err, catalog.ErrProductNotFound) {
+								writeError(w, http.StatusNotFound, "product_not_found", err.Error())
+								return
+							}
+							writeError(w, http.StatusBadRequest, "quick_edit_failed", err.Error())
+							return
+						}
+						writeJSON(w, http.StatusOK, updated)
+					})
+
+					pr.With(RequireRole("OWNER", "MANAGER")).Get("/{id}/field-changes", func(w http.ResponseWriter, r *http.Request) {
+						p, _ := PrincipalFromContext(r.Context())
+						prodID, err := db.ParseUUID(chi.URLParam(r, "id"))
+						if err != nil {
+							writeError(w, http.StatusBadRequest, "invalid_id", "ID barang tidak valid.")
+							return
+						}
+						changes, err := deps.Catalog.ListProductFieldChanges(r.Context(), p.TenantID, prodID)
+						if err != nil {
+							writeError(w, http.StatusInternalServerError, "field_changes_error", "Gagal memuat riwayat perubahan barang.")
+							return
+						}
+						writeJSON(w, http.StatusOK, map[string]any{"changes": changes})
 					})
 				})
 			}
@@ -886,6 +926,8 @@ func writeOrderError(w http.ResponseWriter, fallbackCode string, err error) {
 		writeError(w, http.StatusConflict, "invalid_order_state", err.Error())
 	case errors.Is(err, orders.ErrShiftNotOpen):
 		writeError(w, http.StatusConflict, "shift_not_open", err.Error())
+	case errors.Is(err, orders.ErrProductNotAudited):
+		writeError(w, http.StatusConflict, "product_not_audited", err.Error())
 	case errors.Is(err, orders.ErrInvalidInput):
 		writeError(w, http.StatusBadRequest, "invalid_input", err.Error())
 	case errors.Is(err, orders.ErrQrisNotConfigured):

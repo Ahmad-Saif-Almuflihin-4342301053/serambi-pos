@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -78,6 +79,7 @@ type ProductPublicView struct {
 	TrackExpiry bool              `json:"track_expiry"`
 	PhotoURL    string            `json:"photo_url"`
 	IsActive    bool              `json:"is_active"`
+	IsAudited   bool              `json:"is_audited"`
 	Batches     []BatchPublicView `json:"batches"`
 	Units       []UnitPayload     `json:"units"`
 }
@@ -96,8 +98,29 @@ type ProductOwnerView struct {
 	TrackExpiry bool             `json:"track_expiry"`
 	PhotoURL    string           `json:"photo_url"`
 	IsActive    bool             `json:"is_active"`
+	IsAudited   bool             `json:"is_audited"`
 	Batches     []BatchOwnerView `json:"batches"`
 	Units       []UnitPayload    `json:"units"`
+}
+
+// ProductFieldChangeView is a single entry in a product's field-change history.
+type ProductFieldChangeView struct {
+	ID            string `json:"id"`
+	FieldName     string `json:"field_name"`
+	OldValue      string `json:"old_value"`
+	NewValue      string `json:"new_value"`
+	ActorID       string `json:"actor_id"`
+	SourceContext string `json:"source_context"`
+	CreatedAt     string `json:"created_at"`
+}
+
+// QuickEditInput is the payload for the "Cek Cepat Barang" quick edit:
+// perbaiki HPP/modal, harga jual (satuan terpilih), dan stok saat ini.
+type QuickEditInput struct {
+	UnitName    string  `json:"unit_name"`
+	CostPrice   float64 `json:"cost_price"`
+	RetailPrice int64   `json:"retail_price"`
+	Stock       float64 `json:"stock"`
 }
 
 // SaveProductInput covers both CreateProduct and UpdateProduct payloads.
@@ -236,6 +259,7 @@ func (s *Service) ListProducts(ctx context.Context, tenantID pgtype.UUID, role s
 				TrackExpiry: p.TrackExpiry,
 				PhotoURL:    photoURL,
 				IsActive:    p.IsActive,
+				IsAudited:   p.IsAudited,
 				Batches:     ownerBatches,
 				Units:       uList,
 			})
@@ -256,6 +280,7 @@ func (s *Service) ListProducts(ctx context.Context, tenantID pgtype.UUID, role s
 				TrackExpiry: p.TrackExpiry,
 				PhotoURL:    photoURL,
 				IsActive:    p.IsActive,
+				IsAudited:   p.IsAudited,
 				Batches:     pubBatches,
 				Units:       uList,
 			})
@@ -387,7 +412,9 @@ func (s *Service) CreateProduct(ctx context.Context, tenantID, actorID pgtype.UU
 }
 
 // UpdateProduct updates product metadata, units (preserving unit IDs for FK integrity), and batches.
-func (s *Service) UpdateProduct(ctx context.Context, tenantID, productID pgtype.UUID, in SaveProductInput) (ProductOwnerView, error) {
+// Setiap perubahan field material dicatat ke product_field_changes dengan actor_id dan source_context,
+// dan status audit barang direset agar diverifikasi ulang.
+func (s *Service) UpdateProduct(ctx context.Context, tenantID, actorID, productID pgtype.UUID, in SaveProductInput) (ProductOwnerView, error) {
 	name := strings.TrimSpace(in.Name)
 	if name == "" {
 		return ProductOwnerView{}, errors.New("nama barang wajib diisi")
@@ -443,6 +470,14 @@ func (s *Service) UpdateProduct(ctx context.Context, tenantID, productID pgtype.
 		isActive = *in.IsActive
 	}
 
+	existingUnits, err := q.ListProductUnitsByProduct(ctx, sqlc.ListProductUnitsByProductParams{
+		TenantID:  tenantID,
+		ProductID: productID,
+	})
+	if err != nil {
+		return ProductOwnerView{}, fmt.Errorf("list existing units: %w", err)
+	}
+
 	if _, err := q.UpdateProduct(ctx, sqlc.UpdateProductParams{
 		ID:           productID,
 		TenantID:     tenantID,
@@ -458,6 +493,17 @@ func (s *Service) UpdateProduct(ctx context.Context, tenantID, productID pgtype.
 		IsActive:     isActive,
 	}); err != nil {
 		return ProductOwnerView{}, fmt.Errorf("update product: %w", err)
+	}
+
+	if recordProductFieldChanges(ctx, q, tenantID, productID, actorID, existing, in, stock, isActive, existingUnits) {
+		if _, err := q.MarkProductAudited(ctx, sqlc.MarkProductAuditedParams{
+			ID:        productID,
+			TenantID:  tenantID,
+			IsAudited: false,
+			AuditedBy: pgtype.UUID{},
+		}); err != nil {
+			return ProductOwnerView{}, fmt.Errorf("reset audit flag: %w", err)
+		}
 	}
 
 	if err := syncUnits(ctx, q, tenantID, productID, cleanUnits); err != nil {
@@ -483,6 +529,239 @@ func (s *Service) UpdateProduct(ctx context.Context, tenantID, productID pgtype.
 		return ProductOwnerView{}, fmt.Errorf("commit update product: %w", err)
 	}
 	return s.findOwnerProduct(ctx, tenantID, productID)
+}
+
+// logProductFieldChange mencatat satu perubahan field barang ke product_field_changes.
+// Mengembalikan true bila nilai benar-benar berubah.
+func logProductFieldChange(
+	ctx context.Context,
+	q *sqlc.Queries,
+	tenantID, productID, actorID pgtype.UUID,
+	field, oldValue, newValue, sourceContext string,
+) bool {
+	if oldValue == newValue {
+		return false
+	}
+	_, _ = q.InsertProductFieldChange(ctx, sqlc.InsertProductFieldChangeParams{
+		TenantID:      tenantID,
+		ProductID:     productID,
+		FieldName:     field,
+		OldValue:      oldValue,
+		NewValue:      newValue,
+		ActorID:       actorID,
+		SourceContext: sourceContext,
+	})
+	return true
+}
+
+// recordProductFieldChanges membandingkan snapshot lama (row terkunci) dengan input
+// baru dan menuliskan setiap field material yang berubah beserta actor_id.
+func recordProductFieldChanges(
+	ctx context.Context,
+	q *sqlc.Queries,
+	tenantID, productID, actorID pgtype.UUID,
+	existing sqlc.Product,
+	in SaveProductInput,
+	newStock float64,
+	newIsActive bool,
+	existingUnits []sqlc.ProductUnit,
+) bool {
+	const source = "product_update"
+	changed := false
+	if logProductFieldChange(ctx, q, tenantID, productID, actorID, "cost_price",
+		formatNum(existing.CostPrice, 4), formatNum(db.NumericFromFloat(in.CostPrice, 4), 4), source) {
+		changed = true
+	}
+	if logProductFieldChange(ctx, q, tenantID, productID, actorID, "current_stock",
+		formatNum(existing.CurrentStock, 3), formatNum(db.NumericFromFloat(newStock, 3), 3), source) {
+		changed = true
+	}
+	if logProductFieldChange(ctx, q, tenantID, productID, actorID, "min_stock",
+		formatNum(existing.MinStock, 3), formatNum(db.NumericFromFloat(math.Max(0, roundQty3(in.MinStock)), 3), 3), source) {
+		changed = true
+	}
+	if logProductFieldChange(ctx, q, tenantID, productID, actorID, "is_active",
+		strconv.FormatBool(existing.IsActive), strconv.FormatBool(newIsActive), source) {
+		changed = true
+	}
+	for _, u := range in.Units {
+		unitName := normalizeUnitName(u.Unit)
+		oldRetail := ""
+		for _, eu := range existingUnits {
+			if normalizeUnitName(eu.UnitName) == unitName {
+				oldRetail = strconv.FormatInt(eu.RetailPrice, 10)
+				break
+			}
+		}
+		if logProductFieldChange(ctx, q, tenantID, productID, actorID, "retail_price:"+unitName,
+			oldRetail, strconv.FormatInt(u.RetailPrice, 10), source) {
+			changed = true
+		}
+	}
+	return changed
+}
+
+func formatNum(n pgtype.Numeric, prec int) string {
+	return strconv.FormatFloat(db.FloatFromNumeric(n), 'f', prec, 64)
+}
+
+// quickEditSources maps the allowed source_context values of Cek Cepat Barang.
+var quickEditSources = map[string]bool{
+	"pos_quick_edit":          true,
+	"qr_order_quick_edit":     true,
+	"gacha_quick_edit":        true,
+	"stock_in_quick_edit":     true,
+	"product_edit_quick_edit": true,
+}
+
+// QuickEditProduct runs the "Cek Cepat Barang" flow in one atomic transaction:
+// updates HPP/modal, harga jual (satuan terpilih), dan stok saat ini; logs the
+// diff of each changed field to product_field_changes with actor_id and
+// source_context; records an ADJUSTMENT stock movement when the stock changes;
+// and marks the product is_audited=true, audited_at=NOW(), audited_by=actor.
+func (s *Service) QuickEditProduct(
+	ctx context.Context,
+	tenantID, actorID, productID pgtype.UUID,
+	in QuickEditInput,
+	sourceContext string,
+) (ProductOwnerView, error) {
+	source := strings.TrimSpace(sourceContext)
+	if !quickEditSources[source] {
+		source = "pos_quick_edit"
+	}
+	if in.CostPrice < 0 {
+		return ProductOwnerView{}, errors.New("HPP/modal tidak boleh negatif")
+	}
+	stock := math.Max(0, roundQty3(in.Stock))
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return ProductOwnerView{}, fmt.Errorf("begin quick edit: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	q := s.queries.WithTx(tx)
+
+	existing, err := q.LockProductByID(ctx, sqlc.LockProductByIDParams{
+		ID:       productID,
+		TenantID: tenantID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ProductOwnerView{}, ErrProductNotFound
+		}
+		return ProductOwnerView{}, fmt.Errorf("lock product: %w", err)
+	}
+
+	units, err := q.ListProductUnitsByProduct(ctx, sqlc.ListProductUnitsByProductParams{
+		TenantID:  tenantID,
+		ProductID: productID,
+	})
+	if err != nil {
+		return ProductOwnerView{}, fmt.Errorf("list product units: %w", err)
+	}
+
+	// Harga jual diterapkan pada satuan yang diminta (default: satuan dasar).
+	unitIdx := -1
+	requested := normalizeUnitName(in.UnitName)
+	for i := range units {
+		if requested == "" || normalizeUnitName(units[i].UnitName) == requested {
+			unitIdx = i
+			break
+		}
+	}
+	if unitIdx == -1 && len(units) > 0 {
+		unitIdx = 0
+	}
+	unitName := ""
+	if unitIdx >= 0 {
+		unitName = normalizeUnitName(units[unitIdx].UnitName)
+	}
+
+	newCost := roundCost4(in.CostPrice)
+	if _, err := q.UpdateProductStockAndCost(ctx, sqlc.UpdateProductStockAndCostParams{
+		ID:           productID,
+		TenantID:     tenantID,
+		CurrentStock: db.NumericFromFloat(stock, 3),
+		CostPrice:    db.NumericFromFloat(newCost, 4),
+	}); err != nil {
+		return ProductOwnerView{}, fmt.Errorf("update stock & cost: %w", err)
+	}
+
+	logProductFieldChange(ctx, q, tenantID, productID, actorID, "cost_price",
+		formatNum(existing.CostPrice, 4), formatNum(db.NumericFromFloat(newCost, 4), 4), source)
+	logProductFieldChange(ctx, q, tenantID, productID, actorID, "current_stock",
+		formatNum(existing.CurrentStock, 3), formatNum(db.NumericFromFloat(stock, 3), 3), source)
+
+	if unitIdx >= 0 && in.RetailPrice > 0 && in.RetailPrice != units[unitIdx].RetailPrice {
+		if err := q.UpdateProductUnitRetailPrice(ctx, sqlc.UpdateProductUnitRetailPriceParams{
+			ID:          units[unitIdx].ID,
+			TenantID:     tenantID,
+			ProductID:    productID,
+			RetailPrice: in.RetailPrice,
+		}); err != nil {
+			return ProductOwnerView{}, fmt.Errorf("update unit retail price: %w", err)
+		}
+		logProductFieldChange(ctx, q, tenantID, productID, actorID, "retail_price:"+unitName,
+			strconv.FormatInt(units[unitIdx].RetailPrice, 10), strconv.FormatInt(in.RetailPrice, 10), source)
+	}
+
+	if oldStock := db.FloatFromNumeric(existing.CurrentStock); math.Abs(stock-oldStock) > 0.0001 {
+		if _, err := q.InsertStockMovement(ctx, sqlc.InsertStockMovementParams{
+			TenantID:     tenantID,
+			ProductID:    productID,
+			MovementType: "ADJUSTMENT",
+			QtyDelta:     db.NumericFromFloat(roundQty3(stock-oldStock), 3),
+			UnitCost:     db.NumericFromFloat(newCost, 4),
+			Reason:       "Cek Cepat Barang (" + source + ")",
+			CreatedBy:    actorID,
+		}); err != nil {
+			return ProductOwnerView{}, fmt.Errorf("insert stock movement: %w", err)
+		}
+	}
+
+	if _, err := q.MarkProductAudited(ctx, sqlc.MarkProductAuditedParams{
+		ID:        productID,
+		TenantID:  tenantID,
+		IsAudited: true,
+		AuditedBy: actorID,
+	}); err != nil {
+		return ProductOwnerView{}, fmt.Errorf("mark audited: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return ProductOwnerView{}, fmt.Errorf("commit quick edit: %w", err)
+	}
+	return s.findOwnerProduct(ctx, tenantID, productID)
+}
+
+// ListProductFieldChanges returns the field-change history of one product
+// (newest first) for display on the product detail/edit page.
+func (s *Service) ListProductFieldChanges(ctx context.Context, tenantID, productID pgtype.UUID) ([]ProductFieldChangeView, error) {
+	rows, err := s.queries.ListProductFieldChangesByProduct(ctx, sqlc.ListProductFieldChangesByProductParams{
+		TenantID:  tenantID,
+		ProductID: productID,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list product field changes: %w", err)
+	}
+	out := make([]ProductFieldChangeView, 0, len(rows))
+	for _, r := range rows {
+		view := ProductFieldChangeView{
+			ID:            r.ID.String(),
+			FieldName:     r.FieldName,
+			OldValue:      r.OldValue,
+			NewValue:      r.NewValue,
+			SourceContext: r.SourceContext,
+		}
+		if r.ActorID.Valid {
+			view.ActorID = r.ActorID.String()
+		}
+		if r.CreatedAt.Valid {
+			view.CreatedAt = r.CreatedAt.Time.Format(time.RFC3339)
+		}
+		out = append(out, view)
+	}
+	return out, nil
 }
 
 // StockIn adds converted base-unit stock, creates/updates FEFO batch, updates cost, and emits price alerts if cost increased.
@@ -607,6 +886,9 @@ func (s *Service) StockIn(ctx context.Context, tenantID, actorID, productID pgty
 		return ProductOwnerView{}, fmt.Errorf("update stock & cost: %w", err)
 	}
 
+	auditDirty := logProductFieldChange(ctx, q, tenantID, productID, actorID, "cost_price",
+		formatNum(prod.CostPrice, 4), formatNum(db.NumericFromFloat(newUnitCost, 4), 4), "stock_in")
+
 	if in.SellPrice > 0 {
 		for _, u := range units {
 			uConv := db.FloatFromNumeric(u.ConversionQty)
@@ -622,6 +904,21 @@ func (s *Service) StockIn(ctx context.Context, tenantID, actorID, productID pgty
 			}); err != nil {
 				return ProductOwnerView{}, fmt.Errorf("update unit retail price: %w", err)
 			}
+			if logProductFieldChange(ctx, q, tenantID, productID, actorID, "retail_price:"+normalizeUnitName(u.UnitName),
+				strconv.FormatInt(u.RetailPrice, 10), strconv.FormatInt(nextRetail, 10), "stock_in") {
+				auditDirty = true
+			}
+		}
+	}
+
+	if auditDirty {
+		if _, err := q.MarkProductAudited(ctx, sqlc.MarkProductAuditedParams{
+			ID:        productID,
+			TenantID:  tenantID,
+			IsAudited: false,
+			AuditedBy: pgtype.UUID{},
+		}); err != nil {
+			return ProductOwnerView{}, fmt.Errorf("reset audit flag: %w", err)
 		}
 	}
 
@@ -830,6 +1127,7 @@ func (s *Service) findOwnerProduct(ctx context.Context, tenantID, productID pgty
 		TrackExpiry: p.TrackExpiry,
 		PhotoURL:    photoURL,
 		IsActive:    p.IsActive,
+		IsAudited:   p.IsAudited,
 		Batches:     ownerBatches,
 		Units:       uList,
 	}, nil

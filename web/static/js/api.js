@@ -110,6 +110,16 @@ export const apiClient = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  quickEditProduct: (id, payload, source = 'pos_quick_edit') =>
+    requestJson(
+      `/api/v1/products/${encodeURIComponent(id)}/quick-edit?source=${encodeURIComponent(source)}`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  listProductFieldChanges: (id) =>
+    requestJson(`/api/v1/products/${encodeURIComponent(id)}/field-changes`),
   listCustomers: () => requestJson('/api/v1/customers'),
   createCustomer: (payload) =>
     requestJson('/api/v1/customers', {

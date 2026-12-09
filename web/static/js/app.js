@@ -2412,9 +2412,24 @@ export function createPosApp() {
     },
 
     tidyGachaOpen() {
-      // Aksi cepat: buka tab Barang dengan pencarian difokuskan ke kandidat ini
+      // Aksi cepat: buka tab Barang dengan pencarian difokuskan ke kandidat ini.
+      // Barang yang belum dicek ditahan dulu lewat Cek Cepat Barang.
       const cur = this.tidyGacha.current;
       if (!cur) return;
+      const prod = this.products.find((p) => String(p.id) === String(cur.id));
+      if (
+        this.holdForQuickCheck(prod, 'gacha_quick_edit', () => {
+          const fresh = this.products.find((p) => String(p.id) === String(cur.id));
+          if (fresh && !this.isUnaudited(fresh)) {
+            this.activeTab = 'barang';
+            this.stockSearchQuery = cur.name;
+            this.stockStatusFilter = 'ALL';
+            this.rackFilter = 'ALL';
+          }
+        })
+      ) {
+        return;
+      }
       this.activeTab = 'barang';
       this.stockSearchQuery = cur.name;
       this.stockStatusFilter = 'ALL';
@@ -2423,6 +2438,11 @@ export function createPosApp() {
 
     tidyGachaMarkDone() {
       const cur = this.tidyGacha.current;
+      if (!cur) return;
+      const prod = this.products.find((p) => String(p.id) === String(cur.id));
+      if (this.holdForQuickCheck(prod, 'gacha_quick_edit', () => this.tidyGachaMarkDone())) {
+        return;
+      }
       if (cur && !this.tidyGacha.doneIds.includes(String(cur.id))) this.tidyGacha.doneIds.push(String(cur.id));
       this.tidyGacha.current = null;
       this.tidyGachaSave();
@@ -2559,6 +2579,26 @@ export function createPosApp() {
       error: '',
     },
 
+    // Cek Cepat Barang: form HPP/Modal + Harga Jual + Stok Saat Ini untuk
+    // barang is_audited=false sebelum alur kasir/QR/gacha/stok masuk/edit jalan.
+    quickCheck: {
+      open: false,
+      product_id: '',
+      product_name: '',
+      base_unit: '',
+      unit_name: '',
+      unit_label: '',
+      cost_price: '',
+      retail_price: '',
+      stock: '',
+      source: 'pos_quick_edit',
+      saving: false,
+      error: '',
+    },
+
+    // Riwayat perubahan barang (product_field_changes) per product_id.
+    productFieldChanges: {},
+
     // Owner: Batch Write-Off / Return Supplier modal
     writeOffForm: {
       product_id: null,
@@ -2566,8 +2606,7 @@ export function createPosApp() {
       base_unit: '',
       batch_code: '',
       expiry_date: '',
-      max_qty: 0,
-      unit_cost: 0,
+      max_qty: 0,      unit_cost: 0,
       qty: '',
       type: 'EXPIRED_DAMAGED',
       reason: '',
@@ -4412,6 +4451,15 @@ export function createPosApp() {
 
     addMatchToCart(match) {
       const { product, selectedUnit, qty } = match;
+      if (!product) return;
+      if (
+        this.holdForQuickCheck(product, 'pos_quick_edit', () => {
+          const fresh = this.products.find((p) => String(p.id) === String(product.id));
+          if (fresh && !this.isUnaudited(fresh)) this.addMatchToCart({ product: fresh, selectedUnit, qty });
+        })
+      ) {
+        return;
+      }
       const hpp = Math.round(product.cost_price * selectedUnit.conversion);
       const existing = this.cart.find(
         (c) => c.product_id === product.id && c.unit === selectedUnit.unit
@@ -4845,8 +4893,30 @@ export function createPosApp() {
     },
 
     // --- Checkout: Pending, Cash, QRIS (Voice Notif direct + Cek Mutasi option), DP/Unpaid ---
+    firstUnauditedInCart() {
+      return this.cart.find((c) => {
+        const prod = this.products.find((p) => String(p.id) === String(c.product_id));
+        return this.isUnaudited(prod);
+      });
+    },
+
+    gateCartOnUnaudited(source, onResolved) {
+      const item = this.firstUnauditedInCart();
+      if (!item) return false;
+      const prod = this.products.find((p) => String(p.id) === String(item.product_id));
+      if (!this.holdForQuickCheck(prod, source, onResolved)) return false;
+      return true;
+    },
+
     sendCartToQueue() {
       if (this.cart.length === 0) return;
+      if (
+        this.gateCartOnUnaudited('pos_quick_edit', () => {
+          if (!this.firstUnauditedInCart()) this.sendCartToQueue();
+        })
+      ) {
+        return;
+      }
       this.withSubmitLock(async () => {
         if (this.dataSource === 'api') {
           try {
@@ -4919,6 +4989,13 @@ export function createPosApp() {
 
     submitCheckout(options = {}) {
       if (this.cart.length === 0) return;
+      if (
+        this.gateCartOnUnaudited(this.editingOrderId ? 'qr_order_quick_edit' : 'pos_quick_edit', () => {
+          if (!this.firstUnauditedInCart()) this.submitCheckout(options);
+        })
+      ) {
+        return;
+      }
       this.checkoutError = '';
       const forceVerify = Boolean(options.forceVerify);
 
@@ -5825,6 +5902,15 @@ export function createPosApp() {
     // --- Owner: Complete Edit Product (Editable units, expiry batches, photo) ---
     openEditProductDialog(product) {
       if (this.role !== 'OWNER' || !product) return;
+      if (
+        this.holdForQuickCheck(product, 'product_edit_quick_edit', () => {
+          const fresh = this.products.find((p) => String(p.id) === String(product.id));
+          if (fresh && !this.isUnaudited(fresh)) this.openEditProductDialog(fresh);
+        })
+      ) {
+        return;
+      }
+      this.loadProductFieldChanges(product);
       this.editProductForm = {
         id: product.id,
         sku: product.sku,
@@ -5949,6 +6035,15 @@ export function createPosApp() {
     openStockInDialog(product = null) {
       if (this.role !== 'OWNER') return;
       const target = product || this.products[0];
+      if (!target) return;
+      if (
+        this.holdForQuickCheck(target, 'stock_in_quick_edit', () => {
+          const fresh = this.products.find((p) => String(p.id) === String(target.id));
+          if (fresh && !this.isUnaudited(fresh)) this.openStockInDialog(fresh);
+        })
+      ) {
+        return;
+      }
       const defaultUnit = target?.units?.[0]?.unit || target?.base_unit || 'PCS';
       const defaultConv = target?.units?.[0]?.conversion || 1;
       this.stockInForm = {
@@ -6093,6 +6188,153 @@ export function createPosApp() {
         this.pushToast(
           `+${addedBaseQty} ${prod.base_unit} ${prod.name} tersimpan (HPP ${this.formatRp(unitCostPerBase)}/${prod.base_unit}).`
         );
+      });
+    },
+
+    // --- Cek Cepat Barang (penahan alur untuk barang is_audited=false) ---
+    isUnaudited(product) {
+      return Boolean(product) && this.dataSource === 'api' && product.is_audited === false;
+    },
+
+    canQuickCheck() {
+      return this.role === 'OWNER' || this.role === 'MANAGER';
+    },
+
+    quickCheckUnit(product) {
+      const units = Array.isArray(product?.units) ? product.units : [];
+      return (
+        units.find((u) => Number(u.conversion) === 1) ||
+        units[0] || { unit: product?.base_unit || 'PCS', conversion: 1, retail_price: 0 }
+      );
+    },
+
+    // Tahan alur bila barang belum dicek; setelah Cek Cepat tersimpan, lanjutkan
+    // alur yang tertahan lewat continueFn. Mengembalikan true jika alur tertahan.
+    holdForQuickCheck(product, source, continueFn) {
+      if (!this.isUnaudited(product)) return false;
+      if (!this.canQuickCheck()) {
+        this.pushToast(
+          `"${product.name}" belum dicek. Minta Owner/Manager menyelesaikan Cek Cepat Barang terlebih dulu.`
+        );
+        return true;
+      }
+      this.openQuickCheckDialog(product, source, continueFn);
+      return true;
+    },
+
+    openQuickCheckDialog(product, source = 'pos_quick_edit', continueFn = null) {
+      if (!product) return;
+      const unit = this.quickCheckUnit(product);
+      this.quickCheck = {
+        open: true,
+        product_id: String(product.id),
+        product_name: product.name,
+        base_unit: product.base_unit || 'PCS',
+        unit_name: unit.unit,
+        unit_label: Number(unit.conversion) > 1 ? `${unit.unit} (${unit.conversion})` : unit.unit,
+        cost_price: formatRupiahInput(Math.round(Number(product.cost_price ?? 0))),
+        retail_price: formatRupiahInput(Math.round(Number(unit.retail_price ?? 0))),
+        stock: String(roundQty(Number(product.stock ?? 0))).replace('.', ','),
+        source,
+        saving: false,
+        error: '',
+      };
+      this._quickCheckContinue = typeof continueFn === 'function' ? continueFn : null;
+      this.openDialog('quickCheckDialog');
+    },
+
+    closeQuickCheckDialog() {
+      this._quickCheckContinue = null;
+      this.quickCheck = { ...this.quickCheck, open: false, saving: false, error: '' };
+      this.closeDialog('quickCheckDialog');
+    },
+
+    async submitQuickCheck() {
+      const f = this.quickCheck;
+      if (f.saving) return;
+      const prod = this.products.find((p) => String(p.id) === String(f.product_id));
+      if (!prod) {
+        this.closeQuickCheckDialog();
+        return;
+      }
+      f.error = '';
+      const cost = parseRupiahInput(f.cost_price);
+      const retail = parseRupiahInput(f.retail_price);
+      const stock = Math.max(0, roundQty(String(f.stock ?? '0').trim().replace(',', '.')));
+      if (!(cost > 0)) {
+        f.error = 'HPP/Modal wajib diisi lebih dari 0.';
+        return;
+      }
+      if (!(retail > 0)) {
+        f.error = 'Harga Jual wajib diisi lebih dari 0.';
+        return;
+      }
+      f.saving = true;
+      try {
+        const updated = await apiClient.quickEditProduct(
+          prod.id,
+          { unit_name: f.unit_name, cost_price: cost, retail_price: retail, stock },
+          f.source
+        );
+        this.products = this.products.map((x) => (String(x.id) === String(updated.id) ? updated : x));
+        if (this.activeProductDetail && String(this.activeProductDetail.id) === String(updated.id)) {
+          this.activeProductDetail = updated;
+        }
+        this.repriceCart();
+        const next = this._quickCheckContinue;
+        this._quickCheckContinue = null;
+        this.quickCheck = { ...this.quickCheck, saving: false };
+        this.closeDialog('quickCheckDialog');
+        this.pushToast(`Cek cepat "${updated.name}" tersimpan.`);
+        if (typeof next === 'function') next();
+      } catch (err) {
+        this.quickCheck = { ...this.quickCheck, saving: false, error: err.message || 'Gagal menyimpan cek cepat.' };
+      }
+    },
+
+    // Ringkasan riwayat perubahan barang (dipakai di detail/edit barang).
+    async loadProductFieldChanges(product) {
+      if (!product || this.dataSource !== 'api' || !this.apiAuthenticated) return;
+      try {
+        const res = await apiClient.listProductFieldChanges(product.id);
+        const changes = Array.isArray(res?.changes) ? res.changes : [];
+        this.productFieldChanges = this.productFieldChanges || {};
+        this.productFieldChanges[String(product.id)] = changes;
+      } catch {
+        /* riwayat bersifat opsional, jangan ganggu alur utama */
+      }
+    },
+
+    productChangesFor(productId) {
+      const id = String(productId);
+      return (this.productFieldChanges && this.productFieldChanges[id]) || [];
+    },
+
+    productChangeLabel(change) {
+      const f = String(change?.field_name || '');
+      if (f === 'cost_price') return 'HPP/Modal';
+      if (f === 'current_stock') return 'Stok';
+      if (f === 'min_stock') return 'Stok Minimum';
+      if (f === 'is_active') return 'Status Barang';
+      if (f.startsWith('retail_price:')) return 'Harga Jual ' + f.slice('retail_price:'.length);
+      return f.replace(/_/g, ' ');
+    },
+
+    productChangeValue(change) {
+      const v = String(change?.new_value ?? '');
+      if (change?.field_name === 'is_active') return v === 'true' ? 'Aktif' : 'Arsip';
+      return v;
+    },
+
+    formatChangeTime(iso) {
+      if (!iso) return '';
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return '';
+      return d.toLocaleString('id-ID', {
+        day: '2-digit',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
       });
     },
 

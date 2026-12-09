@@ -31,6 +31,7 @@ var (
 	ErrInvalidInput           = errors.New("data transaksi tidak valid")
 	ErrForbidden              = errors.New("aksi ini hanya diizinkan untuk Owner/Manager")
 	ErrQrisNotConfigured      = errors.New("QRIS statis toko belum didaftarkan oleh Owner di Pengaturan")
+	ErrProductNotAudited      = errors.New("barang belum dicek (Cek Cepat Barang) — transaksi ditahan sampai Owner/Kasir menyelesaikan cek")
 )
 
 // CreateOrderItemInput represents one cart line sent by the client.
@@ -1065,6 +1066,11 @@ func lockAndLoadProducts(ctx context.Context, q *sqlc.Queries, tenantID pgtype.U
 		}
 		locked[pidStr] = prod
 		unitsMap[pidStr] = units
+		// Cegah checkout/konfirmasi QR & POS untuk barang yang belum dicek
+		// (is_audited=false) supaya transaksi tertahan sampai Cek Cepat selesai.
+		if !prod.IsAudited {
+			return nil, nil, fmt.Errorf("%w: %s", ErrProductNotAudited, prod.Name)
+		}
 	}
 	return locked, unitsMap, nil
 }

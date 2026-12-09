@@ -112,6 +112,20 @@ func seedFEFOProduct(t *testing.T, env testEnv, owner auth.Principal, name strin
 	if err != nil {
 		t.Fatalf("CreateProduct: %v", err)
 	}
+	// Barang baru belum dicek (is_audited=false) dan akan menahan checkout;
+	// selesaikan Cek Cepat agar uji alur order bisa berjalan.
+	prodID, err := db.ParseUUID(created.ID)
+	if err != nil {
+		t.Fatalf("ParseUUID(%s): %v", created.ID, err)
+	}
+	if _, err := env.catSvc.QuickEditProduct(ctx, owner.TenantID, owner.UserID, prodID, catalog.QuickEditInput{
+		UnitName:    "PCS",
+		CostPrice:   1000,
+		RetailPrice: price,
+		Stock:       created.Stock,
+	}, "pos_quick_edit"); err != nil {
+		t.Fatalf("QuickEditProduct(audit): %v", err)
+	}
 	return created
 }
 
