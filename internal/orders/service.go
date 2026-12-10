@@ -36,11 +36,11 @@ var (
 
 // CreateOrderItemInput represents one cart line sent by the client.
 type CreateOrderItemInput struct {
-	ProductID           string   `json:"product_id"`
-	Unit                string   `json:"unit"`
-	Qty                 float64  `json:"qty"`
-	PreferredBatchCode  string   `json:"selected_batch_code,omitempty"`
-	ManualPriceOverride *int64   `json:"manual_price_override,omitempty"`
+	ProductID           string  `json:"product_id"`
+	Unit                string  `json:"unit"`
+	Qty                 float64 `json:"qty"`
+	PreferredBatchCode  string  `json:"selected_batch_code,omitempty"`
+	ManualPriceOverride *int64  `json:"manual_price_override,omitempty"`
 }
 
 // CreateOrderInput represents a new POS checkout or pending queue submission.
@@ -163,158 +163,6 @@ func NewService(pool *pgxpool.Pool) *Service {
 	}
 }
 
-// CreateOrder executes atomic server-side pricing, FEFO locking/deduction, hybrid approval, and idempotency handling.
-func (s *Service) CreateOrder(ctx context.Context, p auth.Principal, idempotencyKey string, in CreateOrderInput) (CreateOrderResponse, error) {
-	idem := strings.TrimSpace(idempotencyKey)
-	if idem == "" {
-		return CreateOrderResponse{}, ErrIdempotencyRequired
-	}
-	if len(in.Items) == 0 {
-		return CreateOrderResponse{}, fmt.Errorf("%w: keranjang kosong", ErrInvalidInput)
-	}
-
-	isMgmt := isManagementRole(p.Role)
-	if err := rejectStaffOverrides(isMgmt, in); err != nil {
-		return CreateOrderResponse{}, err
-	}
-
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return CreateOrderResponse{}, fmt.Errorf("begin create order tx: %w", err)
-	}
-	defer tx.Rollback(ctx)
-	q := s.queries.WithTx(tx)
-
-	if existing, err := q.GetOrderByIdempotencyKey(ctx, sqlc.GetOrderByIdempotencyKeyParams{
-		TenantID:       p.TenantID,
-		IdempotencyKey: idem,
-	}); err == nil {
-		view, err := s.buildOrderView(ctx, q, p.TenantID, p.Role, existing)
-		if err != nil {
-			return CreateOrderResponse{}, err
-		}
-		return CreateOrderResponse{Order: view, Replayed: true}, nil
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return CreateOrderResponse{}, fmt.Errorf("check idempotency key: %w", err)
-	}
-
-	settings, err := q.GetAppSettingsByTenantID(ctx, p.TenantID)
-	if err != nil {
-		return CreateOrderResponse{}, fmt.Errorf("load app settings: %w", err)
-	}
-
-	payState, err := resolvePaymentOutcome(p.Role, in, settings)
-	if err != nil {
-		return CreateOrderResponse{}, err
-	}
-
-	custID, custRow, customPrices, err := loadCustomerContext(ctx, q, p.TenantID, in.CustomerID)
-	if err != nil {
-		return CreateOrderResponse{}, err
-	}
-
-	lockedProds, unitsMap, err := lockAndLoadProducts(ctx, q, p.TenantID, in.Items)
-	if err != nil {
-		return CreateOrderResponse{}, err
-	}
-
-	computed, grandTotal, totalHPP, err := priceAndDeductItems(
-		ctx, q, p, settings, in.Items, lockedProds, unitsMap, custRow, customPrices, payState.finalStatus != "PENDING",
-	)
-	if err != nil {
-		return CreateOrderResponse{}, err
-	}
-
-	if in.DiscountTotal > 0 && isMgmt {
-		grandTotal = maxInt64(0, grandTotal-in.DiscountTotal)
-	}
-	applyCashApprovalLimit(isMgmt, &payState, grandTotal, settings)
-
-	paidTotal, cashReceived, changeAmount, payMethodText, paymentStatus, err := finalizeMoneyFields(payState, grandTotal, in)
-	if err != nil {
-		return CreateOrderResponse{}, err
-	}
-
-	var cashShiftID pgtype.UUID
-	if payMethodText.Valid && payMethodText.String == "CASH" && paidTotal > 0 && paymentStatus == "CONFIRMED" {
-		shift, err := q.LockOpenCashShiftByTenant(ctx, p.TenantID)
-		if err == nil {
-			cashShiftID = shift.ID
-			if err := q.AddCashShiftExpectedCash(ctx, sqlc.AddCashShiftExpectedCashParams{
-				ID:           shift.ID,
-				TenantID:     p.TenantID,
-				ExpectedCash: paidTotal,
-			}); err != nil {
-				return CreateOrderResponse{}, fmt.Errorf("update shift expected cash: %w", err)
-			}
-		} else if errors.Is(err, pgx.ErrNoRows) {
-			if in.RequireOpenShift && !isMgmt && settings.FeatureBlindCashShift {
-				return CreateOrderResponse{}, ErrShiftNotOpen
-			}
-		} else {
-			return CreateOrderResponse{}, fmt.Errorf("lock open shift: %w", err)
-		}
-	}
-
-	seq, err := q.NextTenantCounter(ctx, sqlc.NextTenantCounterParams{
-		TenantID:   p.TenantID,
-		CounterKey: "order_number",
-	})
-	if err != nil {
-		return CreateOrderResponse{}, fmt.Errorf("next order counter: %w", err)
-	}
-	orderNumber := fmt.Sprintf("SRB-%04d", seq)
-
-	channel := "POS"
-	if strings.EqualFold(strings.TrimSpace(in.Channel), "WHATSAPP") {
-		channel = "WHATSAPP"
-	}
-
-	var approvedBy pgtype.UUID
-	if payState.finalStatus == "PAID" && isMgmt {
-		approvedBy = p.UserID
-	}
-
-	ord, err := q.CreateOrder(ctx, sqlc.CreateOrderParams{
-		TenantID:       p.TenantID,
-		OrderNumber:    orderNumber,
-		IdempotencyKey: idem,
-		CustomerID:     custID,
-		CustomerName:   custRow.Name,
-		QueueLabel:     strings.TrimSpace(in.QueueLabel),
-		Status:         payState.finalStatus,
-		Channel:        channel,
-		PaymentMethod:  payMethodText,
-		GrandTotal:     grandTotal,
-		PaidTotal:      paidTotal,
-		TotalHpp:       totalHPP,
-		CashReceived:   cashReceived,
-		ChangeAmount:   changeAmount,
-		CashShiftID:    cashShiftID,
-		CreatedBy:      p.UserID,
-		ApprovedBy:     approvedBy,
-		OrderedAt:      pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
-	})
-	if err != nil {
-		return CreateOrderResponse{}, fmt.Errorf("insert order: %w", err)
-	}
-
-	if err := persistOrderItemsAndPayments(ctx, q, p, ord, computed, payMethodText, paidTotal, paymentStatus, cashShiftID, approvedBy); err != nil {
-		return CreateOrderResponse{}, err
-	}
-
-	view, err := s.buildOrderView(ctx, q, p.TenantID, p.Role, ord)
-	if err != nil {
-		return CreateOrderResponse{}, err
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return CreateOrderResponse{}, fmt.Errorf("commit create order: %w", err)
-	}
-
-	return CreateOrderResponse{Order: view, Replayed: false}, nil
-}
-
 // ConfirmPendingOrder transitions an existing PENDING order to PAID/WAITING_APPROVAL/UNPAID and deducts FEFO stock.
 func (s *Service) ConfirmPendingOrder(ctx context.Context, p auth.Principal, orderID pgtype.UUID, in CreateOrderInput) (any, error) {
 	if len(in.Items) == 0 {
@@ -362,9 +210,18 @@ func (s *Service) ConfirmPendingOrder(ctx context.Context, p auth.Principal, ord
 	if err != nil {
 		return nil, err
 	}
-	computed, grandTotal, totalHPP, err := priceAndDeductItems(
-		ctx, q, p, settings, in.Items, lockedProds, unitsMap, custRow, customPrices, true,
-	)
+	computed, grandTotal, totalHPP, err := priceAndDeductItems(priceAndDeductParams{
+		ctx:          ctx,
+		q:            q,
+		p:            p,
+		settings:     settings,
+		items:        in.Items,
+		locked:       lockedProds,
+		unitsMap:     unitsMap,
+		cust:         custRow,
+		customPrices: customPrices,
+		deductStock:  true,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -1094,176 +951,6 @@ type allocatedBatch struct {
 	batchCode string
 	qtyBase   float64
 	unitCost  float64
-}
-
-func priceAndDeductItems(
-	ctx context.Context,
-	q *sqlc.Queries,
-	p auth.Principal,
-	settings sqlc.AppSetting,
-	items []CreateOrderItemInput,
-	locked map[string]sqlc.Product,
-	unitsMap map[string][]sqlc.ProductUnit,
-	cust sqlc.Customer,
-	customPrices map[string]int64,
-	deductStock bool,
-) ([]computedOrderItem, int64, int64, error) {
-	computed := make([]computedOrderItem, 0, len(items))
-	var grandTotal, totalHPP int64
-
-	for _, it := range items {
-		if it.Qty <= 0 {
-			return nil, 0, 0, fmt.Errorf("%w: jumlah barang harus > 0", ErrInvalidInput)
-		}
-		qty := roundQty3(it.Qty)
-		pidStr := strings.TrimSpace(it.ProductID)
-		prod := locked[pidStr]
-		units := unitsMap[pidStr]
-
-		var unitObj *sqlc.ProductUnit
-		reqUnit := strings.ToUpper(strings.TrimSpace(it.Unit))
-		for i := range units {
-			if strings.EqualFold(units[i].UnitName, reqUnit) {
-				unitObj = &units[i]
-				break
-			}
-		}
-		if unitObj == nil && len(units) > 0 {
-			unitObj = &units[0]
-		}
-		if unitObj == nil {
-			return nil, 0, 0, fmt.Errorf("%w: barang %s tidak memiliki satuan jual", ErrInvalidInput, prod.Name)
-		}
-
-		conv := db.FloatFromNumeric(unitObj.ConversionQty)
-		unitPrice, reason := resolveServerUnitPrice(*unitObj, prod.ID.String(), qty, cust, customPrices, it.ManualPriceOverride)
-		lineTotal := int64(math.Round(qty * float64(unitPrice)))
-
-		baseCost := db.FloatFromNumeric(prod.CostPrice)
-		unitHPP := int64(math.Round(baseCost * conv))
-		var allocs []allocatedBatch
-
-		if deductStock {
-			neededBase := roundQty3(qty * conv)
-			if prod.TrackExpiry {
-				batches, err := q.LockSellableBatchesFEFO(ctx, sqlc.LockSellableBatchesFEFOParams{
-					TenantID:  p.TenantID,
-					ProductID: prod.ID,
-				})
-				if err != nil {
-					return nil, 0, 0, fmt.Errorf("lock fefo batches: %w", err)
-				}
-				if pref := strings.TrimSpace(it.PreferredBatchCode); pref != "" {
-					sort.SliceStable(batches, func(i, j int) bool {
-						return strings.EqualFold(batches[i].BatchCode, pref) && !strings.EqualFold(batches[j].BatchCode, pref)
-					})
-				}
-
-				remNeed := neededBase
-				var lineCostSum float64
-				for _, b := range batches {
-					if remNeed <= 0.0001 {
-						break
-					}
-					remBatch := db.FloatFromNumeric(b.RemainingQty)
-					if remBatch <= 0 {
-						continue
-					}
-					take := remNeed
-					if remBatch < take {
-						take = remBatch
-					}
-					take = roundQty3(take)
-					nextBatchRem := roundQty3(remBatch - take)
-					if _, err := q.UpdateProductBatchRemaining(ctx, sqlc.UpdateProductBatchRemainingParams{
-						ID:           b.ID,
-						TenantID:     p.TenantID,
-						ProductID:    prod.ID,
-						RemainingQty: db.NumericFromFloat(nextBatchRem, 3),
-					}); err != nil {
-						return nil, 0, 0, fmt.Errorf("deduct batch %s: %w", b.BatchCode, err)
-					}
-
-					bCost := db.FloatFromNumeric(b.UnitCost)
-					if bCost <= 0 {
-						bCost = baseCost
-					}
-					_, _ = q.InsertStockMovement(ctx, sqlc.InsertStockMovementParams{
-						TenantID:     p.TenantID,
-						ProductID:    prod.ID,
-						BatchID:      b.ID,
-						MovementType: "SALE_OUT",
-						QtyDelta:     db.NumericFromFloat(-take, 3),
-						UnitCost:     db.NumericFromFloat(bCost, 4),
-						Reason:       "Penjualan kasir",
-						CreatedBy:    p.UserID,
-					})
-					allocs = append(allocs, allocatedBatch{
-						batchID:   b.ID,
-						batchCode: b.BatchCode,
-						qtyBase:   take,
-						unitCost:  bCost,
-					})
-					lineCostSum += take * bCost
-					remNeed = roundQty3(remNeed - take)
-				}
-
-				if remNeed > 0.0001 && !settings.FeatureAllowNegativeStock {
-					return nil, 0, 0, fmt.Errorf("%w: stok %s tersisa %.2f %s", ErrInsufficientStock, prod.Name, db.FloatFromNumeric(prod.CurrentStock), prod.BaseUnit)
-				}
-				if neededBase > 0 && lineCostSum > 0 {
-					unitHPP = int64(math.Round((lineCostSum / neededBase) * conv))
-				}
-			} else {
-				curStock := db.FloatFromNumeric(prod.CurrentStock)
-				if curStock < neededBase && !settings.FeatureAllowNegativeStock {
-					return nil, 0, 0, fmt.Errorf("%w: stok %s tersisa %.2f %s", ErrInsufficientStock, prod.Name, curStock, prod.BaseUnit)
-				}
-				_, _ = q.InsertStockMovement(ctx, sqlc.InsertStockMovementParams{
-					TenantID:     p.TenantID,
-					ProductID:    prod.ID,
-					MovementType: "SALE_OUT",
-					QtyDelta:     db.NumericFromFloat(-neededBase, 3),
-					UnitCost:     db.NumericFromFloat(baseCost, 4),
-					Reason:       "Penjualan kasir",
-					CreatedBy:    p.UserID,
-				})
-			}
-
-			nextStock := roundQty3(db.FloatFromNumeric(prod.CurrentStock) - neededBase)
-			if !settings.FeatureAllowNegativeStock && nextStock < 0 {
-				nextStock = 0
-			}
-			prod.CurrentStock = db.NumericFromFloat(nextStock, 3)
-			locked[pidStr] = prod
-			if _, err := q.UpdateProductStockAndCost(ctx, sqlc.UpdateProductStockAndCostParams{
-				ID:           prod.ID,
-				TenantID:     p.TenantID,
-				CurrentStock: prod.CurrentStock,
-				CostPrice:    prod.CostPrice,
-			}); err != nil {
-				return nil, 0, 0, fmt.Errorf("update product stock: %w", err)
-			}
-		}
-
-		grandTotal += lineTotal
-		totalHPP += int64(math.Round(qty * float64(unitHPP)))
-		computed = append(computed, computedOrderItem{
-			productID:   prod.ID,
-			sku:         prod.Sku,
-			name:        prod.Name,
-			unitName:    unitObj.UnitName,
-			conversion:  conv,
-			qty:         qty,
-			unitPrice:   unitPrice,
-			priceReason: reason,
-			unitHPP:     unitHPP,
-			lineTotal:   lineTotal,
-			batches:     allocs,
-		})
-	}
-
-	return computed, grandTotal, totalHPP, nil
 }
 
 func resolveServerUnitPrice(unit sqlc.ProductUnit, prodID string, qty float64, cust sqlc.Customer, customPrices map[string]int64, manualOverride *int64) (int64, string) {
