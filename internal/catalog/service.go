@@ -1482,6 +1482,18 @@ func (s *Service) productFindings(ctx context.Context, tenantID, excludeID pgtyp
 		findings = append(findings, fmt.Sprintf(format, args...))
 	}
 
+	productScalarFindings(in, add)
+	productUnitFindings(in.Units, add)
+	productBatchFindings(in.Batches, mode, add)
+	s.checkProductDuplicateName(ctx, tenantID, excludeID, in.Name, add)
+	return findings
+}
+
+// findingAdder appends one formatted finding to the caller's accumulator.
+type findingAdder func(format string, args ...any)
+
+// productScalarFindings reports normalization drift on the product's scalar fields.
+func productScalarFindings(in SaveProductInput, add findingAdder) {
 	if norm := normalizeName(in.Name); norm != strings.TrimSpace(in.Name) {
 		add("name %q perlu normalisasi whitespace menjadi %q", in.Name, norm)
 	}
@@ -1499,41 +1511,73 @@ func (s *Service) productFindings(ctx context.Context, tenantID, excludeID pgtyp
 	if in.Stock < 0 || in.MinStock < 0 {
 		add("stok/min_stok negatif akan di-clamp menjadi 0")
 	}
+}
 
-	seenBarcode := make(map[string]string, len(in.Units))
-	for _, u := range in.Units {
+// productUnitFindings reports wholesale-price and barcode drift across units.
+func productUnitFindings(units []UnitPayload, add findingAdder) {
+	seenBarcode := make(map[string]string, len(units))
+	for _, u := range units {
 		unitLabel := strings.ToUpper(strings.TrimSpace(u.Unit))
-		if u.WholesalePrice != nil {
-			switch {
-			case *u.WholesalePrice < 0:
-				add("harga grosir satuan %s %d negatif akan diabaikan", unitLabel, *u.WholesalePrice)
-			case u.RetailPrice > 0 && *u.WholesalePrice >= u.RetailPrice:
-				add("harga grosir satuan %s (Rp %d) tidak lebih murah dari harga jual (Rp %d)",
-					unitLabel, *u.WholesalePrice, u.RetailPrice)
+		productUnitWholesaleFinding(u, unitLabel, add)
+		productUnitBarcodeFinding(u, unitLabel, seenBarcode, add)
+	}
+}
+
+// productUnitWholesaleFinding reports an ignored negative or non-discounted wholesale price.
+func productUnitWholesaleFinding(u UnitPayload, unitLabel string, add findingAdder) {
+	if u.WholesalePrice == nil {
+		return
+	}
+	switch {
+	case *u.WholesalePrice < 0:
+		add("harga grosir satuan %s %d negatif akan diabaikan", unitLabel, *u.WholesalePrice)
+	case u.RetailPrice > 0 && *u.WholesalePrice >= u.RetailPrice:
+		add("harga grosir satuan %s (Rp %d) tidak lebih murah dari harga jual (Rp %d)",
+			unitLabel, *u.WholesalePrice, u.RetailPrice)
+	}
+}
+
+// productUnitBarcodeFinding reports duplicate or non-canonical unit barcodes.
+func productUnitBarcodeFinding(u UnitPayload, unitLabel string, seenBarcode map[string]string, add findingAdder) {
+	if u.Barcode == nil {
+		return
+	}
+	raw := strings.TrimSpace(*u.Barcode)
+	if raw == "" {
+		return
+	}
+	key := normalizeBarcode(raw)
+	if prev, dup := seenBarcode[key]; dup {
+		add("barcode %q pada satuan %s sama dengan satuan %s; index unik per tenant akan menolaknya",
+			raw, unitLabel, prev)
+	} else {
+		seenBarcode[key] = unitLabel
+	}
+	if key != raw {
+		add("barcode satuan %s %q mengandung spasi/tanda hubung; index unik memakai %q",
+			unitLabel, *u.Barcode, key)
+	}
+}
+
+// productBatchExpiryFinding reports malformed or non-ISO batch expiry dates.
+func productBatchExpiryFinding(b BatchInput, label string, mode strangleMode, add findingAdder) {
+	if exp := strings.TrimSpace(b.ExpiryDate); exp != "" {
+		if _, err := parseFlexibleDate(b.ExpiryDate); err != nil {
+			add("%s %v", label, err)
+		} else if _, err := parseNullableDate(b.ExpiryDate); err != nil {
+			if mode.enforcing() {
+				add("%s expiry_date %q format non-ISO (DD/MM/YYYY) akan dikonversi otomatis", label, b.ExpiryDate)
+			} else {
+				add("%s expiry_date %q memakai format non-ISO (DD/MM/YYYY); saat ini ditolak", label, b.ExpiryDate)
 			}
 		}
-		if u.Barcode == nil {
-			continue
-		}
-		raw := strings.TrimSpace(*u.Barcode)
-		if raw == "" {
-			continue
-		}
-		key := normalizeBarcode(raw)
-		if prev, dup := seenBarcode[key]; dup {
-			add("barcode %q pada satuan %s sama dengan satuan %s; index unik per tenant akan menolaknya",
-				raw, unitLabel, prev)
-		} else {
-			seenBarcode[key] = unitLabel
-		}
-		if key != raw {
-			add("barcode satuan %s %q mengandung spasi/tanda hubung; index unik memakai %q",
-				unitLabel, *u.Barcode, key)
-		}
 	}
+}
 
-	seenBatchCode := make(map[string]int, len(in.Batches))
-	for i, b := range in.Batches {
+// productBatchFindings reports batch code, expiry, cost, and remaining-qty drift.
+func productBatchFindings(batches []BatchInput, mode strangleMode, add findingAdder) {
+	seenBatchCode := make(map[string]int, len(batches))
+	for i, b := range batches {
 		label := fmt.Sprintf("batch ke-%d", i+1)
 		if code := strings.TrimSpace(b.Code); code != "" {
 			if normalizeName(code) != code {
@@ -1545,17 +1589,7 @@ func (s *Service) productFindings(ctx context.Context, tenantID, excludeID pgtyp
 				seenBatchCode[code] = i + 1
 			}
 		}
-		if exp := strings.TrimSpace(b.ExpiryDate); exp != "" {
-			if _, err := parseFlexibleDate(b.ExpiryDate); err != nil {
-				add("%s %v", label, err)
-			} else if _, err := parseNullableDate(b.ExpiryDate); err != nil {
-				if mode.enforcing() {
-					add("%s expiry_date %q format non-ISO (DD/MM/YYYY) akan dikonversi otomatis", label, b.ExpiryDate)
-				} else {
-					add("%s expiry_date %q memakai format non-ISO (DD/MM/YYYY); saat ini ditolak", label, b.ExpiryDate)
-				}
-			}
-		}
+		productBatchExpiryFinding(b, label, mode, add)
 		if roundCost4(b.UnitCost) != b.UnitCost {
 			add("%s unit_cost %v perlu pembulatan 4 desimal menjadi %v", label, b.UnitCost, roundCost4(b.UnitCost))
 		}
@@ -1563,23 +1597,27 @@ func (s *Service) productFindings(ctx context.Context, tenantID, excludeID pgtyp
 			add("%s remaining_qty negatif akan di-clamp menjadi 0", label)
 		}
 	}
+}
 
-	if key := productNameKey(in.Name); key != "" {
-		prods, err := s.queries.ListProductsByTenant(ctx, tenantID)
-		if err != nil {
-			add("pemeriksaan duplikat nama gagal: %v", err)
+// checkProductDuplicateName reports the first same-name product in the tenant, ignoring excludeID.
+func (s *Service) checkProductDuplicateName(ctx context.Context, tenantID, excludeID pgtype.UUID, name string, add findingAdder) {
+	key := productNameKey(name)
+	if key == "" {
+		return
+	}
+	prods, err := s.queries.ListProductsByTenant(ctx, tenantID)
+	if err != nil {
+		add("pemeriksaan duplikat nama gagal: %v", err)
+	}
+	for _, p := range prods {
+		if excludeID.Valid && p.ID == excludeID {
+			continue
 		}
-		for _, p := range prods {
-			if excludeID.Valid && p.ID == excludeID {
-				continue
-			}
-			if productNameKey(p.Name) == key {
-				add("nama barang sama dengan produk %q (SKU %s)", p.Name, p.Sku)
-				break
-			}
+		if productNameKey(p.Name) == key {
+			add("nama barang sama dengan produk %q (SKU %s)", p.Name, p.Sku)
+			break
 		}
 	}
-	return findings
 }
 
 // stockInFindings memeriksa drift normalisasi pada payload stok masuk tanpa
