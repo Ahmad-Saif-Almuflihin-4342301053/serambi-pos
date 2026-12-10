@@ -119,7 +119,7 @@ func TestReportSummaryCSVAndSettings(t *testing.T) {
 	// aturan bisnis produk wajib audited (sama seperti orders_test.go).
 	if _, err := catSvc.QuickEditProduct(ctx, owner.Principal.TenantID, owner.Principal.UserID, prodAID, catalog.QuickEditInput{
 		UnitName:    "pcs",
-		CostPrice:   prodA.CostPrice,
+		CostPrice:   4000,
 		RetailPrice: 6000,
 		Stock:       prodA.Stock,
 	}, "pos_quick_edit"); err != nil {
@@ -149,7 +149,7 @@ func TestReportSummaryCSVAndSettings(t *testing.T) {
 	prodBID, _ := db.ParseUUID(prodB.ID)
 	if _, err := catSvc.QuickEditProduct(ctx, owner.Principal.TenantID, owner.Principal.UserID, prodBID, catalog.QuickEditInput{
 		UnitName:    "kg",
-		CostPrice:   prodB.CostPrice,
+		CostPrice:   0,
 		RetailPrice: 15000,
 		Stock:       prodB.Stock,
 	}, "pos_quick_edit"); err != nil {
