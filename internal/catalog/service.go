@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -27,6 +28,7 @@ var (
 	ErrProductNotFound = errors.New("barang tidak ditemukan")
 	ErrBatchNotFound   = errors.New("batch tidak ditemukan")
 	ErrDuplicateSKU    = errors.New("SKU atau barcode sudah digunakan")
+	ErrProductInUse    = errors.New("barang sudah punya riwayat transaksi, hanya bisa diarsipkan")
 )
 
 // UnitPayload matches the frontend product unit JSON structure.
@@ -159,12 +161,12 @@ type WriteOffInput struct {
 
 // WriteOffResult summarizes a completed batch write-off.
 type WriteOffResult struct {
-	ProductID   string  `json:"product_id"`
-	BatchCode   string  `json:"batch_code"`
-	Type        string  `json:"type"`
-	Qty         float64 `json:"qty"`
-	LossAmount  int64   `json:"loss_amount"`
-	NewStock    float64 `json:"new_stock"`
+	ProductID  string  `json:"product_id"`
+	BatchCode  string  `json:"batch_code"`
+	Type       string  `json:"type"`
+	Qty        float64 `json:"qty"`
+	LossAmount int64   `json:"loss_amount"`
+	NewStock   float64 `json:"new_stock"`
 }
 
 // Service manages tenant-scoped products, units, FEFO batches, stock-in, and write-offs.
@@ -695,8 +697,8 @@ func (s *Service) QuickEditProduct(
 	if unitIdx >= 0 && in.RetailPrice > 0 && in.RetailPrice != units[unitIdx].RetailPrice {
 		if err := q.UpdateProductUnitRetailPrice(ctx, sqlc.UpdateProductUnitRetailPriceParams{
 			ID:          units[unitIdx].ID,
-			TenantID:     tenantID,
-			ProductID:    productID,
+			TenantID:    tenantID,
+			ProductID:   productID,
 			RetailPrice: in.RetailPrice,
 		}); err != nil {
 			return ProductOwnerView{}, fmt.Errorf("update unit retail price: %w", err)
@@ -1131,6 +1133,113 @@ func (s *Service) findOwnerProduct(ctx context.Context, tenantID, productID pgty
 		Batches:     ownerBatches,
 		Units:       uList,
 	}, nil
+}
+
+// DeleteProduct permanently removes a product and all its dependent rows
+// (stock_movements, customer_prices, product_field_changes, product_batches,
+// product_units) in one transaction. A product that already appears in
+// order_items (or order_item_batches) cannot be deleted — the caller must
+// archive it (is_active = false) instead. The product name is returned so the
+// handler can include it in the response/toast.
+func (s *Service) DeleteProduct(ctx context.Context, tenantID, actorID, productID pgtype.UUID) (string, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return "", fmt.Errorf("begin delete product: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	q := s.queries.WithTx(tx)
+
+	existing, err := q.LockProductByID(ctx, sqlc.LockProductByIDParams{
+		ID:       productID,
+		TenantID: tenantID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", ErrProductNotFound
+		}
+		return "", fmt.Errorf("lock product: %w", err)
+	}
+
+	// Guard: produk yang sudah dipakai transaksi tidak boleh dihapus permanen.
+	refs, err := q.CountOrderItemsByProduct(ctx, sqlc.CountOrderItemsByProductParams{
+		TenantID:  tenantID,
+		ProductID: productID,
+	})
+	if err != nil {
+		return "", fmt.Errorf("count order items: %w", err)
+	}
+	batchRefs, err := q.CountOrderItemBatchesByProduct(ctx, sqlc.CountOrderItemBatchesByProductParams{
+		TenantID:  tenantID,
+		ProductID: productID,
+	})
+	if err != nil {
+		return "", fmt.Errorf("count order item batches: %w", err)
+	}
+	if refs > 0 || batchRefs > 0 {
+		return "", fmt.Errorf("%w: %s", ErrProductInUse, existing.Name)
+	}
+
+	// Hapus turunan; stock_movements & order_item_batches memakai ON DELETE
+	// RESTRICT sehingga wajib dibersihkan secara eksplisit. Karena refs == 0,
+	// tidak ada order_item_batches yang menahan product_batches.
+	if err := q.DeleteStockMovementsByProduct(ctx, sqlc.DeleteStockMovementsByProductParams{
+		TenantID:  tenantID,
+		ProductID: productID,
+	}); err != nil {
+		return "", fmt.Errorf("delete stock movements: %w", err)
+	}
+	if err := q.DeleteCustomerPricesByProduct(ctx, sqlc.DeleteCustomerPricesByProductParams{
+		TenantID:  tenantID,
+		ProductID: productID,
+	}); err != nil {
+		return "", fmt.Errorf("delete customer prices: %w", err)
+	}
+	if err := q.DeleteProductFieldChangesByProduct(ctx, sqlc.DeleteProductFieldChangesByProductParams{
+		TenantID:  tenantID,
+		ProductID: productID,
+	}); err != nil {
+		return "", fmt.Errorf("delete product field changes: %w", err)
+	}
+	if err := q.DeleteProductBatchesByProduct(ctx, sqlc.DeleteProductBatchesByProductParams{
+		TenantID:  tenantID,
+		ProductID: productID,
+	}); err != nil {
+		return "", fmt.Errorf("delete product batches: %w", err)
+	}
+	if err := q.DeleteProductUnitsByProduct(ctx, sqlc.DeleteProductUnitsByProductParams{
+		TenantID:  tenantID,
+		ProductID: productID,
+	}); err != nil {
+		return "", fmt.Errorf("delete product units: %w", err)
+	}
+	if err := q.DeleteProduct(ctx, sqlc.DeleteProductParams{
+		ID:       productID,
+		TenantID: tenantID,
+	}); err != nil {
+		return "", fmt.Errorf("delete product: %w", err)
+	}
+
+	// Jejak audit: siapa menghapus barang apa (tabel activity_logs sudah ada).
+	meta, _ := json.Marshal(map[string]any{
+		"sku":  existing.Sku,
+		"name": existing.Name,
+	})
+	if len(meta) == 0 {
+		meta = []byte("{}")
+	}
+	_, _ = q.InsertActivityLog(ctx, sqlc.InsertActivityLogParams{
+		TenantID:   tenantID,
+		ActorID:    actorID,
+		Action:     "product.delete_permanent",
+		EntityType: "product",
+		EntityID:   productID.String(),
+		Metadata:   meta,
+	})
+
+	if err := tx.Commit(ctx); err != nil {
+		return "", fmt.Errorf("commit delete product: %w", err)
+	}
+	return existing.Name, nil
 }
 
 // toUnitPayload maps a generated sqlc unit row to the frontend JSON shape.

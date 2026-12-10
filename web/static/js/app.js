@@ -19,65 +19,31 @@ import {
   decodeQrisFromImageFile,
 } from './qrisEmvco.js';
 import { apiClient, LAST_TENANT_SLUG_KEY } from './api.js';
+import { buildEscPosReceiptBase64 } from './escposReceipt.js';
+import { roundQty, parseRupiahInput, formatRupiahInput } from './moneyInput.js';
+import { STORE_UNITS, parseAndValidateUnits, resolveUnitPrice } from './unitPricing.js';
+import { getPeriodBounds, filterOrdersByPeriod } from './orderPeriods.js';
+import { computeFinancialSummary } from './financialSummary.js';
+import { sortBatchesFefo, parseAndValidateBatches, deductFromBatchesFefo, restoreToBatches } from './batchFefo.js';
+
+// Permukaan ekspor publik lama dipertahankan (dipakai tests/js/prototype.test.mjs) setelah pemecahan modul (#92).
+export {
+  buildEscPosReceiptBase64,
+  STORE_UNITS,
+  parseAndValidateUnits,
+  resolveUnitPrice,
+  computeFinancialSummary,
+  sortBatchesFefo,
+  parseAndValidateBatches,
+  deductFromBatchesFefo,
+  restoreToBatches,
+  filterOrdersByPeriod,
+};
 
 const STORAGE_KEY = 'serambi_proto_state_v6';
 const SCHEME_KEY = 'serambi_color_scheme';
 const TOUR_STORAGE_KEY = 'serambi_tour_done_v1';
 const WELCOME_STORAGE_KEY = 'serambi_welcome_seen_v1';
-
-export function buildEscPosReceiptBase64({ store = {}, order = null, columns = 32, test = false } = {}) {
-  const width = Number(columns) === 48 ? 48 : 32;
-  const clean = (txt) =>
-    String(txt ?? '')
-      .replace(/[·•]/g, '-')
-      .replace(/×/g, 'x')
-      .replace(/[−—–]/g, '-')
-      .replace(/[^\x20-\x7E]/g, ' ');
-  const rp = (n) => `Rp ${Math.round(Number(n) || 0).toLocaleString('id-ID')}`;
-  const lr = (left, right) => {
-    const l = clean(left);
-    const r = clean(right);
-    const gap = Math.max(1, width - l.length - r.length);
-    return `${l}${' '.repeat(gap)}${r}\n`;
-  };
-  const sep = `${'-'.repeat(width)}\n`;
-
-  const ESC_INIT = '\x1B@';
-  const ALIGN_CENTER = '\x1Ba\x01';
-  const ALIGN_LEFT = '\x1Ba\x00';
-  const BOLD_ON = '\x1BE\x01';
-  const BOLD_OFF = '\x1BE\x00';
-
-  let out = ESC_INIT + ALIGN_CENTER + BOLD_ON + clean(store.name || 'TOKO OREN BERKAH').toUpperCase() + '\n' + BOLD_OFF;
-  if (store.address) out += clean(store.address) + '\n';
-  if (store.phone) out += clean(store.phone) + '\n';
-  out += sep + ALIGN_LEFT;
-
-  if (test || !order) {
-    out += `TES PRINT THERMAL (${width} KOLOM)\n`;
-    out += 'Printer Bluetooth siap dipakai.\n';
-    out += `Waktu: ${new Date().toLocaleTimeString('id-ID')}\n`;
-  } else {
-    out += `Nota : ${clean(order.order_number || '-')}\n`;
-    if (order.customer_name) out += `Plg  : ${clean(order.customer_name)}\n`;
-    out += sep;
-    for (const it of order.items || []) {
-      out += clean(it.name || '') + '\n';
-      const qtyLine = `${it.qty} ${it.unit || 'PCS'} x ${rp(it.unit_price)}`;
-      out += lr(qtyLine, rp(Math.round((it.qty || 0) * (it.unit_price || 0))));
-    }
-    out += sep;
-    out += BOLD_ON + lr('TOTAL', rp(order.grand_total)) + BOLD_OFF;
-    if (order.paid_total > 0) out += lr('BAYAR', rp(order.paid_total));
-    if (order.change_amount > 0) out += lr('KEMBALI', rp(order.change_amount));
-  }
-
-  out += sep + ALIGN_CENTER + 'Terima kasih!\n\n\n';
-  if (typeof btoa === 'function') {
-    return btoa(out);
-  }
-  return Buffer.from(out, 'ascii').toString('base64');
-}
 
 export function isInteractiveTutorialEnabled(searchStr) {
   const q =
@@ -674,141 +640,8 @@ export function computeTourCardPlacement({
   };
 }
 
-// Full standard units verified from real store backup + KG for loose weight
-export const STORE_UNITS = Object.freeze([
-  'PCS',
-  'PAK',
-  'BUNGKUS',
-  'SACHET',
-  'BTL',
-  'LEMBAR',
-  'SLOP',
-  'DUS',
-  'BOX',
-  'RENTENG',
-  'IKAT',
-  'BAL',
-  'ROLL',
-  'TUMPUK',
-  'LUSIN',
-  'SAK',
-  'KG',
-  'GRAM',
-  'ONS',
-  'LITER',
-  'ML',
-  'METER',
-]);
-
-export function parseAndValidateUnits(unitRows) {
-  if (!Array.isArray(unitRows) || unitRows.length === 0) {
-    return { error: 'Minimal harus ada 1 satuan jual.', units: [], baseUnit: 'PCS' };
-  }
-
-  const seen = new Set();
-  const units = [];
-  const baseRow = unitRows.find((r) => roundQty(String(r.conversion ?? '1').replace(',', '.')) === 1);
-  const baseRetail = baseRow ? parseRupiahInput(baseRow.retail_price) : 0;
-
-  for (let i = 0; i < unitRows.length; i += 1) {
-    const row = unitRows[i];
-    const unitName = String(row.unit || '')
-      .trim()
-      .toUpperCase();
-    if (!unitName) {
-      return { error: `Nama satuan ke-${i + 1} wajib diisi (mis. PAK, DUS, SLOP).`, units: [], baseUnit: 'PCS' };
-    }
-    if (seen.has(unitName)) {
-      return { error: `Satuan "${unitName}" ganda. Gunakan nama satuan yang berbeda.`, units: [], baseUnit: 'PCS' };
-    }
-    seen.add(unitName);
-
-    const conversion = roundQty(String(row.conversion ?? '1').replace(',', '.'));
-    if (!Number.isFinite(conversion) || conversion <= 0) {
-      return { error: `Isi / konversi untuk satuan ${unitName} harus lebih dari 0.`, units: [], baseUnit: 'PCS' };
-    }
-
-    let retail = parseRupiahInput(row.retail_price);
-    if (retail <= 0 && conversion > 1 && baseRetail > 0) {
-      retail = Math.round(baseRetail * conversion);
-    }
-    if (retail <= 0) {
-      return { error: `Harga normal satuan ${unitName} wajib diisi > Rp 0.`, units: [], baseUnit: 'PCS' };
-    }
-
-    const wsMinRaw = String(row.wholesale_min_qty ?? '').trim();
-    const wsPriceRaw = String(row.wholesale_price ?? '').trim();
-    let wsMin = null;
-    let wsPrice = null;
-
-    if (wsMinRaw !== '' || wsPriceRaw !== '') {
-      wsPrice = parseRupiahInput(wsPriceRaw);
-      wsMin = wsMinRaw === '' ? null : roundQty(wsMinRaw.replace(',', '.'));
-      if (wsPrice <= 0 || wsPrice >= retail) {
-        return {
-          error: `Harga grosir ${unitName} harus lebih murah dari harga normal (Rp ${retail.toLocaleString('id-ID')}).`,
-          units: [],
-          baseUnit: 'PCS',
-        };
-      }
-      if (wsMin !== null && (!Number.isFinite(wsMin) || wsMin < 2)) {
-        return {
-          error: `Minimal beli grosir ${unitName} minimal 2 (atau kosongkan jika khusus langganan).`,
-          units: [],
-          baseUnit: 'PCS',
-        };
-      }
-    }
-
-    units.push({
-      unit: unitName,
-      conversion,
-      barcode: row.barcode || null,
-      retail_price: retail,
-      wholesale_min_qty: wsMin,
-      wholesale_price: wsPrice,
-    });
-  }
-
-  const baseUnitRow =
-    units.find((u) => u.conversion === 1) ||
-    [...units].sort((a, b) => a.conversion - b.conversion)[0];
-
-  return { error: '', units, baseUnit: baseUnitRow.unit };
-}
-
 function clone(obj) {
   return JSON.parse(JSON.stringify(obj));
-}
-
-function roundQty(n) {
-  return Math.round(Number(n) * 1000) / 1000;
-}
-
-function parseRupiahInput(val) {
-  const digits = String(val ?? '').replace(/[^0-9]/g, '');
-  return digits ? Math.max(0, parseInt(digits, 10)) : 0;
-}
-
-/**
- * Tampilan nominal rupiah dengan pemisah ribuan titik (".").
- * Ekstraksi digitnya sama dengan parseRupiahInput, sehingga nilai terformat
- * ("12.500") selalu bisa diparse balik menjadi angka bersih (12500).
- */
-function formatRupiahInput(val) {
-  let raw;
-  if (typeof val === 'number') {
-    raw = Math.round(val);
-  } else if (typeof val === 'string' && /^\d+\.\d+$/.test(val.trim())) {
-    const frac = val.trim().split('.')[1];
-    // Frac length not multiple of 3 → decimal from DB (e.g. "10.0000000"), not thousand separator
-    raw = frac.length % 3 !== 0 ? Math.round(parseFloat(val)) : val;
-  } else {
-    raw = val;
-  }
-  const digits = String(raw ?? '').replace(/[^0-9]/g, '');
-  if (!digits) return '';
-  return digits.replace(/^0+(?=\d)/, '').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 }
 
 export function isSameLocalDay(dateA, dateB = new Date()) {
@@ -820,63 +653,6 @@ export function isSameLocalDay(dateA, dateB = new Date()) {
     a.getMonth() === b.getMonth() &&
     a.getDate() === b.getDate()
   );
-}
-
-/**
- * Pure server-mirrored pricing rule (anti-bocor: STAFF cannot override price or toggle wholesale).
- */
-export function resolveUnitPrice(unitObj, qty = 1, customer = null, productId = null) {
-  if (!unitObj) return { price: 0, isWholesale: false, reason: '' };
-  const basePrice = Math.max(0, Number(unitObj.retail_price ?? unitObj.price ?? 0));
-
-  // 1. Customer-specific per-product+unit custom price (e.g. SPPG custom price list)
-  if (customer && productId != null && customer.custom_prices) {
-    const exactKey = `${productId}:${unitObj.unit}`;
-    const customPrice = Number(customer.custom_prices[exactKey] || 0);
-    if (customPrice > 0) {
-      return {
-        price: customPrice,
-        isWholesale: false,
-        reason: `Khusus ${customer.name}`,
-      };
-    }
-  }
-
-  // 2. Customer-specific default markup/discount percentage (e.g. SPPG +10%)
-  const markupPct = Number(customer?.price_markup_pct || 0);
-  if (customer && Number.isFinite(markupPct) && markupPct !== 0 && basePrice > 0) {
-    const raw = basePrice * (1 + markupPct / 100);
-    const adjusted = basePrice >= 1000 ? Math.round(raw / 100) * 100 : Math.round(raw);
-    const sign = markupPct > 0 ? '+' : '';
-    return {
-      price: Math.max(0, adjusted),
-      isWholesale: false,
-      reason: `${customer.name} (${sign}${markupPct}%)`,
-    };
-  }
-
-  const wsPrice = Number(unitObj.wholesale_price || 0);
-  const wsMin = Number(unitObj.wholesale_min_qty || 0);
-  const q = Number(qty || 0);
-
-  if (wsPrice > 0 && wsPrice < basePrice) {
-    if (wsMin > 0 && q >= wsMin) {
-      return {
-        price: wsPrice,
-        isWholesale: true,
-        reason: `Grosir ≥ ${wsMin} ${unitObj.unit}`,
-      };
-    }
-    if (customer?.default_tier === 'WHOLESALE') {
-      return {
-        price: wsPrice,
-        isWholesale: true,
-        reason: 'Harga Langganan',
-      };
-    }
-  }
-
-  return { price: basePrice, isWholesale: false, reason: '' };
 }
 
 /**
@@ -906,37 +682,6 @@ export function toLocalDateKey(dateInput = new Date()) {
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
-}
-
-function getPeriodBounds(period = 'today', refDate = new Date(), customRange = null) {
-  const ref = refDate instanceof Date ? refDate : new Date(refDate);
-  if (period === 'custom' && customRange && (customRange.startDate || customRange.endDate)) {
-    const startStr = customRange.startDate || customRange.endDate;
-    const endStr = customRange.endDate || customRange.startDate;
-    const s = new Date(`${startStr}T00:00:00`);
-    const e = new Date(`${endStr}T23:59:59.999`);
-    if (!Number.isNaN(s.getTime()) && !Number.isNaN(e.getTime())) {
-      const startMs = Math.min(s.getTime(), e.getTime());
-      const endMs = Math.max(s.getTime(), e.getTime());
-      return { startMs, endMs };
-    }
-  }
-
-  const daysBack = period === '30d' ? 29 : period === '7d' ? 6 : 0;
-  const start = new Date(ref);
-  start.setDate(start.getDate() - daysBack);
-  start.setHours(0, 0, 0, 0);
-  const end = new Date(ref);
-  end.setHours(23, 59, 59, 999);
-  return { startMs: start.getTime(), endMs: end.getTime() };
-}
-
-export function filterOrdersByPeriod(orders, period = 'today', refDate = new Date(), customRange = null) {
-  const { startMs, endMs } = getPeriodBounds(period, refDate, customRange);
-  return orders.filter((o) => {
-    const t = new Date(o.ordered_at).getTime();
-    return Number.isFinite(t) && t >= startMs && t <= endMs;
-  });
 }
 
 export function buildProductSalesReport(
@@ -1009,117 +754,6 @@ export function formatBatchAllocations(item, baseUnit = '') {
     .join(' + ');
 }
 
-/**
- * Pure financial consistency summary:
- * Recorded Revenue (PAID + UNPAID) === cash + qris + receivable strictly to the rupiah.
- * WAITING_APPROVAL is intentionally isolated out of Revenue & Payment Mix until confirmed.
- */
-export function computeFinancialSummary(
-  orders,
-  shifts = [],
-  period = 'today',
-  refDate = new Date(),
-  customRange = null,
-  writeOffs = []
-) {
-  const periodOrders = filterOrdersByPeriod(orders, period, refDate, customRange);
-  const { startMs, endMs } = getPeriodBounds(period, refDate, customRange);
-
-  let recordedRevenue = 0;
-  let recordedHpp = 0;
-  let cash = 0;
-  let qris = 0;
-  let receivable = 0;
-  let waitingCount = 0;
-  let waitingTotal = 0;
-  let recordedOrderCount = 0;
-
-  for (const o of periodOrders) {
-    if (o.status === 'WAITING_APPROVAL') {
-      waitingCount += 1;
-      waitingTotal += Number(o.grand_total || 0);
-      continue;
-    }
-    if (o.status !== 'PAID' && o.status !== 'UNPAID') continue;
-
-    recordedOrderCount += 1;
-    const grand = Math.round(Number(o.grand_total || 0));
-    const hpp = Math.round(Number(o.total_hpp || 0));
-    recordedRevenue += grand;
-    recordedHpp += hpp;
-
-    if (o.status === 'PAID') {
-      if (o.payment_method === 'QRIS') qris += grand;
-      else cash += grand;
-    } else {
-      const paid = Math.round(Number(o.paid_total || 0));
-      if (paid > 0) {
-        if (o.payment_method === 'QRIS') qris += paid;
-        else cash += paid;
-      }
-      receivable += Math.max(0, grand - paid);
-    }
-  }
-
-  let cashOutTotal = 0;
-  const seenMv = new Set();
-  for (const sh of shifts) {
-    if (!sh || !Array.isArray(sh.movements)) continue;
-    for (const m of sh.movements) {
-      if (seenMv.has(m.id)) continue;
-      seenMv.add(m.id);
-      const t = new Date(m.created_at).getTime();
-      if (Number.isFinite(t) && t >= startMs && t <= endMs) {
-        cashOutTotal += Math.round(Number(m.amount || 0));
-      }
-    }
-  }
-
-  let writeOffLossTotal = 0;
-  for (const w of writeOffs || []) {
-    if (!w || w.type !== 'EXPIRED_DAMAGED') continue;
-    const t = new Date(w.created_at).getTime();
-    if (Number.isFinite(t) && t >= startMs && t <= endMs) {
-      writeOffLossTotal += Math.round(Number(w.loss_amount || 0));
-    }
-  }
-
-  const grossProfit = recordedRevenue - recordedHpp;
-  const netProfit = grossProfit - cashOutTotal - writeOffLossTotal;
-  const mixTotal = cash + qris + receivable;
-  const denom = Math.max(1, mixTotal);
-  const cashPct = mixTotal > 0 ? Math.round((cash / denom) * 100) : 0;
-  const qrisPct = mixTotal > 0 ? Math.round((qris / denom) * 100) : 0;
-
-  return {
-    recordedOrderCount,
-    recordedRevenue,
-    recordedHpp,
-    grossProfit,
-    cashOutTotal,
-    writeOffLossTotal,
-    netProfit,
-    waitingCount,
-    waitingTotal,
-    cash,
-    qris,
-    receivable,
-    mixTotal,
-    cashPct,
-    qrisPct,
-    receivablePct: mixTotal > 0 ? Math.max(0, 100 - cashPct - qrisPct) : 0,
-  };
-}
-
-export function sortBatchesFefo(batches) {
-  if (!Array.isArray(batches)) return [];
-  return [...batches].sort((a, b) => {
-    const ea = a?.expiry_date || '9999-12-31';
-    const eb = b?.expiry_date || '9999-12-31';
-    return ea.localeCompare(eb);
-  });
-}
-
 export function formatStockBreakdown(stock, units, baseUnit) {
   const numStock = roundQty(Math.max(0, Number(stock || 0)));
   const safeBase = baseUnit || 'PCS';
@@ -1158,165 +792,6 @@ export function computeStockInConversion(qty, unitPrice, conversion = 1) {
     baseQty: roundQty(safeQty * conv),
     unitCostPerBase: Math.round(safePrice / conv),
   };
-}
-
-export function parseAndValidateBatches(batchRows, fallbackCost = 0, requireExpiry = true) {
-  if (!Array.isArray(batchRows) || batchRows.length === 0) {
-    return { error: 'Minimal isi 1 batch stok.', batches: [], totalStock: 0 };
-  }
-  const batches = [];
-  for (let i = 0; i < batchRows.length; i += 1) {
-    const r = batchRows[i];
-    const expiryDate = String(r.expiry_date || '').trim();
-    if (requireExpiry && !/^\d{4}-\d{2}-\d{2}$/.test(expiryDate)) {
-      return { error: `Tanggal kadaluarsa batch ke-${i + 1} wajib diisi.`, batches: [], totalStock: 0 };
-    }
-    const qty = roundQty(String(r.remaining_qty ?? '0').replace(',', '.'));
-    if (!Number.isFinite(qty) || qty < 0) {
-      return { error: `Jumlah stok batch ke-${i + 1} tidak valid.`, batches: [], totalStock: 0 };
-    }
-    const parsedCost = parseRupiahInput(r.unit_cost);
-    const unitCost = parsedCost > 0 ? parsedCost : Math.max(0, Number(fallbackCost || 0));
-    const parsedSell = parseRupiahInput(r.sell_price);
-    const sellPrice = parsedSell > 0 ? parsedSell : 0;
-    const code =
-      String(r.code || '').trim() ||
-      `B-${expiryDate.replaceAll('-', '').slice(2)}-${i + 1}`;
-    batches.push({
-      code,
-      expiry_date: expiryDate,
-      remaining_qty: qty,
-      unit_cost: unitCost,
-      sell_price: sellPrice,
-      notes: String(r.notes || '').trim(),
-      received_at: r.received_at || new Date().toISOString(),
-    });
-  }
-  const sorted = sortBatchesFefo(batches);
-  const totalStock = roundQty(sorted.reduce((s, b) => s + b.remaining_qty, 0));
-  return { error: '', batches: sorted, totalStock };
-}
-
-export function deductFromBatchesFefo(
-  product,
-  baseQty,
-  refDate = new Date(),
-  preferredBatchCode = null
-) {
-  const qtyNeeded = roundQty(Math.max(0, Number(baseQty || 0)));
-  const fallbackCost = Math.max(0, Number(product?.cost_price || 0));
-
-  if (!product || !Array.isArray(product.batches) || product.batches.length === 0) {
-    if (product) {
-      product.stock = roundQty(Math.max(0, Number(product.stock || 0) - qtyNeeded));
-    }
-    return {
-      allocations: [],
-      totalHpp: Math.round(qtyNeeded * fallbackCost),
-      depletedWithCostChange: null,
-    };
-  }
-
-  const today = new Date(refDate);
-  today.setHours(0, 0, 0, 0);
-  const todayMs = today.getTime();
-
-  const sortedSellable = sortBatchesFefo(product.batches).filter((b) => {
-    if (Number(b.remaining_qty || 0) <= 0) return false;
-    if (!b.expiry_date) return true;
-    const t = new Date(`${b.expiry_date}T00:00:00`).getTime();
-    return Number.isNaN(t) || t >= todayMs;
-  });
-
-  const sellable =
-    preferredBatchCode && sortedSellable.some((b) => b.code === preferredBatchCode)
-      ? [
-          ...sortedSellable.filter((b) => b.code === preferredBatchCode),
-          ...sortedSellable.filter((b) => b.code !== preferredBatchCode),
-        ]
-      : sortedSellable;
-
-  let remaining = qtyNeeded;
-  let totalHpp = 0;
-  const allocations = [];
-  let lastDepletedCost = null;
-
-  for (const b of sellable) {
-    if (remaining <= 0) break;
-    const avail = roundQty(Number(b.remaining_qty || 0));
-    const take = roundQty(Math.min(remaining, avail));
-    if (take <= 0) continue;
-
-    const batchCost =
-      Number.isFinite(Number(b.unit_cost)) && Number(b.unit_cost) > 0
-        ? Number(b.unit_cost)
-        : fallbackCost;
-    b.remaining_qty = roundQty(avail - take);
-    remaining = roundQty(remaining - take);
-    totalHpp += take * batchCost;
-    allocations.push({ code: b.code, qty: take, unit_cost: batchCost });
-
-    if (b.remaining_qty <= 0) {
-      lastDepletedCost = batchCost;
-    }
-  }
-
-  if (remaining > 0) {
-    totalHpp += remaining * fallbackCost;
-  }
-
-  product.stock = roundQty(
-    product.batches.reduce((s, b) => s + Math.max(0, Number(b.remaining_qty || 0)), 0)
-  );
-
-  let depletedWithCostChange = null;
-  if (lastDepletedCost !== null) {
-    const nextSellable = sellable.find((b) => Number(b.remaining_qty || 0) > 0);
-    if (nextSellable) {
-      const nextCost =
-        Number.isFinite(Number(nextSellable.unit_cost)) && Number(nextSellable.unit_cost) > 0
-          ? Number(nextSellable.unit_cost)
-          : fallbackCost;
-      if (nextCost !== lastDepletedCost) {
-        depletedWithCostChange = { oldCost: lastDepletedCost, newCost: nextCost };
-        product.cost_price = nextCost;
-      }
-    }
-  }
-
-  return {
-    allocations,
-    totalHpp: Math.round(totalHpp),
-    depletedWithCostChange,
-  };
-}
-
-export function restoreToBatches(product, allocations, fallbackBaseQty = 0) {
-  if (!product) return;
-  if (Array.isArray(allocations) && allocations.length > 0 && Array.isArray(product.batches)) {
-    for (const al of allocations) {
-      const qty = roundQty(Number(al.qty || 0));
-      if (qty <= 0) continue;
-      const existing = product.batches.find((b) => b.code === al.code);
-      if (existing) {
-        existing.remaining_qty = roundQty(Number(existing.remaining_qty || 0) + qty);
-      } else {
-        product.batches.push({
-          code: al.code,
-          expiry_date: '',
-          remaining_qty: qty,
-          unit_cost: Number(al.unit_cost || product.cost_price || 0),
-          notes: 'Dikembalikan dari Void',
-          received_at: new Date().toISOString(),
-        });
-      }
-    }
-    product.stock = roundQty(
-      product.batches.reduce((s, b) => s + Math.max(0, Number(b.remaining_qty || 0)), 0)
-    );
-    return;
-  }
-  product.stock = roundQty(Number(product.stock || 0) + Number(fallbackBaseQty || 0));
 }
 
 export function productNearestExpiryDays(p, refDate = new Date()) {
@@ -2558,6 +2033,16 @@ export function createPosApp() {
       photo_compressing: false,
       batches: [],
       units: [],
+      error: '',
+    },
+
+    // Owner: Hapus Permanen Barang (#88) — hanya untuk barang tanpa riwayat transaksi.
+    deleteProductForm: {
+      id: '',
+      name: '',
+      sku: '',
+      submitting: false,
+      inUse: false,
       error: '',
     },
 
@@ -4343,6 +3828,7 @@ export function createPosApp() {
 
     // --- Formatting & Status Helpers ---
     formatRp,
+    formatRupiahInput,
     formatCompactRp,
     formatCompactItemCount,
     formatTimeHms,
@@ -6023,6 +5509,139 @@ export function createPosApp() {
       this.saveState();
       this.closeDialog('editProductDialog');
       this.pushToast(`Barang "${prod.name}" diperbarui.`);
+    },
+
+    // --- Hapus Permanen Barang (#88): hanya barang tanpa riwayat transaksi ---
+    openDeleteProductDialog(product) {
+      if (this.role !== 'OWNER' || !product) return;
+      this.deleteProductForm = {
+        id: product.id,
+        name: product.name,
+        sku: product.sku || '',
+        submitting: false,
+        inUse: false,
+        error: '',
+      };
+      this.openDialog('deleteProductDialog');
+    },
+
+    // Buang produk dari seluruh state UI (daftar, detail, keranjang, alert,
+    // riwayat perubahan) tanpa reload manual.
+    removeProductFromState(productId) {
+      const id = String(productId);
+      this.products = this.products.filter((p) => String(p.id) !== id);
+      if (this.activeProductDetail && String(this.activeProductDetail.id) === id) {
+        this.activeProductDetail = null;
+        this.closeDialog('productDetailDialog');
+      }
+      if (this.activeLightboxProduct && String(this.activeLightboxProduct.id) === id) {
+        this.activeLightboxProduct = null;
+        this.closeDialog('photoLightboxDialog');
+      }
+      if (this.productFieldChanges) delete this.productFieldChanges[id];
+      const cartBefore = this.cart.length;
+      this.cart = this.cart.filter((item) => String(item.product_id) !== id);
+      if (this.cart.length !== cartBefore) this.repriceCart();
+      this.dismissPriceAlert(productId);
+    },
+
+    async confirmDeleteProduct() {
+      const f = this.deleteProductForm;
+      if (!f || !f.id || f.submitting) return;
+      f.error = '';
+      f.inUse = false;
+
+      if (this.dataSource === 'api' && this.apiAuthenticated) {
+        f.submitting = true;
+        try {
+          await apiClient.deleteProduct(f.id);
+          this.removeProductFromState(f.id);
+          // Paksa katalog di-poll ulang agar ETag dan data server sinkron.
+          this._productsEtag = '';
+          this.closeDialog('deleteProductDialog');
+          this.closeDialog('editProductDialog');
+          this.pushToast(`Barang "${f.name}" dihapus permanen.`);
+        } catch (err) {
+          if (err?.status === 409 || err?.code === 'product_in_use') {
+            f.inUse = true;
+            f.error = err.message || 'Barang ini sudah punya riwayat transaksi, jadi hanya bisa diarsipkan.';
+            this.pushToast(`"${f.name}" sudah punya riwayat transaksi — hanya bisa diarsipkan.`);
+          } else {
+            f.error = err.message || 'Gagal menghapus barang.';
+          }
+        } finally {
+          f.submitting = false;
+        }
+        return;
+      }
+
+      // Mode demo (localStorage).
+      const prod = this.products.find((p) => String(p.id) === String(f.id));
+      if (!prod) {
+        f.error = 'Barang tidak ditemukan.';
+        return;
+      }
+      this.removeProductFromState(f.id);
+      this.saveState();
+      this.closeDialog('deleteProductDialog');
+      this.closeDialog('editProductDialog');
+      this.pushToast(`Barang "${prod.name}" dihapus permanen.`);
+    },
+
+    // Opsi "Arsipkan Saja" saat backend menolak hapus karena barang sudah
+    // dipakai transaksi — kirim payload lengkap dengan is_active=false.
+    async archiveProductInstead() {
+      const f = this.deleteProductForm;
+      const prod = this.products.find((p) => String(p.id) === String(f.id));
+      if (!prod || f.submitting) return;
+      f.error = '';
+
+      if (this.dataSource === 'api' && this.apiAuthenticated) {
+        f.submitting = true;
+        try {
+          const updated = await apiClient.updateProduct(prod.id, {
+            alias: prod.alias || '',
+            name: prod.name,
+            rack: prod.rack || 'RAK A1',
+            cost_price: prod.cost_price ?? 0,
+            min_stock: prod.min_stock ?? 0,
+            track_expiry: Boolean(prod.track_expiry),
+            photo_url: prod.photo_url || '',
+            is_active: false,
+            units: (prod.units || []).map((u) => ({ ...u })),
+            batches: (prod.track_expiry ? prod.batches || [] : []).map((b) => ({
+              code: b.code,
+              expiry_date: b.expiry_date || '',
+              remaining_qty: b.remaining_qty ?? 0,
+              unit_cost: b.unit_cost ?? prod.cost_price ?? 0,
+              sell_price: b.sell_price ?? undefined,
+              notes: b.notes || '',
+              received_at: b.received_at || undefined,
+            })),
+          });
+          this.products = this.products.map((x) => (String(x.id) === String(updated.id) ? updated : x));
+          if (this.activeProductDetail && String(this.activeProductDetail.id) === String(updated.id)) {
+            this.activeProductDetail = updated;
+          }
+          this.repriceCart();
+          this.closeDialog('deleteProductDialog');
+          this.closeDialog('editProductDialog');
+          this.pushToast(`Barang "${updated.name}" diarsipkan, bukan dihapus.`);
+        } catch (err) {
+          f.error = err.message || 'Gagal mengarsipkan barang.';
+        } finally {
+          f.submitting = false;
+        }
+        return;
+      }
+
+      // Mode demo (localStorage).
+      prod.is_active = false;
+      this.products = [...this.products];
+      this.saveState();
+      this.closeDialog('deleteProductDialog');
+      this.closeDialog('editProductDialog');
+      this.pushToast(`Barang "${prod.name}" diarsipkan, bukan dihapus.`);
     },
 
     // --- Stock-In (Owner Only, with Multi-Unit Auto-Conversion!) ---

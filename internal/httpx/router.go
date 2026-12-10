@@ -570,6 +570,29 @@ func NewRouterWithDeps(cfg config.Config, deps RouterDeps) http.Handler {
 						}
 						writeJSON(w, http.StatusOK, map[string]any{"changes": changes})
 					})
+
+					// Hapus permanen hanya untuk barang yang belum pernah dipakai transaksi.
+					pr.With(RequireRole("OWNER", "MANAGER")).Delete("/{id}", func(w http.ResponseWriter, r *http.Request) {
+						p, _ := PrincipalFromContext(r.Context())
+						prodID, err := db.ParseUUID(chi.URLParam(r, "id"))
+						if err != nil {
+							writeError(w, http.StatusBadRequest, "invalid_id", "ID barang tidak valid.")
+							return
+						}
+						name, err := deps.Catalog.DeleteProduct(r.Context(), p.TenantID, p.UserID, prodID)
+						if err != nil {
+							switch {
+							case errors.Is(err, catalog.ErrProductNotFound):
+								writeError(w, http.StatusNotFound, "product_not_found", err.Error())
+							case errors.Is(err, catalog.ErrProductInUse):
+								writeError(w, http.StatusConflict, "product_in_use", err.Error())
+							default:
+								writeError(w, http.StatusBadRequest, "delete_product_failed", err.Error())
+							}
+							return
+						}
+						writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "name": name})
+					})
 				})
 			}
 

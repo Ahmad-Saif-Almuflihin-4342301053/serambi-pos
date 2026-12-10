@@ -17,6 +17,7 @@ import (
 	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/catalog"
 	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/db"
 	"github.com/Ahmad-Saif-Almuflihin-4342301053/serambi-pos/internal/storage"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -663,5 +664,133 @@ func TestCatalogEnforceModeCanonicalSkuIsTenantScoped(t *testing.T) {
 	jsonA, _ := json.Marshal(listA)
 	if len(listA) != 1 || !strings.Contains(string(jsonA), "Kopi A") {
 		t.Fatalf("katalog tenant A tidak boleh berubah: %s", string(jsonA))
+	}
+}
+
+// --- #88: Hapus Permanen Produk ---
+
+func TestDeleteProductPermanent(t *testing.T) {
+	pool, authSvc, catSvc := openCatalogTestEnv(t)
+	ctx := context.Background()
+	suffix := time.Now().UnixNano()
+
+	owner, err := authSvc.RegisterTenantOwner(ctx, auth.RegisterInput{
+		StoreName: "Toko Hapus Barang",
+		FullName:  "Owner Hapus",
+		Email:     fmt.Sprintf("hapus-%d@serambi.test", suffix),
+		Password:  "password-kuat-123",
+	})
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	tenantID, actorID := owner.Principal.TenantID, owner.Principal.UserID
+
+	units := []catalog.UnitPayload{{Unit: "PCS", Conversion: 1, RetailPrice: 2500}}
+
+	// 1) Produk tanpa transaksi bisa dihapus permanen.
+	free, err := catSvc.CreateProduct(ctx, tenantID, actorID, catalog.SaveProductInput{
+		Name:      "Snack Salah Input",
+		SKU:       "DEL-0001",
+		CostPrice: 1000,
+		Stock:     5, // menghasilkan stock_movements STOCK_IN
+		Batches: []catalog.BatchInput{
+			{Code: "DEL-B1", ExpiryDate: "2027-02-01", RemainingQty: 5, UnitCost: 1000},
+		},
+		Units: units,
+	})
+	if err != nil {
+		t.Fatalf("CreateProduct free: %v", err)
+	}
+	freeID, _ := db.ParseUUID(free.ID)
+
+	name, err := catSvc.DeleteProduct(ctx, tenantID, actorID, freeID)
+	if err != nil {
+		t.Fatalf("DeleteProduct free: %v", err)
+	}
+	if name != free.Name {
+		t.Fatalf("expected deleted name %q, got %q", free.Name, name)
+	}
+
+	// ETag katalog harus berubah setelah penghapusan.
+	etagAfter, err := catSvc.ProductsETag(ctx, tenantID, "OWNER")
+	if err != nil {
+		t.Fatalf("ProductsETag after delete: %v", err)
+	}
+	if etagAfter == "" {
+		t.Fatalf("expected non-empty catalog ETag after delete")
+	}
+
+	// Produk dan seluruh turunannya benar-benar hilang dari DB.
+	for _, check := range []struct {
+		table, cond string
+	}{
+		{"products", "id = $1"},
+		{"product_units", "product_id = $1"},
+		{"product_batches", "product_id = $1"},
+		{"stock_movements", "product_id = $1"},
+	} {
+		var n int
+		if err := pool.QueryRow(ctx, "SELECT COUNT(*) FROM "+check.table+" WHERE "+check.cond, freeID).Scan(&n); err != nil {
+			t.Fatalf("count %s: %v", check.table, err)
+		}
+		if n != 0 {
+			t.Fatalf("expected %s rows deleted, got %d", check.table, n)
+		}
+	}
+
+	// 2) Produk yang sudah dipakai order_items tidak boleh dihapus.
+	used, err := catSvc.CreateProduct(ctx, tenantID, actorID, catalog.SaveProductInput{
+		Name: "Kopi Sudah Terjual", SKU: "DEL-0002", CostPrice: 500, Units: units,
+	})
+	if err != nil {
+		t.Fatalf("CreateProduct used: %v", err)
+	}
+	usedID, _ := db.ParseUUID(used.ID)
+
+	var orderID pgtype.UUID
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO orders (tenant_id, order_number, idempotency_key, status, grand_total)
+		VALUES ($1, $2, $3, 'PAID', 0)
+		RETURNING id`, tenantID, "DEL-ORD-"+fmt.Sprint(suffix), "idem-"+fmt.Sprint(suffix)).Scan(&orderID); err != nil {
+		t.Fatalf("insert order: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO order_items (tenant_id, order_id, product_id, sku, name, unit_name, conversion_qty, qty, unit_price, line_total)
+		VALUES ($1, $2, $3, $4, $5, 'PCS', 1, 1, 2500, 2500)`,
+		tenantID, orderID, usedID, used.SKU, used.Name); err != nil {
+		t.Fatalf("insert order item: %v", err)
+	}
+
+	if _, err := catSvc.DeleteProduct(ctx, tenantID, actorID, usedID); !errors.Is(err, catalog.ErrProductInUse) {
+		t.Fatalf("expected ErrProductInUse, got %v", err)
+	}
+
+	// Produk masih ada setelah penolakan (transaksi rollback).
+	list, _, err := catSvc.ListProducts(ctx, tenantID, "OWNER")
+	if err != nil {
+		t.Fatalf("ListProducts after reject: %v", err)
+	}
+	found := false
+	for _, item := range list {
+		if v, ok := item.(catalog.ProductOwnerView); ok && v.ID == used.ID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("produk yang ditolak terhapus tidak sengaja")
+	}
+
+	// 3) Isolasi tenant: toko lain tidak bisa menghapus produk toko ini.
+	other, err := authSvc.RegisterTenantOwner(ctx, auth.RegisterInput{
+		StoreName: "Toko Hapus Lain",
+		FullName:  "Owner Lain",
+		Email:     fmt.Sprintf("hapus-lain-%d@serambi.test", suffix),
+		Password:  "password-kuat-123",
+	})
+	if err != nil {
+		t.Fatalf("register other: %v", err)
+	}
+	if _, err := catSvc.DeleteProduct(ctx, other.Principal.TenantID, other.Principal.UserID, usedID); !errors.Is(err, catalog.ErrProductNotFound) {
+		t.Fatalf("expected ErrProductNotFound cross-tenant, got %v", err)
 	}
 }
