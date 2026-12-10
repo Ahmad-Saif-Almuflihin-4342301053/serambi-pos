@@ -781,15 +781,48 @@ func (s *Service) StockIn(ctx context.Context, tenantID, actorID, productID pgty
 	defer tx.Rollback(ctx)
 	q := s.queries.WithTx(tx)
 
+	prod, units, err := lockStockInProduct(ctx, q, tenantID, productID)
+	if err != nil {
+		return ProductOwnerView{}, err
+	}
+
+	conv, err := s.resolveStockInConversion(in, prod.Name, units, mode)
+	if err != nil {
+		return ProductOwnerView{}, err
+	}
+
+	addedBaseQty := roundQty3(in.Qty * conv)
+	oldCost := db.FloatFromNumeric(prod.CostPrice)
+	newUnitCost := stockInUnitCost(in, conv, oldCost, mode)
+
+	batchID, err := s.applyStockInUpdates(ctx, q, tenantID, productID, actorID, prod, units, in, addedBaseQty, newUnitCost, mode)
+	if err != nil {
+		return ProductOwnerView{}, err
+	}
+
+	if err := recordStockInMovement(ctx, q, tenantID, actorID, productID, batchID, in.Notes, addedBaseQty, newUnitCost); err != nil {
+		return ProductOwnerView{}, err
+	}
+
+	raiseStockInPriceAlert(ctx, q, tenantID, productID, prod.Name, prod.BaseUnit, oldCost, newUnitCost)
+
+	if err := tx.Commit(ctx); err != nil {
+		return ProductOwnerView{}, fmt.Errorf("commit stock in: %w", err)
+	}
+	return s.findOwnerProduct(ctx, tenantID, productID)
+}
+
+// lockStockInProduct locks the product row and loads its unit conversions inside the active transaction.
+func lockStockInProduct(ctx context.Context, q *sqlc.Queries, tenantID, productID pgtype.UUID) (sqlc.Product, []sqlc.ProductUnit, error) {
 	prod, err := q.LockProductByID(ctx, sqlc.LockProductByIDParams{
 		ID:       productID,
 		TenantID: tenantID,
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return ProductOwnerView{}, ErrProductNotFound
+			return sqlc.Product{}, nil, ErrProductNotFound
 		}
-		return ProductOwnerView{}, fmt.Errorf("lock product: %w", err)
+		return sqlc.Product{}, nil, fmt.Errorf("lock product: %w", err)
 	}
 
 	units, err := q.ListProductUnitsByProduct(ctx, sqlc.ListProductUnitsByProductParams{
@@ -797,13 +830,17 @@ func (s *Service) StockIn(ctx context.Context, tenantID, actorID, productID pgty
 		ProductID: productID,
 	})
 	if err != nil {
-		return ProductOwnerView{}, fmt.Errorf("list product units: %w", err)
+		return sqlc.Product{}, nil, fmt.Errorf("list product units: %w", err)
 	}
+	return prod, units, nil
+}
 
-	// Nama satuan dibandingkan dalam bentuk kanonik (huruf besar, satu spasi)
-	// supaya input kasir " pcs " / "PCS" / "Pcs" tidak jatuh ke konversi 1:1
-	// yang keliru. Satuan tak dikenal ditolak pada mode enforce dan dilaporkan
-	// sebagai warning pada mode shadow; mode off mempertahankan perilaku lama.
+// resolveStockInConversion maps the requested unit name to its base-unit multiplier.
+// Nama satuan dibandingkan dalam bentuk kanonik (huruf besar, satu spasi) supaya
+// input kasir " pcs " / "PCS" / "Pcs" tidak jatuh ke konversi 1:1 yang keliru.
+// Satuan tak dikenal ditolak pada mode enforce dan dilaporkan sebagai warning pada
+// mode shadow; mode off mempertahankan perilaku lama.
+func (s *Service) resolveStockInConversion(in StockInInput, prodName string, units []sqlc.ProductUnit, mode strangleMode) (float64, error) {
 	requestedUnit := normalizeUnitName(in.UnitName)
 	conv := 1.0
 	matched := requestedUnit == ""
@@ -820,60 +857,100 @@ func (s *Service) StockIn(ctx context.Context, tenantID, actorID, productID pgty
 			available = append(available, u.UnitName)
 		}
 		msg := fmt.Sprintf("satuan %q tidak dikenal untuk barang %q (satuan tersedia: %s)",
-			in.UnitName, prod.Name, strings.Join(available, ", "))
+			in.UnitName, prodName, strings.Join(available, ", "))
 		if mode.enforcing() {
-			return ProductOwnerView{}, errors.New(msg)
+			return 0, errors.New(msg)
 		}
 		s.reportShadowFindings("stock in", []string{msg})
 	}
 	if conv <= 0 {
 		conv = 1
 	}
+	return conv, nil
+}
 
-	addedBaseQty := roundQty3(in.Qty * conv)
-	oldCost := db.FloatFromNumeric(prod.CostPrice)
-	newUnitCost := oldCost
-	if in.UnitBuyPrice > 0 {
-		perBase := float64(in.UnitBuyPrice) / conv
-		if mode.enforcing() {
-			// HPP satuan dasar disimpan NUMERIC(14,4); pembulatan rupiah bulat
-			// hanya dipertahankan pada mode off/shadow agar perilaku lama sama.
-			newUnitCost = roundCost4(perBase)
-		} else {
-			newUnitCost = math.Round(perBase)
+// stockInUnitCost derives the new base-unit HPP from the buy price.
+func stockInUnitCost(in StockInInput, conv, oldCost float64, mode strangleMode) float64 {
+	if in.UnitBuyPrice <= 0 {
+		return oldCost
+	}
+	perBase := float64(in.UnitBuyPrice) / conv
+	if mode.enforcing() {
+		// HPP satuan dasar disimpan NUMERIC(14,4); pembulatan rupiah bulat
+		// hanya dipertahankan pada mode off/shadow agar perilaku lama sama.
+		return roundCost4(perBase)
+	}
+	return math.Round(perBase)
+}
+
+// upsertStockInBatch creates the FEFO batch when the product tracks expiry or an EXP date is supplied.
+func (s *Service) upsertStockInBatch(ctx context.Context, q *sqlc.Queries, tenantID, productID pgtype.UUID, trackExpiry bool, in StockInInput, addedBaseQty, newUnitCost float64, mode strangleMode) (pgtype.UUID, error) {
+	if !trackExpiry && strings.TrimSpace(in.ExpiryDate) == "" {
+		return pgtype.UUID{}, nil
+	}
+	expDate, err := parseExpiryForMode(in.ExpiryDate, mode)
+	if err != nil {
+		return pgtype.UUID{}, err
+	}
+	if trackExpiry && !expDate.Valid {
+		return pgtype.UUID{}, errors.New("barang berkadaluarsa wajib diisi tanggal EXP (YYYY-MM-DD atau DD/MM/YYYY)")
+	}
+	var customSell pgtype.Int8
+	if in.SellPrice > 0 {
+		customSell = pgtype.Int8{Int64: in.SellPrice, Valid: true}
+	}
+	code := fmt.Sprintf("IN-%04d", time.Now().UnixMilli()%10000)
+	b, err := q.UpsertProductBatch(ctx, sqlc.UpsertProductBatchParams{
+		TenantID:        tenantID,
+		ProductID:       productID,
+		BatchCode:       code,
+		ExpiryDate:      expDate,
+		InitialQty:      db.NumericFromFloat(addedBaseQty, 3),
+		RemainingQty:    db.NumericFromFloat(addedBaseQty, 3),
+		UnitCost:        db.NumericFromFloat(newUnitCost, 4),
+		CustomSellPrice: customSell,
+		Notes:           strings.TrimSpace(in.Notes),
+		ReceivedAt:      pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
+	})
+	if err != nil {
+		return pgtype.UUID{}, fmt.Errorf("create stock batch: %w", err)
+	}
+	return b.ID, nil
+}
+
+// applyStockInRetailPrices propagates the new base sell price to every unit conversion.
+func (s *Service) applyStockInRetailPrices(ctx context.Context, q *sqlc.Queries, tenantID, productID, actorID pgtype.UUID, units []sqlc.ProductUnit, sellPrice int64) (bool, error) {
+	if sellPrice <= 0 {
+		return false, nil
+	}
+	dirty := false
+	for _, u := range units {
+		uConv := db.FloatFromNumeric(u.ConversionQty)
+		if uConv <= 0 {
+			continue
+		}
+		nextRetail := int64(math.Round(float64(sellPrice) * uConv))
+		if err := q.UpdateProductUnitRetailPrice(ctx, sqlc.UpdateProductUnitRetailPriceParams{
+			ID:          u.ID,
+			TenantID:    tenantID,
+			ProductID:   productID,
+			RetailPrice: nextRetail,
+		}); err != nil {
+			return dirty, fmt.Errorf("update unit retail price: %w", err)
+		}
+		if logProductFieldChange(ctx, q, tenantID, productID, actorID, "retail_price:"+normalizeUnitName(u.UnitName),
+			strconv.FormatInt(u.RetailPrice, 10), strconv.FormatInt(nextRetail, 10), "stock_in") {
+			dirty = true
 		}
 	}
+	return dirty, nil
+}
 
-	var batchID pgtype.UUID
-	if prod.TrackExpiry || strings.TrimSpace(in.ExpiryDate) != "" {
-		expDate, err := parseExpiryForMode(in.ExpiryDate, mode)
-		if err != nil {
-			return ProductOwnerView{}, err
-		}
-		if prod.TrackExpiry && !expDate.Valid {
-			return ProductOwnerView{}, errors.New("barang berkadaluarsa wajib diisi tanggal EXP (YYYY-MM-DD atau DD/MM/YYYY)")
-		}
-		var customSell pgtype.Int8
-		if in.SellPrice > 0 {
-			customSell = pgtype.Int8{Int64: in.SellPrice, Valid: true}
-		}
-		code := fmt.Sprintf("IN-%04d", time.Now().UnixMilli()%10000)
-		b, err := q.UpsertProductBatch(ctx, sqlc.UpsertProductBatchParams{
-			TenantID:        tenantID,
-			ProductID:       productID,
-			BatchCode:       code,
-			ExpiryDate:      expDate,
-			InitialQty:      db.NumericFromFloat(addedBaseQty, 3),
-			RemainingQty:    db.NumericFromFloat(addedBaseQty, 3),
-			UnitCost:        db.NumericFromFloat(newUnitCost, 4),
-			CustomSellPrice: customSell,
-			Notes:           strings.TrimSpace(in.Notes),
-			ReceivedAt:      pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
-		})
-		if err != nil {
-			return ProductOwnerView{}, fmt.Errorf("create stock batch: %w", err)
-		}
-		batchID = b.ID
+// applyStockInUpdates persists stock/cost, retail prices, and the audit reset, returning the batch ID.
+func (s *Service) applyStockInUpdates(ctx context.Context, q *sqlc.Queries, tenantID, productID, actorID pgtype.UUID, prod sqlc.Product, units []sqlc.ProductUnit, in StockInInput, addedBaseQty, newUnitCost float64, mode strangleMode) (pgtype.UUID, error) {
+	batchID, err := s.upsertStockInBatch(ctx, q, tenantID, productID, prod.TrackExpiry, in, addedBaseQty, newUnitCost, mode)
+	if err != nil {
+		return pgtype.UUID{}, err
 	}
 
 	newStock := roundQty3(db.FloatFromNumeric(prod.CurrentStock) + addedBaseQty)
@@ -883,33 +960,17 @@ func (s *Service) StockIn(ctx context.Context, tenantID, actorID, productID pgty
 		CurrentStock: db.NumericFromFloat(newStock, 3),
 		CostPrice:    db.NumericFromFloat(newUnitCost, 4),
 	}); err != nil {
-		return ProductOwnerView{}, fmt.Errorf("update stock & cost: %w", err)
+		return pgtype.UUID{}, fmt.Errorf("update stock & cost: %w", err)
 	}
 
 	auditDirty := logProductFieldChange(ctx, q, tenantID, productID, actorID, "cost_price",
 		formatNum(prod.CostPrice, 4), formatNum(db.NumericFromFloat(newUnitCost, 4), 4), "stock_in")
 
-	if in.SellPrice > 0 {
-		for _, u := range units {
-			uConv := db.FloatFromNumeric(u.ConversionQty)
-			if uConv <= 0 {
-				continue
-			}
-			nextRetail := int64(math.Round(float64(in.SellPrice) * uConv))
-			if err := q.UpdateProductUnitRetailPrice(ctx, sqlc.UpdateProductUnitRetailPriceParams{
-				ID:          u.ID,
-				TenantID:    tenantID,
-				ProductID:   productID,
-				RetailPrice: nextRetail,
-			}); err != nil {
-				return ProductOwnerView{}, fmt.Errorf("update unit retail price: %w", err)
-			}
-			if logProductFieldChange(ctx, q, tenantID, productID, actorID, "retail_price:"+normalizeUnitName(u.UnitName),
-				strconv.FormatInt(u.RetailPrice, 10), strconv.FormatInt(nextRetail, 10), "stock_in") {
-				auditDirty = true
-			}
-		}
+	retailDirty, err := s.applyStockInRetailPrices(ctx, q, tenantID, productID, actorID, units, in.SellPrice)
+	if err != nil {
+		return pgtype.UUID{}, err
 	}
+	auditDirty = auditDirty || retailDirty
 
 	if auditDirty {
 		if _, err := q.MarkProductAudited(ctx, sqlc.MarkProductAuditedParams{
@@ -918,10 +979,14 @@ func (s *Service) StockIn(ctx context.Context, tenantID, actorID, productID pgty
 			IsAudited: false,
 			AuditedBy: pgtype.UUID{},
 		}); err != nil {
-			return ProductOwnerView{}, fmt.Errorf("reset audit flag: %w", err)
+			return pgtype.UUID{}, fmt.Errorf("reset audit flag: %w", err)
 		}
 	}
+	return batchID, nil
+}
 
+// recordStockInMovement writes the STOCK_IN ledger row for this receipt.
+func recordStockInMovement(ctx context.Context, q *sqlc.Queries, tenantID, actorID, productID, batchID pgtype.UUID, notes string, addedBaseQty, newUnitCost float64) error {
 	if _, err := q.InsertStockMovement(ctx, sqlc.InsertStockMovementParams{
 		TenantID:     tenantID,
 		ProductID:    productID,
@@ -929,26 +994,26 @@ func (s *Service) StockIn(ctx context.Context, tenantID, actorID, productID pgty
 		MovementType: "STOCK_IN",
 		QtyDelta:     db.NumericFromFloat(addedBaseQty, 3),
 		UnitCost:     db.NumericFromFloat(newUnitCost, 4),
-		Reason:       strings.TrimSpace(in.Notes),
+		Reason:       strings.TrimSpace(notes),
 		CreatedBy:    actorID,
 	}); err != nil {
-		return ProductOwnerView{}, fmt.Errorf("insert stock movement: %w", err)
+		return fmt.Errorf("insert stock movement: %w", err)
 	}
+	return nil
+}
 
-	if newUnitCost > oldCost && oldCost > 0 {
-		_, _ = q.InsertPriceAlert(ctx, sqlc.InsertPriceAlertParams{
-			TenantID:  tenantID,
-			ProductID: productID,
-			Message:   fmt.Sprintf("HPP %s naik dari Rp %.0f menjadi Rp %.0f/%s", prod.Name, oldCost, newUnitCost, prod.BaseUnit),
-			OldCost:   db.NumericFromFloat(oldCost, 4),
-			NewCost:   db.NumericFromFloat(newUnitCost, 4),
-		})
+// raiseStockInPriceAlert records a best-effort HPP increase alert.
+func raiseStockInPriceAlert(ctx context.Context, q *sqlc.Queries, tenantID, productID pgtype.UUID, prodName, baseUnit string, oldCost, newUnitCost float64) {
+	if newUnitCost <= oldCost || oldCost <= 0 {
+		return
 	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return ProductOwnerView{}, fmt.Errorf("commit stock in: %w", err)
-	}
-	return s.findOwnerProduct(ctx, tenantID, productID)
+	_, _ = q.InsertPriceAlert(ctx, sqlc.InsertPriceAlertParams{
+		TenantID:  tenantID,
+		ProductID: productID,
+		Message:   fmt.Sprintf("HPP %s naik dari Rp %.0f menjadi Rp %.0f/%s", prodName, oldCost, newUnitCost, baseUnit),
+		OldCost:   db.NumericFromFloat(oldCost, 4),
+		NewCost:   db.NumericFromFloat(newUnitCost, 4),
+	})
 }
 
 // WriteOff atomically deducts a specific batch and logs EXPIRED_DAMAGED loss or RETURN_SUPPLIER (0 loss).
