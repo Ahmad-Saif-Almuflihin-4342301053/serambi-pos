@@ -114,6 +114,18 @@ func TestReportSummaryCSVAndSettings(t *testing.T) {
 	}
 	prodAID, _ := db.ParseUUID(prodA.ID)
 
+	// Barang baru belum dicek (is_audited=false) dan akan menahan checkout;
+	// selesaikan Cek Cepat Barang agar alur laporan bisa berjalan mengikuti
+	// aturan bisnis produk wajib audited (sama seperti orders_test.go).
+	if _, err := catSvc.QuickEditProduct(ctx, owner.Principal.TenantID, owner.Principal.UserID, prodAID, catalog.QuickEditInput{
+		UnitName:    "pcs",
+		CostPrice:   prodA.CostPrice,
+		RetailPrice: 6000,
+		Stock:       prodA.Stock,
+	}, "pos_quick_edit"); err != nil {
+		t.Fatalf("QuickEditProduct(audit A): %v", err)
+	}
+
 	// Write-off 2 damaged pcs -> loss = 2 * 4000 = 8000
 	if _, err := catSvc.WriteOff(ctx, owner.Principal.TenantID, owner.Principal.UserID, prodAID, catalog.WriteOffInput{
 		BatchCode: "B-EXP-1",
@@ -133,6 +145,15 @@ func TestReportSummaryCSVAndSettings(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("CreateProduct B: %v", err)
+	}
+	prodBID, _ := db.ParseUUID(prodB.ID)
+	if _, err := catSvc.QuickEditProduct(ctx, owner.Principal.TenantID, owner.Principal.UserID, prodBID, catalog.QuickEditInput{
+		UnitName:    "kg",
+		CostPrice:   prodB.CostPrice,
+		RetailPrice: 15000,
+		Stock:       prodB.Stock,
+	}, "pos_quick_edit"); err != nil {
+		t.Fatalf("QuickEditProduct(audit B): %v", err)
 	}
 
 	// Order 1: PAID CASH 3 pcs Susu = 18.000 (HPP 12.000)
