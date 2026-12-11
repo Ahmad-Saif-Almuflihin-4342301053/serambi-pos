@@ -159,12 +159,12 @@ type WriteOffInput struct {
 
 // WriteOffResult summarizes a completed batch write-off.
 type WriteOffResult struct {
-	ProductID   string  `json:"product_id"`
-	BatchCode   string  `json:"batch_code"`
-	Type        string  `json:"type"`
-	Qty         float64 `json:"qty"`
-	LossAmount  int64   `json:"loss_amount"`
-	NewStock    float64 `json:"new_stock"`
+	ProductID  string  `json:"product_id"`
+	BatchCode  string  `json:"batch_code"`
+	Type       string  `json:"type"`
+	Qty        float64 `json:"qty"`
+	LossAmount int64   `json:"loss_amount"`
+	NewStock   float64 `json:"new_stock"`
 }
 
 // Service manages tenant-scoped products, units, FEFO batches, stock-in, and write-offs.
@@ -677,12 +677,9 @@ func (s *Service) QuickEditProduct(
 	in QuickEditInput,
 	sourceContext string,
 ) (ProductOwnerView, error) {
-	source := strings.TrimSpace(sourceContext)
-	if !quickEditSources[source] {
-		source = "pos_quick_edit"
-	}
-	if in.CostPrice < 0 {
-		return ProductOwnerView{}, errors.New("HPP/modal tidak boleh negatif")
+	source := resolveQuickEditSource(sourceContext)
+	if err := validateQuickEditInput(in); err != nil {
+		return ProductOwnerView{}, err
 	}
 	stock := math.Max(0, roundQty3(in.Stock))
 
@@ -693,82 +690,28 @@ func (s *Service) QuickEditProduct(
 	defer tx.Rollback(ctx)
 	q := s.queries.WithTx(tx)
 
-	existing, err := q.LockProductByID(ctx, sqlc.LockProductByIDParams{
-		ID:       productID,
-		TenantID: tenantID,
-	})
+	existing, units, err := lockStockInProduct(ctx, q, tenantID, productID)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ProductOwnerView{}, ErrProductNotFound
-		}
-		return ProductOwnerView{}, fmt.Errorf("lock product: %w", err)
-	}
-
-	units, err := q.ListProductUnitsByProduct(ctx, sqlc.ListProductUnitsByProductParams{
-		TenantID:  tenantID,
-		ProductID: productID,
-	})
-	if err != nil {
-		return ProductOwnerView{}, fmt.Errorf("list product units: %w", err)
+		return ProductOwnerView{}, err
 	}
 
 	// Harga jual diterapkan pada satuan yang diminta (default: satuan dasar).
-	unitIdx := -1
-	requested := normalizeUnitName(in.UnitName)
-	for i := range units {
-		if requested == "" || normalizeUnitName(units[i].UnitName) == requested {
-			unitIdx = i
-			break
-		}
-	}
-	if unitIdx == -1 && len(units) > 0 {
-		unitIdx = 0
-	}
-	unitName := ""
-	if unitIdx >= 0 {
-		unitName = normalizeUnitName(units[unitIdx].UnitName)
-	}
+	unitIdx, unitName := resolveQuickEditUnit(units, in.UnitName)
 
-	newCost := roundCost4(in.CostPrice)
-	if _, err := q.UpdateProductStockAndCost(ctx, sqlc.UpdateProductStockAndCostParams{
-		ID:           productID,
-		TenantID:     tenantID,
-		CurrentStock: db.NumericFromFloat(stock, 3),
-		CostPrice:    db.NumericFromFloat(newCost, 4),
-	}); err != nil {
-		return ProductOwnerView{}, fmt.Errorf("update stock & cost: %w", err)
+	target := quickEditTarget{
+		tenantID:  tenantID,
+		productID: productID,
+		actorID:   actorID,
+		existing:  existing,
+		units:     units,
+		unitIdx:   unitIdx,
+		unitName:  unitName,
+		stock:     stock,
+		cost:      roundCost4(in.CostPrice),
+		source:    source,
 	}
-
-	logProductFieldChange(ctx, q, tenantID, productID, actorID, "cost_price",
-		formatNum(existing.CostPrice, 4), formatNum(db.NumericFromFloat(newCost, 4), 4), source)
-	logProductFieldChange(ctx, q, tenantID, productID, actorID, "current_stock",
-		formatNum(existing.CurrentStock, 3), formatNum(db.NumericFromFloat(stock, 3), 3), source)
-
-	if unitIdx >= 0 && in.RetailPrice > 0 && in.RetailPrice != units[unitIdx].RetailPrice {
-		if err := q.UpdateProductUnitRetailPrice(ctx, sqlc.UpdateProductUnitRetailPriceParams{
-			ID:          units[unitIdx].ID,
-			TenantID:     tenantID,
-			ProductID:    productID,
-			RetailPrice: in.RetailPrice,
-		}); err != nil {
-			return ProductOwnerView{}, fmt.Errorf("update unit retail price: %w", err)
-		}
-		logProductFieldChange(ctx, q, tenantID, productID, actorID, "retail_price:"+unitName,
-			strconv.FormatInt(units[unitIdx].RetailPrice, 10), strconv.FormatInt(in.RetailPrice, 10), source)
-	}
-
-	if oldStock := db.FloatFromNumeric(existing.CurrentStock); math.Abs(stock-oldStock) > 0.0001 {
-		if _, err := q.InsertStockMovement(ctx, sqlc.InsertStockMovementParams{
-			TenantID:     tenantID,
-			ProductID:    productID,
-			MovementType: "ADJUSTMENT",
-			QtyDelta:     db.NumericFromFloat(roundQty3(stock-oldStock), 3),
-			UnitCost:     db.NumericFromFloat(newCost, 4),
-			Reason:       "Cek Cepat Barang (" + source + ")",
-			CreatedBy:    actorID,
-		}); err != nil {
-			return ProductOwnerView{}, fmt.Errorf("insert stock movement: %w", err)
-		}
+	if err := applyQuickEditChanges(ctx, q, target, in); err != nil {
+		return ProductOwnerView{}, err
 	}
 
 	if _, err := q.MarkProductAudited(ctx, sqlc.MarkProductAuditedParams{
@@ -784,6 +727,130 @@ func (s *Service) QuickEditProduct(
 		return ProductOwnerView{}, fmt.Errorf("commit quick edit: %w", err)
 	}
 	return s.findOwnerProduct(ctx, tenantID, productID)
+}
+
+// resolveQuickEditSource menormalkan source_context Cek Cepat Barang dan
+// memfallback ke "pos_quick_edit" bila nilai tidak ada di daftar sumber resmi.
+func resolveQuickEditSource(sourceContext string) string {
+	source := strings.TrimSpace(sourceContext)
+	if !quickEditSources[source] {
+		return "pos_quick_edit"
+	}
+	return source
+}
+
+// validateQuickEditInput menolak nilai HPP/modal negatif sebelum transaksi dibuka.
+func validateQuickEditInput(in QuickEditInput) error {
+	if in.CostPrice < 0 {
+		return errors.New("HPP/modal tidak boleh negatif")
+	}
+	return nil
+}
+
+// resolveQuickEditUnit mencari satuan yang diminta (default: satuan dasar/urutan
+// pertama). Index -1 berarti produk belum punya satuan terdaftar.
+func resolveQuickEditUnit(units []sqlc.ProductUnit, requestedName string) (int, string) {
+	requested := normalizeUnitName(requestedName)
+	unitIdx := -1
+	for i := range units {
+		if requested == "" || normalizeUnitName(units[i].UnitName) == requested {
+			unitIdx = i
+			break
+		}
+	}
+	if unitIdx == -1 && len(units) > 0 {
+		unitIdx = 0
+	}
+	if unitIdx < 0 {
+		return unitIdx, ""
+	}
+	return unitIdx, normalizeUnitName(units[unitIdx].UnitName)
+}
+
+// quickEditTarget menyimpan snapshot row terkunci beserta nilai turunan
+// "Cek Cepat Barang" agar langkah-langkahnya cukup membawa sedikit parameter.
+type quickEditTarget struct {
+	tenantID  pgtype.UUID
+	productID pgtype.UUID
+	actorID   pgtype.UUID
+	existing  sqlc.Product
+	units     []sqlc.ProductUnit
+	unitIdx   int
+	unitName  string
+	stock     float64
+	cost      float64
+	source    string
+}
+
+// applyQuickEditChanges menjalankan seluruh penulisan data quick edit di dalam
+// transaksi aktif: update stok & HPP, harga jual satuan, lalu kartu stok.
+func applyQuickEditChanges(ctx context.Context, q *sqlc.Queries, t quickEditTarget, in QuickEditInput) error {
+	if err := applyQuickEditStockAndCost(ctx, q, t); err != nil {
+		return err
+	}
+	if err := applyQuickEditRetailPrice(ctx, q, t, in.RetailPrice); err != nil {
+		return err
+	}
+	return applyQuickEditStockMovement(ctx, q, t)
+}
+
+// applyQuickEditStockAndCost memperbarui stok & HPP produk dan mencatat audit
+// log kedua field tersebut (log hanya ditulis bila nilainya benar-benar berubah).
+func applyQuickEditStockAndCost(ctx context.Context, q *sqlc.Queries, t quickEditTarget) error {
+	if _, err := q.UpdateProductStockAndCost(ctx, sqlc.UpdateProductStockAndCostParams{
+		ID:           t.productID,
+		TenantID:     t.tenantID,
+		CurrentStock: db.NumericFromFloat(t.stock, 3),
+		CostPrice:    db.NumericFromFloat(t.cost, 4),
+	}); err != nil {
+		return fmt.Errorf("update stock & cost: %w", err)
+	}
+
+	logProductFieldChange(ctx, q, t.tenantID, t.productID, t.actorID, "cost_price",
+		formatNum(t.existing.CostPrice, 4), formatNum(db.NumericFromFloat(t.cost, 4), 4), t.source)
+	logProductFieldChange(ctx, q, t.tenantID, t.productID, t.actorID, "current_stock",
+		formatNum(t.existing.CurrentStock, 3), formatNum(db.NumericFromFloat(t.stock, 3), 3), t.source)
+	return nil
+}
+
+// applyQuickEditRetailPrice memperbarui harga jual pada satuan yang diminta
+// (hanya bila bernilai > 0 dan berbeda dari harga lama) beserta audit lognya.
+func applyQuickEditRetailPrice(ctx context.Context, q *sqlc.Queries, t quickEditTarget, retailPrice int64) error {
+	if t.unitIdx < 0 || retailPrice <= 0 || retailPrice == t.units[t.unitIdx].RetailPrice {
+		return nil
+	}
+	if err := q.UpdateProductUnitRetailPrice(ctx, sqlc.UpdateProductUnitRetailPriceParams{
+		ID:          t.units[t.unitIdx].ID,
+		TenantID:    t.tenantID,
+		ProductID:   t.productID,
+		RetailPrice: retailPrice,
+	}); err != nil {
+		return fmt.Errorf("update unit retail price: %w", err)
+	}
+	logProductFieldChange(ctx, q, t.tenantID, t.productID, t.actorID, "retail_price:"+t.unitName,
+		strconv.FormatInt(t.units[t.unitIdx].RetailPrice, 10), strconv.FormatInt(retailPrice, 10), t.source)
+	return nil
+}
+
+// applyQuickEditStockMovement mencatat kartu stok ADJUSTMENT hanya bila stok
+// efektif berubah terhadap snapshot row terkunci.
+func applyQuickEditStockMovement(ctx context.Context, q *sqlc.Queries, t quickEditTarget) error {
+	oldStock := db.FloatFromNumeric(t.existing.CurrentStock)
+	if math.Abs(t.stock-oldStock) <= 0.0001 {
+		return nil
+	}
+	if _, err := q.InsertStockMovement(ctx, sqlc.InsertStockMovementParams{
+		TenantID:     t.tenantID,
+		ProductID:    t.productID,
+		MovementType: "ADJUSTMENT",
+		QtyDelta:     db.NumericFromFloat(roundQty3(t.stock-oldStock), 3),
+		UnitCost:     db.NumericFromFloat(t.cost, 4),
+		Reason:       "Cek Cepat Barang (" + t.source + ")",
+		CreatedBy:    t.actorID,
+	}); err != nil {
+		return fmt.Errorf("insert stock movement: %w", err)
+	}
+	return nil
 }
 
 // ListProductFieldChanges returns the field-change history of one product
