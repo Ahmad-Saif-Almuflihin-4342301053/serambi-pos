@@ -415,18 +415,9 @@ func (s *Service) CreateProduct(ctx context.Context, tenantID, actorID pgtype.UU
 // Setiap perubahan field material dicatat ke product_field_changes dengan actor_id dan source_context,
 // dan status audit barang direset agar diverifikasi ulang.
 func (s *Service) UpdateProduct(ctx context.Context, tenantID, actorID, productID pgtype.UUID, in SaveProductInput) (ProductOwnerView, error) {
-	name := strings.TrimSpace(in.Name)
-	if name == "" {
-		return ProductOwnerView{}, errors.New("nama barang wajib diisi")
-	}
-
-	mode := catalogStrangleMode()
-	if mode.active() {
-		s.reportShadowFindings("update product", s.productFindings(ctx, tenantID, productID, in, mode))
-	}
-	if mode.enforcing() {
-		in = normalizeSaveProductInput(in)
-		name = in.Name
+	name, in, mode, err := s.prepareUpdateInput(ctx, tenantID, productID, in)
+	if err != nil {
+		return ProductOwnerView{}, err
 	}
 
 	baseUnit, cleanUnits, err := validateUnits(in.Units)
@@ -441,18 +432,74 @@ func (s *Service) UpdateProduct(ctx context.Context, tenantID, actorID, productI
 	defer tx.Rollback(ctx)
 	q := s.queries.WithTx(tx)
 
+	existing, existingUnits, err := lockUpdateProduct(ctx, q, tenantID, productID)
+	if err != nil {
+		return ProductOwnerView{}, err
+	}
+
+	stock, rack, isActive := resolveUpdateFields(in, existing)
+
+	if err := persistUpdate(ctx, q, tenantID, productID, actorID, existing, existingUnits, in, name, baseUnit, rack, stock, isActive); err != nil {
+		return ProductOwnerView{}, err
+	}
+
+	if err := applyUpdateChildren(ctx, q, tenantID, productID, in, cleanUnits, mode); err != nil {
+		return ProductOwnerView{}, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return ProductOwnerView{}, fmt.Errorf("commit update product: %w", err)
+	}
+	return s.findOwnerProduct(ctx, tenantID, productID)
+}
+
+// prepareUpdateInput memvalidasi nama barang, menjalankan pemeriksaan shadow
+// (mode active) dan normalisasi payload (mode enforce) sebelum transaksi dibuka.
+func (s *Service) prepareUpdateInput(ctx context.Context, tenantID, productID pgtype.UUID, in SaveProductInput) (string, SaveProductInput, strangleMode, error) {
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		return "", in, "", errors.New("nama barang wajib diisi")
+	}
+
+	mode := catalogStrangleMode()
+	if mode.active() {
+		s.reportShadowFindings("update product", s.productFindings(ctx, tenantID, productID, in, mode))
+	}
+	if mode.enforcing() {
+		in = normalizeSaveProductInput(in)
+		name = in.Name
+	}
+	return name, in, mode, nil
+}
+
+// lockUpdateProduct mengunci row produk (FOR UPDATE) lalu memuat satuan lama
+// sebagai snapshot pembanding audit.
+func lockUpdateProduct(ctx context.Context, q *sqlc.Queries, tenantID, productID pgtype.UUID) (sqlc.Product, []sqlc.ProductUnit, error) {
 	existing, err := q.LockProductByID(ctx, sqlc.LockProductByIDParams{
 		ID:       productID,
 		TenantID: tenantID,
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return ProductOwnerView{}, ErrProductNotFound
+			return sqlc.Product{}, nil, ErrProductNotFound
 		}
-		return ProductOwnerView{}, fmt.Errorf("lock product: %w", err)
+		return sqlc.Product{}, nil, fmt.Errorf("lock product: %w", err)
 	}
 
-	stock := db.FloatFromNumeric(existing.CurrentStock)
+	existingUnits, err := q.ListProductUnitsByProduct(ctx, sqlc.ListProductUnitsByProductParams{
+		TenantID:  tenantID,
+		ProductID: productID,
+	})
+	if err != nil {
+		return sqlc.Product{}, nil, fmt.Errorf("list existing units: %w", err)
+	}
+	return existing, existingUnits, nil
+}
+
+// resolveUpdateFields menurunkan stok, rak, dan status aktif dari payload baru
+// dengan fallback ke nilai row terkunci.
+func resolveUpdateFields(in SaveProductInput, existing sqlc.Product) (stock float64, rack string, isActive bool) {
+	stock = db.FloatFromNumeric(existing.CurrentStock)
 	if in.TrackExpiry || len(in.Batches) > 0 {
 		stock = 0
 		for _, b := range in.Batches {
@@ -461,24 +508,22 @@ func (s *Service) UpdateProduct(ctx context.Context, tenantID, actorID, productI
 		stock = roundQty3(stock)
 	}
 
-	rack := strings.ToUpper(strings.TrimSpace(in.Rack))
+	rack = strings.ToUpper(strings.TrimSpace(in.Rack))
 	if rack == "" {
 		rack = existing.RackLocation
 	}
-	isActive := existing.IsActive
+
+	isActive = existing.IsActive
 	if in.IsActive != nil {
 		isActive = *in.IsActive
 	}
+	return stock, rack, isActive
+}
 
-	existingUnits, err := q.ListProductUnitsByProduct(ctx, sqlc.ListProductUnitsByProductParams{
-		TenantID:  tenantID,
-		ProductID: productID,
-	})
-	if err != nil {
-		return ProductOwnerView{}, fmt.Errorf("list existing units: %w", err)
-	}
-
-	if _, err := q.UpdateProduct(ctx, sqlc.UpdateProductParams{
+// updateProductParams merakit parameter update row produk dari nilai yang sudah
+// diresolusi agar pemetaan kolom tetap eksplisit.
+func updateProductParams(productID, tenantID pgtype.UUID, in SaveProductInput, name, baseUnit, rack string, stock float64, isActive bool) sqlc.UpdateProductParams {
+	return sqlc.UpdateProductParams{
 		ID:           productID,
 		TenantID:     tenantID,
 		Alias:        strings.TrimSpace(in.Alias),
@@ -491,8 +536,14 @@ func (s *Service) UpdateProduct(ctx context.Context, tenantID, actorID, productI
 		TrackExpiry:  in.TrackExpiry,
 		PhotoKey:     strings.TrimSpace(in.PhotoURL),
 		IsActive:     isActive,
-	}); err != nil {
-		return ProductOwnerView{}, fmt.Errorf("update product: %w", err)
+	}
+}
+
+// persistUpdate menulis row produk, mencatat perubahan field material, lalu
+// mereset flag audit bila ada perubahan.
+func persistUpdate(ctx context.Context, q *sqlc.Queries, tenantID, productID, actorID pgtype.UUID, existing sqlc.Product, existingUnits []sqlc.ProductUnit, in SaveProductInput, name, baseUnit, rack string, stock float64, isActive bool) error {
+	if _, err := q.UpdateProduct(ctx, updateProductParams(productID, tenantID, in, name, baseUnit, rack, stock, isActive)); err != nil {
+		return fmt.Errorf("update product: %w", err)
 	}
 
 	if recordProductFieldChanges(ctx, q, tenantID, productID, actorID, existing, in, stock, isActive, existingUnits) {
@@ -502,15 +553,20 @@ func (s *Service) UpdateProduct(ctx context.Context, tenantID, actorID, productI
 			IsAudited: false,
 			AuditedBy: pgtype.UUID{},
 		}); err != nil {
-			return ProductOwnerView{}, fmt.Errorf("reset audit flag: %w", err)
+			return fmt.Errorf("reset audit flag: %w", err)
 		}
 	}
+	return nil
+}
 
+// applyUpdateChildren menyinkronkan satuan jual dan, bila barang melacak
+// kedaluwarsa, mengganti seluruh batch milik produk.
+func applyUpdateChildren(ctx context.Context, q *sqlc.Queries, tenantID, productID pgtype.UUID, in SaveProductInput, cleanUnits []UnitPayload, mode strangleMode) error {
 	if err := syncUnits(ctx, q, tenantID, productID, cleanUnits); err != nil {
 		if isUniqueErr(err) {
-			return ProductOwnerView{}, ErrDuplicateSKU
+			return ErrDuplicateSKU
 		}
-		return ProductOwnerView{}, err
+		return err
 	}
 
 	if in.TrackExpiry || len(in.Batches) > 0 {
@@ -518,17 +574,13 @@ func (s *Service) UpdateProduct(ctx context.Context, tenantID, actorID, productI
 			TenantID:  tenantID,
 			ProductID: productID,
 		}); err != nil {
-			return ProductOwnerView{}, fmt.Errorf("clear batches: %w", err)
+			return fmt.Errorf("clear batches: %w", err)
 		}
 		if err := replaceBatches(ctx, q, tenantID, productID, in.CostPrice, in.Batches, mode); err != nil {
-			return ProductOwnerView{}, err
+			return err
 		}
 	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return ProductOwnerView{}, fmt.Errorf("commit update product: %w", err)
-	}
-	return s.findOwnerProduct(ctx, tenantID, productID)
+	return nil
 }
 
 // logProductFieldChange mencatat satu perubahan field barang ke product_field_changes.
