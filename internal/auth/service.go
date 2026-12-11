@@ -317,10 +317,9 @@ func (s *Service) RegisterTenantOwner(ctx context.Context, in RegisterInput) (Au
 
 // LoginOrRegisterWithGoogle logs in an existing Google/email Owner or provisions a new TRIAL store when saasMode is true.
 func (s *Service) LoginOrRegisterWithGoogle(ctx context.Context, profile GoogleUserProfile, saasMode bool, ua, ip string) (AuthResult, error) {
-	email := strings.ToLower(strings.TrimSpace(profile.Email))
-	sub := strings.TrimSpace(profile.Sub)
-	if sub == "" || !strings.Contains(email, "@") {
-		return AuthResult{}, ErrInvalidCredentials
+	email, sub, err := normalizeGoogleIdentity(profile)
+	if err != nil {
+		return AuthResult{}, err
 	}
 
 	// Internal R&D accounts always share the "Toko Oren Berkah" tenant as OWNER in SaaS mode.
@@ -328,37 +327,75 @@ func (s *Service) LoginOrRegisterWithGoogle(ctx context.Context, profile GoogleU
 		return s.loginRndSharedOwner(ctx, email, sub, profile.Name, ua, ip)
 	}
 
-	if user, err := s.queries.GetUserByGoogleSub(ctx, pgtype.Text{String: sub, Valid: true}); err == nil {
-		tenant, err := s.queries.GetTenantByID(ctx, user.TenantID)
-		if err != nil {
-			return AuthResult{}, fmt.Errorf("lookup tenant: %w", err)
-		}
-		return s.issueSessionForUser(ctx, user, tenant, ua, ip)
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return AuthResult{}, fmt.Errorf("lookup google_sub: %w", err)
+	if res, found, err := s.tryGoogleSubLogin(ctx, sub, ua, ip); found || err != nil {
+		return res, err
+	}
+	if res, found, err := s.tryEmailLoginWithLink(ctx, email, sub, ua, ip); found || err != nil {
+		return res, err
 	}
 
-	if user, err := s.queries.GetUserByEmail(ctx, email); err == nil {
-		if err := s.queries.LinkUserGoogleSub(ctx, sqlc.LinkUserGoogleSubParams{
-			ID:        user.ID,
-			GoogleSub: pgtype.Text{String: sub, Valid: true},
-			TenantID:  user.TenantID,
-		}); err != nil {
-			return AuthResult{}, fmt.Errorf("link google_sub: %w", err)
-		}
-		tenant, err := s.queries.GetTenantByID(ctx, user.TenantID)
-		if err != nil {
-			return AuthResult{}, fmt.Errorf("lookup tenant: %w", err)
-		}
-		return s.issueSessionForUser(ctx, user, tenant, ua, ip)
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return AuthResult{}, fmt.Errorf("lookup email: %w", err)
-	}
+	return s.registerTrialTenant(ctx, profile, email, sub, saasMode, ua, ip)
+}
 
+// normalizeGoogleIdentity trims and validates the Google identity fields required for auth.
+func normalizeGoogleIdentity(profile GoogleUserProfile) (email, sub string, err error) {
+	email = strings.ToLower(strings.TrimSpace(profile.Email))
+	sub = strings.TrimSpace(profile.Sub)
+	if sub == "" || !strings.Contains(email, "@") {
+		return "", "", ErrInvalidCredentials
+	}
+	return email, sub, nil
+}
+
+// tryGoogleSubLogin issues a session when the Google subject already belongs to a user.
+// found is false with a nil error when no user matches, letting the caller try the next strategy.
+func (s *Service) tryGoogleSubLogin(ctx context.Context, sub, ua, ip string) (AuthResult, bool, error) {
+	user, err := s.queries.GetUserByGoogleSub(ctx, pgtype.Text{String: sub, Valid: true})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return AuthResult{}, false, nil
+	}
+	if err != nil {
+		return AuthResult{}, false, fmt.Errorf("lookup google_sub: %w", err)
+	}
+	res, err := s.loadTenantAndIssueSession(ctx, user, ua, ip)
+	return res, true, err
+}
+
+// tryEmailLoginWithLink links the Google subject to an existing email account and issues a session.
+// found is false with a nil error when no user matches the email.
+func (s *Service) tryEmailLoginWithLink(ctx context.Context, email, sub, ua, ip string) (AuthResult, bool, error) {
+	user, err := s.queries.GetUserByEmail(ctx, email)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return AuthResult{}, false, nil
+	}
+	if err != nil {
+		return AuthResult{}, false, fmt.Errorf("lookup email: %w", err)
+	}
+	if err := s.queries.LinkUserGoogleSub(ctx, sqlc.LinkUserGoogleSubParams{
+		ID:        user.ID,
+		GoogleSub: pgtype.Text{String: sub, Valid: true},
+		TenantID:  user.TenantID,
+	}); err != nil {
+		return AuthResult{}, false, fmt.Errorf("link google_sub: %w", err)
+	}
+	res, err := s.loadTenantAndIssueSession(ctx, user, ua, ip)
+	return res, true, err
+}
+
+// loadTenantAndIssueSession fetches the tenant of an authenticated user and opens a session for it.
+func (s *Service) loadTenantAndIssueSession(ctx context.Context, user sqlc.User, ua, ip string) (AuthResult, error) {
+	tenant, err := s.queries.GetTenantByID(ctx, user.TenantID)
+	if err != nil {
+		return AuthResult{}, fmt.Errorf("lookup tenant: %w", err)
+	}
+	return s.issueSessionForUser(ctx, user, tenant, ua, ip)
+}
+
+// registerTrialTenant provisions a new TRIAL store for an unknown Google identity when registration is open.
+func (s *Service) registerTrialTenant(ctx context.Context, profile GoogleUserProfile, email, sub string, saasMode bool, ua, ip string) (AuthResult, error) {
 	if !saasMode {
 		return AuthResult{}, ErrRegistrationClosed
 	}
-
 	fullName := strings.TrimSpace(profile.Name)
 	if fullName == "" {
 		fullName = strings.Split(email, "@")[0]
