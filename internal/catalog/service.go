@@ -183,108 +183,140 @@ func NewService(pool *pgxpool.Pool, store storage.Store) *Service {
 	}
 }
 
-// ListProducts loads tenant products with units and FEFO batches, redacting all HPP fields for STAFF.
-func (s *Service) ListProducts(ctx context.Context, tenantID pgtype.UUID, role string) ([]any, string, error) {
+// catalogIndex holds the tenant-wide product, unit, and batch rows used to compose list responses.
+type catalogIndex struct {
+	prods         []sqlc.Product
+	unitsByProd   map[string][]UnitPayload
+	batchesByProd map[string][]sqlc.ProductBatch
+}
+
+// loadCatalogIndex fetches products, units, and batches for a tenant and groups the children by product ID.
+func (s *Service) loadCatalogIndex(ctx context.Context, tenantID pgtype.UUID) (*catalogIndex, error) {
 	prods, err := s.queries.ListProductsByTenant(ctx, tenantID)
 	if err != nil {
-		return nil, "", fmt.Errorf("list products: %w", err)
+		return nil, fmt.Errorf("list products: %w", err)
 	}
 	units, err := s.queries.ListProductUnitsByTenant(ctx, tenantID)
 	if err != nil {
-		return nil, "", fmt.Errorf("list units: %w", err)
+		return nil, fmt.Errorf("list units: %w", err)
 	}
 	batches, err := s.queries.ListProductBatchesByTenant(ctx, tenantID)
 	if err != nil {
-		return nil, "", fmt.Errorf("list batches: %w", err)
+		return nil, fmt.Errorf("list batches: %w", err)
 	}
 
-	unitsByProd := make(map[string][]UnitPayload)
+	idx := &catalogIndex{
+		prods:         prods,
+		unitsByProd:   make(map[string][]UnitPayload),
+		batchesByProd: make(map[string][]sqlc.ProductBatch),
+	}
 	for _, u := range units {
 		pid := u.ProductID.String()
-		unitsByProd[pid] = append(unitsByProd[pid], toUnitPayload(u))
+		idx.unitsByProd[pid] = append(idx.unitsByProd[pid], toUnitPayload(u))
 	}
-
-	batchesByProd := make(map[string][]sqlc.ProductBatch)
 	for _, b := range batches {
 		pid := b.ProductID.String()
-		batchesByProd[pid] = append(batchesByProd[pid], b)
+		idx.batchesByProd[pid] = append(idx.batchesByProd[pid], b)
+	}
+	return idx, nil
+}
+
+// sortBatchesFEFO orders batches in place by earliest expiry, then earliest receipt.
+func sortBatchesFEFO(batches []sqlc.ProductBatch) {
+	sort.SliceStable(batches, func(i, j int) bool {
+		return batchFEFOLess(batches[i], batches[j])
+	})
+}
+
+// batchFEFOLess reports whether a must be consumed before b: dated batches first, then oldest receipt.
+func batchFEFOLess(a, b sqlc.ProductBatch) bool {
+	if a.ExpiryDate.Valid != b.ExpiryDate.Valid {
+		return a.ExpiryDate.Valid
+	}
+	if a.ExpiryDate.Valid && !a.ExpiryDate.Time.Equal(b.ExpiryDate.Time) {
+		return a.ExpiryDate.Time.Before(b.ExpiryDate.Time)
+	}
+	return a.ReceivedAt.Time.Before(b.ReceivedAt.Time)
+}
+
+// productPhotoURL resolves a stored photo key to a public URL, falling back to the raw key.
+func (s *Service) productPhotoURL(key string) string {
+	if s.store != nil && key != "" {
+		return s.store.PublicURL(key)
+	}
+	return key
+}
+
+// buildProductView assembles the owner view (with HPP) or the redacted public view for one product.
+func buildProductView(p sqlc.Product, pid string, uList []UnitPayload, rawBatches []sqlc.ProductBatch, photoURL string, isMgmt bool) any {
+	if isMgmt {
+		ownerBatches := make([]BatchOwnerView, 0, len(rawBatches))
+		for _, b := range rawBatches {
+			ownerBatches = append(ownerBatches, BatchOwnerView{
+				BatchPublicView: toPublicBatch(b),
+				UnitCost:        db.FloatFromNumeric(b.UnitCost),
+			})
+		}
+		return ProductOwnerView{
+			ID:          pid,
+			SKU:         p.Sku,
+			Alias:       p.Alias,
+			Name:        p.Name,
+			Rack:        p.RackLocation,
+			BaseUnit:    p.BaseUnit,
+			Stock:       db.FloatFromNumeric(p.CurrentStock),
+			MinStock:    db.FloatFromNumeric(p.MinStock),
+			CostPrice:   db.FloatFromNumeric(p.CostPrice),
+			TrackExpiry: p.TrackExpiry,
+			PhotoURL:    photoURL,
+			IsActive:    p.IsActive,
+			IsAudited:   p.IsAudited,
+			Batches:     ownerBatches,
+			Units:       uList,
+		}
+	}
+
+	pubBatches := make([]BatchPublicView, 0, len(rawBatches))
+	for _, b := range rawBatches {
+		pubBatches = append(pubBatches, toPublicBatch(b))
+	}
+	return ProductPublicView{
+		ID:          pid,
+		SKU:         p.Sku,
+		Alias:       p.Alias,
+		Name:        p.Name,
+		Rack:        p.RackLocation,
+		BaseUnit:    p.BaseUnit,
+		Stock:       db.FloatFromNumeric(p.CurrentStock),
+		MinStock:    db.FloatFromNumeric(p.MinStock),
+		TrackExpiry: p.TrackExpiry,
+		PhotoURL:    photoURL,
+		IsActive:    p.IsActive,
+		IsAudited:   p.IsAudited,
+		Batches:     pubBatches,
+		Units:       uList,
+	}
+}
+
+// ListProducts loads tenant products with units and FEFO batches, redacting all HPP fields for STAFF.
+func (s *Service) ListProducts(ctx context.Context, tenantID pgtype.UUID, role string) ([]any, string, error) {
+	idx, err := s.loadCatalogIndex(ctx, tenantID)
+	if err != nil {
+		return nil, "", err
 	}
 
 	isMgmt := isManagementRole(role)
-	out := make([]any, 0, len(prods))
+	out := make([]any, 0, len(idx.prods))
 
-	for _, p := range prods {
+	for _, p := range idx.prods {
 		pid := p.ID.String()
-		uList := unitsByProd[pid]
+		uList := idx.unitsByProd[pid]
 		if uList == nil {
 			uList = []UnitPayload{}
 		}
-
-		rawBatches := batchesByProd[pid]
-		sort.SliceStable(rawBatches, func(i, j int) bool {
-			di := rawBatches[i].ExpiryDate
-			dj := rawBatches[j].ExpiryDate
-			if di.Valid != dj.Valid {
-				return di.Valid
-			}
-			if di.Valid && !di.Time.Equal(dj.Time) {
-				return di.Time.Before(dj.Time)
-			}
-			return rawBatches[i].ReceivedAt.Time.Before(rawBatches[j].ReceivedAt.Time)
-		})
-
-		photoURL := p.PhotoKey
-		if s.store != nil && p.PhotoKey != "" {
-			photoURL = s.store.PublicURL(p.PhotoKey)
-		}
-
-		if isMgmt {
-			ownerBatches := make([]BatchOwnerView, 0, len(rawBatches))
-			for _, b := range rawBatches {
-				ownerBatches = append(ownerBatches, BatchOwnerView{
-					BatchPublicView: toPublicBatch(b),
-					UnitCost:        db.FloatFromNumeric(b.UnitCost),
-				})
-			}
-			out = append(out, ProductOwnerView{
-				ID:          pid,
-				SKU:         p.Sku,
-				Alias:       p.Alias,
-				Name:        p.Name,
-				Rack:        p.RackLocation,
-				BaseUnit:    p.BaseUnit,
-				Stock:       db.FloatFromNumeric(p.CurrentStock),
-				MinStock:    db.FloatFromNumeric(p.MinStock),
-				CostPrice:   db.FloatFromNumeric(p.CostPrice),
-				TrackExpiry: p.TrackExpiry,
-				PhotoURL:    photoURL,
-				IsActive:    p.IsActive,
-				IsAudited:   p.IsAudited,
-				Batches:     ownerBatches,
-				Units:       uList,
-			})
-		} else {
-			pubBatches := make([]BatchPublicView, 0, len(rawBatches))
-			for _, b := range rawBatches {
-				pubBatches = append(pubBatches, toPublicBatch(b))
-			}
-			out = append(out, ProductPublicView{
-				ID:          pid,
-				SKU:         p.Sku,
-				Alias:       p.Alias,
-				Name:        p.Name,
-				Rack:        p.RackLocation,
-				BaseUnit:    p.BaseUnit,
-				Stock:       db.FloatFromNumeric(p.CurrentStock),
-				MinStock:    db.FloatFromNumeric(p.MinStock),
-				TrackExpiry: p.TrackExpiry,
-				PhotoURL:    photoURL,
-				IsActive:    p.IsActive,
-				IsAudited:   p.IsAudited,
-				Batches:     pubBatches,
-				Units:       uList,
-			})
-		}
+		rawBatches := idx.batchesByProd[pid]
+		sortBatchesFEFO(rawBatches)
+		out = append(out, buildProductView(p, pid, uList, rawBatches, s.productPhotoURL(p.PhotoKey), isMgmt))
 	}
 
 	etag, err := s.ProductsETag(ctx, tenantID, role)
