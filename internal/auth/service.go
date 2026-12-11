@@ -760,80 +760,19 @@ func (s *Service) UpdateTenantSettings(ctx context.Context, tenantID pgtype.UUID
 		return sqlc.AppSetting{}, err
 	}
 
-	if in.StoreName != nil {
-		v := strings.TrimSpace(*in.StoreName)
-		if len(v) < 2 {
-			return sqlc.AppSetting{}, fmt.Errorf("%w: nama toko minimal 2 karakter", ErrInvalidSettings)
+	// Urutan mutator HARUS mengikuti urutan validasi asli: menentukan prioritas error.
+	for _, apply := range []func(*sqlc.AppSetting, UpdateSettingsInput) error{
+		applyBasicSettings,
+		applyQrisSetting,
+		applyStaffPaymentMode,
+		applyCashLimits,
+		applyStaffAccessPolicy,
+		applyLocationSettings,
+		applyFeatureFlags,
+	} {
+		if err := apply(&cur, in); err != nil {
+			return sqlc.AppSetting{}, err
 		}
-		cur.StoreName = v
-	}
-	if in.StoreAddress != nil {
-		cur.StoreAddress = strings.TrimSpace(*in.StoreAddress)
-	}
-	if in.StorePhone != nil {
-		cur.StorePhone = strings.TrimSpace(*in.StorePhone)
-	}
-	if in.QrisStaticPayload != nil {
-		rawQris := strings.TrimSpace(*in.QrisStaticPayload)
-		if rawQris != "" {
-			if _, err := qris.ValidatePayload(rawQris); err != nil {
-				return sqlc.AppSetting{}, fmt.Errorf("%w: %s", ErrInvalidSettings, err.Error())
-			}
-		}
-		cur.QrisStaticPayload = rawQris
-	}
-	if in.StaffPaymentMode != nil {
-		mode := strings.ToUpper(strings.TrimSpace(*in.StaffPaymentMode))
-		if mode != "HYBRID" && mode != "APPROVAL_ONLY" && mode != "DIRECT_PAY" {
-			return sqlc.AppSetting{}, fmt.Errorf("%w: mode pembayaran kasir tidak valid", ErrInvalidSettings)
-		}
-		cur.StaffPaymentMode = mode
-	}
-	if in.StaffCashApprovalLimit != nil {
-		if *in.StaffCashApprovalLimit < 0 {
-			return sqlc.AppSetting{}, fmt.Errorf("%w: batas tunai kasir tidak boleh negatif", ErrInvalidSettings)
-		}
-		cur.StaffCashApprovalLimit = *in.StaffCashApprovalLimit
-	}
-	if in.CashDropLimit != nil {
-		if *in.CashDropLimit < 0 {
-			return sqlc.AppSetting{}, fmt.Errorf("%w: batas setor kas tidak boleh negatif", ErrInvalidSettings)
-		}
-		cur.CashDropLimit = *in.CashDropLimit
-	}
-	if in.StaffAccessPolicy != nil {
-		pol := strings.ToUpper(strings.TrimSpace(*in.StaffAccessPolicy))
-		if pol != "OFF" && pol != "WIFI_ONLY" && pol != "GPS_RADIUS" && pol != "WIFI_OR_GPS" {
-			return sqlc.AppSetting{}, fmt.Errorf("%w: kebijakan akses kasir tidak valid", ErrInvalidSettings)
-		}
-		cur.StaffAccessPolicy = pol
-	}
-	if in.AllowedWifiIP != nil {
-		cur.AllowedWifiIp = strings.TrimSpace(*in.AllowedWifiIP)
-	}
-	if in.StoreLat != nil {
-		cur.StoreLat = *in.StoreLat
-	}
-	if in.StoreLng != nil {
-		cur.StoreLng = *in.StoreLng
-	}
-	if in.StoreGpsRadiusMeters != nil {
-		if *in.StoreGpsRadiusMeters <= 0 {
-			return sqlc.AppSetting{}, fmt.Errorf("%w: radius GPS harus > 0 meter", ErrInvalidSettings)
-		}
-		cur.StoreGpsRadiusMeters = *in.StoreGpsRadiusMeters
-	}
-	if in.FeatureBlindCashShift != nil {
-		cur.FeatureBlindCashShift = *in.FeatureBlindCashShift
-	}
-	if in.FeatureBatchExpiry != nil {
-		cur.FeatureBatchExpiry = *in.FeatureBatchExpiry
-	}
-	if in.FeatureTelegramAlert != nil {
-		cur.FeatureTelegramAlert = *in.FeatureTelegramAlert
-	}
-	if in.FeatureAllowNegativeStock != nil {
-		cur.FeatureAllowNegativeStock = *in.FeatureAllowNegativeStock
 	}
 
 	return s.queries.UpdateAppSettings(ctx, sqlc.UpdateAppSettingsParams{
@@ -855,6 +794,119 @@ func (s *Service) UpdateTenantSettings(ctx context.Context, tenantID pgtype.UUID
 		FeatureTelegramAlert:      cur.FeatureTelegramAlert,
 		FeatureAllowNegativeStock: cur.FeatureAllowNegativeStock,
 	})
+}
+
+// applyBasicSettings validates store_name (min 2 chars) and trims address/phone.
+func applyBasicSettings(cur *sqlc.AppSetting, in UpdateSettingsInput) error {
+	if in.StoreName != nil {
+		v := strings.TrimSpace(*in.StoreName)
+		if len(v) < 2 {
+			return fmt.Errorf("%w: nama toko minimal 2 karakter", ErrInvalidSettings)
+		}
+		cur.StoreName = v
+	}
+	if in.StoreAddress != nil {
+		cur.StoreAddress = strings.TrimSpace(*in.StoreAddress)
+	}
+	if in.StorePhone != nil {
+		cur.StorePhone = strings.TrimSpace(*in.StorePhone)
+	}
+	return nil
+}
+
+// applyQrisSetting validates the static QRIS payload only when non-empty.
+func applyQrisSetting(cur *sqlc.AppSetting, in UpdateSettingsInput) error {
+	if in.QrisStaticPayload == nil {
+		return nil
+	}
+	rawQris := strings.TrimSpace(*in.QrisStaticPayload)
+	if rawQris != "" {
+		if _, err := qris.ValidatePayload(rawQris); err != nil {
+			return fmt.Errorf("%w: %s", ErrInvalidSettings, err.Error())
+		}
+	}
+	cur.QrisStaticPayload = rawQris
+	return nil
+}
+
+// applyStaffPaymentMode validates the cashier payment mode against the allowed set.
+func applyStaffPaymentMode(cur *sqlc.AppSetting, in UpdateSettingsInput) error {
+	if in.StaffPaymentMode == nil {
+		return nil
+	}
+	mode := strings.ToUpper(strings.TrimSpace(*in.StaffPaymentMode))
+	if mode != "HYBRID" && mode != "APPROVAL_ONLY" && mode != "DIRECT_PAY" {
+		return fmt.Errorf("%w: mode pembayaran kasir tidak valid", ErrInvalidSettings)
+	}
+	cur.StaffPaymentMode = mode
+	return nil
+}
+
+// applyCashLimits rejects negative staff cash approval and cash drop limits.
+func applyCashLimits(cur *sqlc.AppSetting, in UpdateSettingsInput) error {
+	if in.StaffCashApprovalLimit != nil {
+		if *in.StaffCashApprovalLimit < 0 {
+			return fmt.Errorf("%w: batas tunai kasir tidak boleh negatif", ErrInvalidSettings)
+		}
+		cur.StaffCashApprovalLimit = *in.StaffCashApprovalLimit
+	}
+	if in.CashDropLimit != nil {
+		if *in.CashDropLimit < 0 {
+			return fmt.Errorf("%w: batas setor kas tidak boleh negatif", ErrInvalidSettings)
+		}
+		cur.CashDropLimit = *in.CashDropLimit
+	}
+	return nil
+}
+
+// applyStaffAccessPolicy validates the staff access policy against the allowed set.
+func applyStaffAccessPolicy(cur *sqlc.AppSetting, in UpdateSettingsInput) error {
+	if in.StaffAccessPolicy == nil {
+		return nil
+	}
+	pol := strings.ToUpper(strings.TrimSpace(*in.StaffAccessPolicy))
+	if pol != "OFF" && pol != "WIFI_ONLY" && pol != "GPS_RADIUS" && pol != "WIFI_OR_GPS" {
+		return fmt.Errorf("%w: kebijakan akses kasir tidak valid", ErrInvalidSettings)
+	}
+	cur.StaffAccessPolicy = pol
+	return nil
+}
+
+// applyLocationSettings trims the allowed WiFi IP and validates the GPS radius.
+func applyLocationSettings(cur *sqlc.AppSetting, in UpdateSettingsInput) error {
+	if in.AllowedWifiIP != nil {
+		cur.AllowedWifiIp = strings.TrimSpace(*in.AllowedWifiIP)
+	}
+	if in.StoreLat != nil {
+		cur.StoreLat = *in.StoreLat
+	}
+	if in.StoreLng != nil {
+		cur.StoreLng = *in.StoreLng
+	}
+	if in.StoreGpsRadiusMeters != nil {
+		if *in.StoreGpsRadiusMeters <= 0 {
+			return fmt.Errorf("%w: radius GPS harus > 0 meter", ErrInvalidSettings)
+		}
+		cur.StoreGpsRadiusMeters = *in.StoreGpsRadiusMeters
+	}
+	return nil
+}
+
+// applyFeatureFlags applies optional boolean feature toggles.
+func applyFeatureFlags(cur *sqlc.AppSetting, in UpdateSettingsInput) error {
+	if in.FeatureBlindCashShift != nil {
+		cur.FeatureBlindCashShift = *in.FeatureBlindCashShift
+	}
+	if in.FeatureBatchExpiry != nil {
+		cur.FeatureBatchExpiry = *in.FeatureBatchExpiry
+	}
+	if in.FeatureTelegramAlert != nil {
+		cur.FeatureTelegramAlert = *in.FeatureTelegramAlert
+	}
+	if in.FeatureAllowNegativeStock != nil {
+		cur.FeatureAllowNegativeStock = *in.FeatureAllowNegativeStock
+	}
+	return nil
 }
 
 func isUniqueViolation(err error) bool {
