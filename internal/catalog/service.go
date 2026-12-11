@@ -1200,12 +1200,9 @@ func raiseStockInPriceAlert(ctx context.Context, q *sqlc.Queries, tenantID, prod
 
 // WriteOff atomically deducts a specific batch and logs EXPIRED_DAMAGED loss or RETURN_SUPPLIER (0 loss).
 func (s *Service) WriteOff(ctx context.Context, tenantID, actorID, productID pgtype.UUID, in WriteOffInput) (WriteOffResult, error) {
-	if in.Qty <= 0 {
-		return WriteOffResult{}, errors.New("jumlah penarikan harus > 0")
-	}
-	wType := strings.ToUpper(strings.TrimSpace(in.Type))
-	if wType != "EXPIRED_DAMAGED" && wType != "RETURN_SUPPLIER" {
-		return WriteOffResult{}, errors.New("tipe penarikan harus EXPIRED_DAMAGED atau RETURN_SUPPLIER")
+	wType, err := validateWriteOff(in)
+	if err != nil {
+		return WriteOffResult{}, err
 	}
 
 	tx, err := s.pool.Begin(ctx)
@@ -1215,65 +1212,17 @@ func (s *Service) WriteOff(ctx context.Context, tenantID, actorID, productID pgt
 	defer tx.Rollback(ctx)
 	q := s.queries.WithTx(tx)
 
-	prod, err := q.LockProductByID(ctx, sqlc.LockProductByIDParams{
-		ID:       productID,
-		TenantID: tenantID,
-	})
+	prod, batch, err := lockWriteOffTargets(ctx, q, tenantID, productID, in.BatchCode)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return WriteOffResult{}, ErrProductNotFound
-		}
-		return WriteOffResult{}, fmt.Errorf("lock product: %w", err)
+		return WriteOffResult{}, err
 	}
 
-	batch, err := q.LockProductBatchByCode(ctx, sqlc.LockProductBatchByCodeParams{
-		TenantID:  tenantID,
-		ProductID: productID,
-		BatchCode: strings.TrimSpace(in.BatchCode),
-	})
+	qty, newStock, err := applyWriteOffStock(ctx, q, tenantID, productID, prod, batch, in.Qty)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return WriteOffResult{}, ErrBatchNotFound
-		}
-		return WriteOffResult{}, fmt.Errorf("lock batch: %w", err)
+		return WriteOffResult{}, err
 	}
 
-	qty := roundQty3(in.Qty)
-	rem := db.FloatFromNumeric(batch.RemainingQty)
-	if qty > rem {
-		return WriteOffResult{}, fmt.Errorf("stok batch tersisa %.3f, tidak cukup untuk ditarik %.3f", rem, qty)
-	}
-
-	nextRem := roundQty3(rem - qty)
-	if _, err := q.UpdateProductBatchRemaining(ctx, sqlc.UpdateProductBatchRemainingParams{
-		ID:           batch.ID,
-		TenantID:     tenantID,
-		ProductID:    productID,
-		RemainingQty: db.NumericFromFloat(nextRem, 3),
-	}); err != nil {
-		return WriteOffResult{}, fmt.Errorf("update batch remaining: %w", err)
-	}
-
-	newStock := math.Max(0, roundQty3(db.FloatFromNumeric(prod.CurrentStock)-qty))
-	if _, err := q.UpdateProductStockAndCost(ctx, sqlc.UpdateProductStockAndCostParams{
-		ID:           productID,
-		TenantID:     tenantID,
-		CurrentStock: db.NumericFromFloat(newStock, 3),
-		CostPrice:    prod.CostPrice,
-	}); err != nil {
-		return WriteOffResult{}, fmt.Errorf("update product stock: %w", err)
-	}
-
-	unitCost := db.FloatFromNumeric(batch.UnitCost)
-	if unitCost <= 0 {
-		unitCost = db.FloatFromNumeric(prod.CostPrice)
-	}
-	var lossAmount int64
-	movType := "WRITE_OFF_RETURN"
-	if wType == "EXPIRED_DAMAGED" {
-		movType = "WRITE_OFF_DAMAGED"
-		lossAmount = int64(math.Round(qty * unitCost))
-	}
+	movType, lossAmount, unitCost := resolveWriteOffMovement(wType, qty, batch, prod)
 
 	if _, err := q.InsertStockMovement(ctx, sqlc.InsertStockMovementParams{
 		TenantID:     tenantID,
@@ -1301,6 +1250,90 @@ func (s *Service) WriteOff(ctx context.Context, tenantID, actorID, productID pgt
 		LossAmount: lossAmount,
 		NewStock:   newStock,
 	}, nil
+}
+
+// validateWriteOff normalizes the write-off type and rejects invalid qty/type.
+func validateWriteOff(in WriteOffInput) (string, error) {
+	if in.Qty <= 0 {
+		return "", errors.New("jumlah penarikan harus > 0")
+	}
+	wType := strings.ToUpper(strings.TrimSpace(in.Type))
+	if wType != "EXPIRED_DAMAGED" && wType != "RETURN_SUPPLIER" {
+		return "", errors.New("tipe penarikan harus EXPIRED_DAMAGED atau RETURN_SUPPLIER")
+	}
+	return wType, nil
+}
+
+// lockWriteOffTargets locks the product then its batch, mapping missing rows to domain errors.
+func lockWriteOffTargets(ctx context.Context, q *sqlc.Queries, tenantID, productID pgtype.UUID, batchCode string) (sqlc.Product, sqlc.ProductBatch, error) {
+	prod, err := q.LockProductByID(ctx, sqlc.LockProductByIDParams{
+		ID:       productID,
+		TenantID: tenantID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return sqlc.Product{}, sqlc.ProductBatch{}, ErrProductNotFound
+		}
+		return sqlc.Product{}, sqlc.ProductBatch{}, fmt.Errorf("lock product: %w", err)
+	}
+
+	batch, err := q.LockProductBatchByCode(ctx, sqlc.LockProductBatchByCodeParams{
+		TenantID:  tenantID,
+		ProductID: productID,
+		BatchCode: strings.TrimSpace(batchCode),
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return sqlc.Product{}, sqlc.ProductBatch{}, ErrBatchNotFound
+		}
+		return sqlc.Product{}, sqlc.ProductBatch{}, fmt.Errorf("lock batch: %w", err)
+	}
+	return prod, batch, nil
+}
+
+// applyWriteOffStock deducts qty from the batch and the product, returning the rounded qty and new stock.
+func applyWriteOffStock(ctx context.Context, q *sqlc.Queries, tenantID, productID pgtype.UUID, prod sqlc.Product, batch sqlc.ProductBatch, inQty float64) (float64, float64, error) {
+	qty := roundQty3(inQty)
+	rem := db.FloatFromNumeric(batch.RemainingQty)
+	if qty > rem {
+		return 0, 0, fmt.Errorf("stok batch tersisa %.3f, tidak cukup untuk ditarik %.3f", rem, qty)
+	}
+
+	nextRem := roundQty3(rem - qty)
+	if _, err := q.UpdateProductBatchRemaining(ctx, sqlc.UpdateProductBatchRemainingParams{
+		ID:           batch.ID,
+		TenantID:     tenantID,
+		ProductID:    productID,
+		RemainingQty: db.NumericFromFloat(nextRem, 3),
+	}); err != nil {
+		return 0, 0, fmt.Errorf("update batch remaining: %w", err)
+	}
+
+	newStock := math.Max(0, roundQty3(db.FloatFromNumeric(prod.CurrentStock)-qty))
+	if _, err := q.UpdateProductStockAndCost(ctx, sqlc.UpdateProductStockAndCostParams{
+		ID:           productID,
+		TenantID:     tenantID,
+		CurrentStock: db.NumericFromFloat(newStock, 3),
+		CostPrice:    prod.CostPrice,
+	}); err != nil {
+		return 0, 0, fmt.Errorf("update product stock: %w", err)
+	}
+	return qty, newStock, nil
+}
+
+// resolveWriteOffMovement picks the movement type, loss amount, and unit cost for a write-off.
+func resolveWriteOffMovement(wType string, qty float64, batch sqlc.ProductBatch, prod sqlc.Product) (string, int64, float64) {
+	unitCost := db.FloatFromNumeric(batch.UnitCost)
+	if unitCost <= 0 {
+		unitCost = db.FloatFromNumeric(prod.CostPrice)
+	}
+	movType := "WRITE_OFF_RETURN"
+	var lossAmount int64
+	if wType == "EXPIRED_DAMAGED" {
+		movType = "WRITE_OFF_DAMAGED"
+		lossAmount = int64(math.Round(qty * unitCost))
+	}
+	return movType, lossAmount, unitCost
 }
 
 func (s *Service) findOwnerProduct(ctx context.Context, tenantID, productID pgtype.UUID) (ProductOwnerView, error) {
