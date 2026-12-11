@@ -1384,44 +1384,51 @@ func replaceBatches(ctx context.Context, q *sqlc.Queries, tenantID, productID pg
 		if err != nil {
 			return err
 		}
-		code := strings.TrimSpace(b.Code)
-		if code == "" {
-			code = fmt.Sprintf("B-%04d-%d", time.Now().UnixMilli()%10000, idx+1)
-		}
-		uCost := b.UnitCost
-		if uCost <= 0 {
-			uCost = defaultCost
-		}
-		if mode.enforcing() {
-			uCost = roundCost4(uCost)
-		}
-		var customSell pgtype.Int8
-		if b.SellPrice != nil && *b.SellPrice > 0 {
-			customSell = pgtype.Int8{Int64: *b.SellPrice, Valid: true}
-		}
-		recAt := time.Now().UTC()
-		if b.ReceivedAt != "" {
-			if parsed, err := time.Parse(time.RFC3339, b.ReceivedAt); err == nil {
-				recAt = parsed
-			}
-		}
-		qty := math.Max(0, roundQty3(b.RemainingQty))
-		if _, err := q.UpsertProductBatch(ctx, sqlc.UpsertProductBatchParams{
-			TenantID:        tenantID,
-			ProductID:       productID,
-			BatchCode:       code,
-			ExpiryDate:      expDate,
-			InitialQty:      db.NumericFromFloat(qty, 3),
-			RemainingQty:    db.NumericFromFloat(qty, 3),
-			UnitCost:        db.NumericFromFloat(uCost, 4),
-			CustomSellPrice: customSell,
-			Notes:           strings.TrimSpace(b.Notes),
-			ReceivedAt:      pgtype.Timestamptz{Time: recAt, Valid: true},
-		}); err != nil {
-			return fmt.Errorf("upsert batch %s: %w", code, err)
+		params := batchUpsertParams(tenantID, productID, defaultCost, idx, b, mode, expDate)
+		if _, err := q.UpsertProductBatch(ctx, params); err != nil {
+			return fmt.Errorf("upsert batch %s: %w", params.BatchCode, err)
 		}
 	}
 	return nil
+}
+
+// batchUpsertParams merakit parameter upsert satu batch: kode default, HPP
+// fallback & pembulatan mode enforce, harga jual kustom, serta waktu terima.
+func batchUpsertParams(tenantID, productID pgtype.UUID, defaultCost float64, idx int, b BatchInput, mode strangleMode, expDate pgtype.Date) sqlc.UpsertProductBatchParams {
+	code := strings.TrimSpace(b.Code)
+	if code == "" {
+		code = fmt.Sprintf("B-%04d-%d", time.Now().UnixMilli()%10000, idx+1)
+	}
+	uCost := b.UnitCost
+	if uCost <= 0 {
+		uCost = defaultCost
+	}
+	if mode.enforcing() {
+		uCost = roundCost4(uCost)
+	}
+	var customSell pgtype.Int8
+	if b.SellPrice != nil && *b.SellPrice > 0 {
+		customSell = pgtype.Int8{Int64: *b.SellPrice, Valid: true}
+	}
+	recAt := time.Now().UTC()
+	if b.ReceivedAt != "" {
+		if parsed, err := time.Parse(time.RFC3339, b.ReceivedAt); err == nil {
+			recAt = parsed
+		}
+	}
+	qty := math.Max(0, roundQty3(b.RemainingQty))
+	return sqlc.UpsertProductBatchParams{
+		TenantID:        tenantID,
+		ProductID:       productID,
+		BatchCode:       code,
+		ExpiryDate:      expDate,
+		InitialQty:      db.NumericFromFloat(qty, 3),
+		RemainingQty:    db.NumericFromFloat(qty, 3),
+		UnitCost:        db.NumericFromFloat(uCost, 4),
+		CustomSellPrice: customSell,
+		Notes:           strings.TrimSpace(b.Notes),
+		ReceivedAt:      pgtype.Timestamptz{Time: recAt, Valid: true},
+	}
 }
 
 func parseNullableDate(s string) (pgtype.Date, error) {
