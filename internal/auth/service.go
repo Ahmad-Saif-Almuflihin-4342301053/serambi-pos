@@ -651,54 +651,24 @@ func (s *Service) ListPublicStaffRoster(ctx context.Context, tenantSlug string) 
 // UpdateStaff updates active status and/or 6-digit PIN for a tenant's staff member; deactivating revokes all DB sessions immediately.
 func (s *Service) UpdateStaff(ctx context.Context, tenantID, staffID pgtype.UUID, in UpdateStaffInput) (StaffSummary, error) {
 	var updated sqlc.UpdateStaffActiveStatusRow
-	found := false
 
-	if in.PIN != nil && strings.TrimSpace(*in.PIN) != "" {
-		pinHash, err := HashPIN(strings.TrimSpace(*in.PIN))
-		if err != nil {
-			return StaffSummary{}, err
-		}
-		r, err := s.queries.UpdateStaffPin(ctx, sqlc.UpdateStaffPinParams{
-			ID:       staffID,
-			TenantID: tenantID,
-			PinHash:  pinHash,
-		})
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return StaffSummary{}, ErrStaffNotFound
-			}
-			return StaffSummary{}, fmt.Errorf("update staff pin: %w", err)
-		}
-		updated = sqlc.UpdateStaffActiveStatusRow(r)
-		found = true
+	pinRow, pinFound, err := s.updateStaffPinIfChanged(ctx, tenantID, staffID, in.PIN)
+	if err != nil {
+		return StaffSummary{}, err
+	}
+	if pinFound {
+		updated = pinRow
 	}
 
-	if in.IsActive != nil {
-		r, err := s.queries.UpdateStaffActiveStatus(ctx, sqlc.UpdateStaffActiveStatusParams{
-			ID:       staffID,
-			TenantID: tenantID,
-			IsActive: *in.IsActive,
-		})
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return StaffSummary{}, ErrStaffNotFound
-			}
-			return StaffSummary{}, fmt.Errorf("update staff active status: %w", err)
-		}
-		updated = r
-		found = true
-
-		if !*in.IsActive {
-			if err := s.queries.RevokeAllUserSessions(ctx, sqlc.RevokeAllUserSessionsParams{
-				TenantID: tenantID,
-				UserID:   staffID,
-			}); err != nil {
-				return StaffSummary{}, fmt.Errorf("revoke deactivated staff sessions: %w", err)
-			}
-		}
+	activeRow, activeFound, err := s.updateStaffActiveIfChanged(ctx, tenantID, staffID, in.IsActive)
+	if err != nil {
+		return StaffSummary{}, err
+	}
+	if activeFound {
+		updated = activeRow
 	}
 
-	if !found {
+	if !pinFound && !activeFound {
 		return StaffSummary{}, errors.New("tidak ada perubahan yang dikirim")
 	}
 
@@ -709,6 +679,56 @@ func (s *Service) UpdateStaff(ctx context.Context, tenantID, staffID pgtype.UUID
 		Role:     updated.Role,
 		IsActive: updated.IsActive,
 	}, nil
+}
+
+// updateStaffPinIfChanged hashes and persists a new PIN when a non-blank PIN is given; returns the updated row and whether a change was applied.
+func (s *Service) updateStaffPinIfChanged(ctx context.Context, tenantID, staffID pgtype.UUID, pin *string) (sqlc.UpdateStaffActiveStatusRow, bool, error) {
+	if pin == nil || strings.TrimSpace(*pin) == "" {
+		return sqlc.UpdateStaffActiveStatusRow{}, false, nil
+	}
+	pinHash, err := HashPIN(strings.TrimSpace(*pin))
+	if err != nil {
+		return sqlc.UpdateStaffActiveStatusRow{}, false, err
+	}
+	r, err := s.queries.UpdateStaffPin(ctx, sqlc.UpdateStaffPinParams{
+		ID:       staffID,
+		TenantID: tenantID,
+		PinHash:  pinHash,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return sqlc.UpdateStaffActiveStatusRow{}, false, ErrStaffNotFound
+		}
+		return sqlc.UpdateStaffActiveStatusRow{}, false, fmt.Errorf("update staff pin: %w", err)
+	}
+	return sqlc.UpdateStaffActiveStatusRow(r), true, nil
+}
+
+// updateStaffActiveIfChanged persists an active-status change and revokes all sessions on deactivation; returns the updated row and whether a change was applied.
+func (s *Service) updateStaffActiveIfChanged(ctx context.Context, tenantID, staffID pgtype.UUID, isActive *bool) (sqlc.UpdateStaffActiveStatusRow, bool, error) {
+	if isActive == nil {
+		return sqlc.UpdateStaffActiveStatusRow{}, false, nil
+	}
+	r, err := s.queries.UpdateStaffActiveStatus(ctx, sqlc.UpdateStaffActiveStatusParams{
+		ID:       staffID,
+		TenantID: tenantID,
+		IsActive: *isActive,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return sqlc.UpdateStaffActiveStatusRow{}, false, ErrStaffNotFound
+		}
+		return sqlc.UpdateStaffActiveStatusRow{}, false, fmt.Errorf("update staff active status: %w", err)
+	}
+	if !*isActive {
+		if err := s.queries.RevokeAllUserSessions(ctx, sqlc.RevokeAllUserSessionsParams{
+			TenantID: tenantID,
+			UserID:   staffID,
+		}); err != nil {
+			return sqlc.UpdateStaffActiveStatusRow{}, false, fmt.Errorf("revoke deactivated staff sessions: %w", err)
+		}
+	}
+	return r, true, nil
 }
 
 // LoginStaffPIN verifies tenant slug + staff username + 6-digit PIN and issues a DB session.
