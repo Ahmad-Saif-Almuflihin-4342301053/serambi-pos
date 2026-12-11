@@ -1238,37 +1238,57 @@ func isManagementRole(role string) bool {
 // nanoseconds regardless of how sqlc typed it (pgtype.Timestamptz, time.Time, pointer,
 // or textual timestamps).
 func fingerprintUnixNano(v any) int64 {
-	switch t := v.(type) {
-	case nil:
+	t, ok := fingerprintTime(v)
+	if !ok {
 		return 0
+	}
+	return t.UnixNano()
+}
+
+// fingerprintTime resolves a fingerprint timestamp value to a time.Time, reporting
+// whether the conversion succeeded.
+func fingerprintTime(v any) (time.Time, bool) {
+	switch t := v.(type) {
+	case time.Time:
+		return t, true
+	case *time.Time:
+		if t != nil {
+			return *t, true
+		}
+	case string:
+		return parseFingerprintTime(t)
+	case []byte:
+		return parseFingerprintTime(string(t))
+	}
+	return fingerprintPGTime(v)
+}
+
+// fingerprintPGTime handles the pgtype timestamp variants of fingerprintTime.
+func fingerprintPGTime(v any) (time.Time, bool) {
+	switch t := v.(type) {
 	case pgtype.Timestamptz:
 		if t.Valid {
-			return t.Time.UnixNano()
+			return t.Time, true
 		}
 	case *pgtype.Timestamptz:
 		if t != nil && t.Valid {
-			return t.Time.UnixNano()
+			return t.Time, true
 		}
 	case pgtype.Date:
 		if t.Valid {
-			return t.Time.UnixNano()
-		}
-	case time.Time:
-		return t.UnixNano()
-	case *time.Time:
-		if t != nil {
-			return t.UnixNano()
-		}
-	case string:
-		if parsed, err := time.Parse(time.RFC3339, t); err == nil {
-			return parsed.UnixNano()
-		}
-	case []byte:
-		if parsed, err := time.Parse(time.RFC3339, string(t)); err == nil {
-			return parsed.UnixNano()
+			return t.Time, true
 		}
 	}
-	return 0
+	return time.Time{}, false
+}
+
+// parseFingerprintTime parses an RFC3339 timestamp string into a time.Time.
+func parseFingerprintTime(s string) (time.Time, bool) {
+	parsed, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return parsed, true
 }
 
 func toPublicBatch(b sqlc.ProductBatch) BatchPublicView {
