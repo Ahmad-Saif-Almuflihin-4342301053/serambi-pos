@@ -311,10 +311,38 @@ func (s *Service) ProductsETag(ctx context.Context, tenantID pgtype.UUID, role s
 
 // CreateProduct inserts a new product, its multi-units, and optional expiry batches atomically.
 func (s *Service) CreateProduct(ctx context.Context, tenantID, actorID pgtype.UUID, in SaveProductInput) (ProductOwnerView, error) {
+	draft, err := s.prepareNewProduct(ctx, tenantID, in)
+	if err != nil {
+		return ProductOwnerView{}, err
+	}
+	prodID, err := s.insertNewProduct(ctx, tenantID, actorID, draft)
+	if err != nil {
+		return ProductOwnerView{}, err
+	}
+	return s.findOwnerProduct(ctx, tenantID, prodID)
+}
+
+// newProductDraft carries the validated input, resolved defaults, and strangle
+// mode for the CreateProduct insert phase.
+type newProductDraft struct {
+	in       SaveProductInput
+	name     string
+	baseUnit string
+	units    []UnitPayload
+	stock    float64
+	sku      string
+	rack     string
+	isActive bool
+	mode     strangleMode
+}
+
+// prepareNewProduct validates the raw input, reports shadow findings, applies
+// enforce-mode normalization, and resolves stock and field defaults.
+func (s *Service) prepareNewProduct(ctx context.Context, tenantID pgtype.UUID, in SaveProductInput) (newProductDraft, error) {
 	mode := catalogStrangleMode()
 	name := strings.TrimSpace(in.Name)
 	if name == "" {
-		return ProductOwnerView{}, errors.New("nama barang wajib diisi")
+		return newProductDraft{}, errors.New("nama barang wajib diisi")
 	}
 
 	if mode.active() {
@@ -327,9 +355,27 @@ func (s *Service) CreateProduct(ctx context.Context, tenantID, actorID pgtype.UU
 
 	baseUnit, cleanUnits, err := validateUnits(in.Units)
 	if err != nil {
-		return ProductOwnerView{}, err
+		return newProductDraft{}, err
 	}
 
+	sku, rack, isActive := applyNewProductDefaults(in, name)
+
+	return newProductDraft{
+		in:       in,
+		name:     name,
+		baseUnit: baseUnit,
+		units:    cleanUnits,
+		stock:    initialStockOf(in),
+		sku:      sku,
+		rack:     rack,
+		isActive: isActive,
+		mode:     mode,
+	}, nil
+}
+
+// initialStockOf resolves the opening stock: the manual value, or the sum of
+// rounded batch remainders when the product tracks expiry batches.
+func initialStockOf(in SaveProductInput) float64 {
 	stock := math.Max(0, roundQty3(in.Stock))
 	if in.TrackExpiry && len(in.Batches) > 0 {
 		stock = 0
@@ -338,7 +384,12 @@ func (s *Service) CreateProduct(ctx context.Context, tenantID, actorID pgtype.UU
 		}
 		stock = roundQty3(stock)
 	}
+	return stock
+}
 
+// applyNewProductDefaults resolves the SKU (generated when blank), rack
+// location (default "RAK A1"), and active flag from the pointer input.
+func applyNewProductDefaults(in SaveProductInput, name string) (string, string, bool) {
 	sku := strings.ToUpper(strings.TrimSpace(in.SKU))
 	if sku == "" {
 		sku = generateSKU(name)
@@ -351,64 +402,76 @@ func (s *Service) CreateProduct(ctx context.Context, tenantID, actorID pgtype.UU
 	if in.IsActive != nil {
 		isActive = *in.IsActive
 	}
+	return sku, rack, isActive
+}
 
+// insertNewProduct persists the product, its units, and optional batches in a
+// single transaction, recording the opening stock movement when stock > 0.
+func (s *Service) insertNewProduct(ctx context.Context, tenantID, actorID pgtype.UUID, d newProductDraft) (pgtype.UUID, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return ProductOwnerView{}, fmt.Errorf("begin create product: %w", err)
+		return pgtype.UUID{}, fmt.Errorf("begin create product: %w", err)
 	}
 	defer tx.Rollback(ctx)
 	q := s.queries.WithTx(tx)
 
 	prod, err := q.CreateProduct(ctx, sqlc.CreateProductParams{
 		TenantID:     tenantID,
-		Sku:          sku,
-		Alias:        strings.TrimSpace(in.Alias),
-		Name:         name,
-		RackLocation: rack,
-		BaseUnit:     baseUnit,
-		CostPrice:    db.NumericFromFloat(in.CostPrice, 4),
-		CurrentStock: db.NumericFromFloat(stock, 3),
-		MinStock:     db.NumericFromFloat(math.Max(0, roundQty3(in.MinStock)), 3),
-		TrackExpiry:  in.TrackExpiry,
-		PhotoKey:     strings.TrimSpace(in.PhotoURL),
-		IsActive:     isActive,
+		Sku:          d.sku,
+		Alias:        strings.TrimSpace(d.in.Alias),
+		Name:         d.name,
+		RackLocation: d.rack,
+		BaseUnit:     d.baseUnit,
+		CostPrice:    db.NumericFromFloat(d.in.CostPrice, 4),
+		CurrentStock: db.NumericFromFloat(d.stock, 3),
+		MinStock:     db.NumericFromFloat(math.Max(0, roundQty3(d.in.MinStock)), 3),
+		TrackExpiry:  d.in.TrackExpiry,
+		PhotoKey:     strings.TrimSpace(d.in.PhotoURL),
+		IsActive:     d.isActive,
 	})
 	if err != nil {
-		if isUniqueErr(err) {
-			return ProductOwnerView{}, ErrDuplicateSKU
-		}
-		return ProductOwnerView{}, fmt.Errorf("create product: %w", err)
+		return pgtype.UUID{}, asDuplicateSKUErr(err, "create product")
 	}
 
-	if err := syncUnits(ctx, q, tenantID, prod.ID, cleanUnits); err != nil {
-		if isUniqueErr(err) {
-			return ProductOwnerView{}, ErrDuplicateSKU
-		}
-		return ProductOwnerView{}, err
+	if err := syncUnits(ctx, q, tenantID, prod.ID, d.units); err != nil {
+		return pgtype.UUID{}, asDuplicateSKUErr(err, "")
 	}
 
-	if len(in.Batches) > 0 {
-		if err := replaceBatches(ctx, q, tenantID, prod.ID, in.CostPrice, in.Batches, mode); err != nil {
-			return ProductOwnerView{}, err
+	if len(d.in.Batches) > 0 {
+		if err := replaceBatches(ctx, q, tenantID, prod.ID, d.in.CostPrice, d.in.Batches, d.mode); err != nil {
+			return pgtype.UUID{}, err
 		}
 	}
 
-	if stock > 0 {
+	if d.stock > 0 {
 		_, _ = q.InsertStockMovement(ctx, sqlc.InsertStockMovementParams{
 			TenantID:     tenantID,
 			ProductID:    prod.ID,
 			MovementType: "STOCK_IN",
-			QtyDelta:     db.NumericFromFloat(stock, 3),
-			UnitCost:     db.NumericFromFloat(in.CostPrice, 4),
+			QtyDelta:     db.NumericFromFloat(d.stock, 3),
+			UnitCost:     db.NumericFromFloat(d.in.CostPrice, 4),
 			Reason:       "Stok awal barang baru",
 			CreatedBy:    actorID,
 		})
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return ProductOwnerView{}, fmt.Errorf("commit create product: %w", err)
+		return pgtype.UUID{}, fmt.Errorf("commit create product: %w", err)
 	}
-	return s.findOwnerProduct(ctx, tenantID, prod.ID)
+	return prod.ID, nil
+}
+
+// asDuplicateSKUErr maps a unique-constraint violation to ErrDuplicateSKU.
+// Non-duplicate errors are returned raw when op is empty, otherwise wrapped
+// as "<op>: <err>".
+func asDuplicateSKUErr(err error, op string) error {
+	if isUniqueErr(err) {
+		return ErrDuplicateSKU
+	}
+	if op == "" {
+		return err
+	}
+	return fmt.Errorf("%s: %w", op, err)
 }
 
 // UpdateProduct updates product metadata, units (preserving unit IDs for FK integrity), and batches.
