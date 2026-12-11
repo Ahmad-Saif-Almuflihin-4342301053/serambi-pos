@@ -420,6 +420,21 @@ func (s *Service) loginRndSharedOwner(ctx context.Context, email, sub, name, ua,
 		return AuthResult{}, err
 	}
 
+	user, err := ensureRndSharedOwnerUser(ctx, q, tenant, email, sub, name)
+	if err != nil {
+		return AuthResult{}, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return AuthResult{}, fmt.Errorf("commit shared owner tx: %w", err)
+	}
+
+	return s.issueSessionForUser(ctx, user, tenant, ua, ip)
+}
+
+// ensureRndSharedOwnerUser reuses, re-attaches, or creates the OWNER user row bound to
+// the shared tenant, falling back to the email local-part when the Google name is empty.
+func ensureRndSharedOwnerUser(ctx context.Context, q *sqlc.Queries, tenant sqlc.Tenant, email, sub, name string) (sqlc.User, error) {
 	fullName := strings.TrimSpace(name)
 	if fullName == "" {
 		fullName = strings.Split(email, "@")[0]
@@ -430,16 +445,7 @@ func (s *Service) loginRndSharedOwner(ctx context.Context, email, sub, name, ua,
 	case err == nil:
 		// Reuse the existing user row, but make sure it lives on the shared tenant as OWNER
 		// with the Google subject linked (covers legacy rows provisioned on a stray tenant).
-		if user.TenantID != tenant.ID || user.Role != "OWNER" || user.GoogleSub.String != sub {
-			user, err = q.AttachUserToTenantAsOwner(ctx, sqlc.AttachUserToTenantAsOwnerParams{
-				UserID:    user.ID,
-				TenantID:  tenant.ID,
-				GoogleSub: sub,
-			})
-			if err != nil {
-				return AuthResult{}, fmt.Errorf("attach shared tenant owner: %w", err)
-			}
-		}
+		return reattachRndSharedOwnerIfNeeded(ctx, q, user, tenant, sub)
 	case errors.Is(err, pgx.ErrNoRows):
 		user, err = q.CreateUser(ctx, sqlc.CreateUserParams{
 			TenantID:     tenant.ID,
@@ -454,17 +460,34 @@ func (s *Service) loginRndSharedOwner(ctx context.Context, email, sub, name, ua,
 			IsActive:     true,
 		})
 		if err != nil {
-			return AuthResult{}, fmt.Errorf("create shared tenant owner: %w", err)
+			return sqlc.User{}, fmt.Errorf("create shared tenant owner: %w", err)
 		}
+		return user, nil
 	default:
-		return AuthResult{}, fmt.Errorf("lookup shared tenant owner: %w", err)
+		return sqlc.User{}, fmt.Errorf("lookup shared tenant owner: %w", err)
+	}
+}
+
+// reattachRndSharedOwnerIfNeeded keeps the existing user row untouched only when it is
+// already the shared tenant's OWNER with the Google subject linked; otherwise it
+// re-attaches it to the shared tenant as OWNER.
+func reattachRndSharedOwnerIfNeeded(ctx context.Context, q *sqlc.Queries, user sqlc.User, tenant sqlc.Tenant, sub string) (sqlc.User, error) {
+	// Negation of: TenantID != tenant.ID || Role != "OWNER" || GoogleSub.String != sub
+	// (only .String is compared, exactly like the original — NULL/empty GoogleSub with
+	// sub == "" still counts as linked and skips the re-attach).
+	if user.TenantID == tenant.ID && user.Role == "OWNER" && user.GoogleSub.String == sub {
+		return user, nil
 	}
 
-	if err := tx.Commit(ctx); err != nil {
-		return AuthResult{}, fmt.Errorf("commit shared owner tx: %w", err)
+	user, err := q.AttachUserToTenantAsOwner(ctx, sqlc.AttachUserToTenantAsOwnerParams{
+		UserID:    user.ID,
+		TenantID:  tenant.ID,
+		GoogleSub: sub,
+	})
+	if err != nil {
+		return sqlc.User{}, fmt.Errorf("attach shared tenant owner: %w", err)
 	}
-
-	return s.issueSessionForUser(ctx, user, tenant, ua, ip)
+	return user, nil
 }
 
 // resolveRndSharedTenant finds the shared "Toko Oren Berkah" tenant (by anchor owner email,
